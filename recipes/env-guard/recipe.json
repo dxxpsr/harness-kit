@@ -1,0 +1,15 @@
+{
+  "id": "env-guard",
+  "title": "Secret-file Bash check",
+  "summary": "Asks before running a Bash command that mentions a secret env file (.env, .env.*, .envrc) and is not already blocked by the deny rules.",
+  "event": "PreToolUse",
+  "matcher": "Bash",
+  "type": "command",
+  "scopes": ["project"],
+  "runtime": "node",
+  "script": "script.mjs",
+  "argFlags": { "allow": "--allow" },
+  "params": {
+    "allow": { "type": "string[]", "required": false, "maxItems": 10, "itemPattern": "^\\.env[A-Za-z0-9._-]*\\.(?:[Ee][Xx][Aa][Mm][Pp][Ll][Ee]|[Ss][Aa][Mm][Pp][Ll][Ee]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Dd][Ii][Ss][Tt])$" }
+  }
+}

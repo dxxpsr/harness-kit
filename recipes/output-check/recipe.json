@@ -1,0 +1,14 @@
+{
+  "id": "output-check",
+  "title": "Output check",
+  "summary": "When a role finishes, checks that every checklist item is done and sends it back to work if not.",
+  "event": "Stop",
+  "matcher": null,
+  "type": "prompt",
+  "scopes": ["role", "entry"],
+  "runtime": null,
+  "params": {
+    "checklist": { "type": "string[]", "required": true, "maxItems": 10 }
+  },
+  "prompt": "Hook input: $ARGUMENTS\n\nCheck stop_hook_active first. If it is true, reply exactly {\"ok\": true} (one rework round only).\nOtherwise judge last_assistant_message against the checklist.\n\nChecklist:\n{{checklist}}\n\nReply with JSON only: {\"ok\": true} if every item is done, else {\"ok\": false, \"reason\": \"<missing items and how to complete them>\"}."
+}

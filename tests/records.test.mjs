@@ -1,0 +1,122 @@
+// @ts-check
+// Tests for the file I/O helpers (fsutil) and harness records (records).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { hashContent, normalizeEol, resolveInProject, listAgentPaths, listSkillPaths, readTextOrNull } from '../scripts/lib/fsutil.mjs';
+import { readRecords, buildHarnessRecord, buildProjectRecord, ownedPaths, harnessRecordPath } from '../scripts/lib/records.mjs';
+import { renderHarness, renderSettingsAdditions } from '../scripts/lib/render.mjs';
+import { loadRecipes } from '../scripts/lib/recipes.mjs';
+
+/** @typedef {import('../scripts/lib/types.mjs').Blueprint} Blueprint */
+
+const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
+/** @type {Blueprint} */
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const files = renderHarness(bp, recipes);
+const meta = { now: '2026-12-09T00:00:00.000Z', kitVersion: '0.1.0' };
+
+test('CRLF and LF hash the same', () => assert.equal(hashContent('a\r\nb\r\n'), hashContent('a\nb\n')));
+test('a lone CR is also normalized to LF', () => assert.equal(normalizeEol('a\rb\r\nc'), 'a\nb\nc'));
+
+test('record round trip: reading a written record with readRecords gives the same name and file list', () => {
+  const rec = buildHarnessRecord(bp, files, meta);
+  const dir = makeTempProject({ [harnessRecordPath(bp.name)]: JSON.stringify(rec) });
+  try {
+    const r = readRecords(dir);
+    assert.deepEqual(r.issues, []);
+    assert.equal(r.project, null);
+    assert.deepEqual([...r.harnesses.keys()], [bp.name]);
+    assert.deepEqual(r.harnesses.get(bp.name)?.files, rec.files);
+    assert.equal(rec.files.length, files.filter((f) => f.owner === 'harness').length);
+  } finally { removeTempProject(dir); }
+});
+
+test('a broken record becomes a RECORD_PARSE error issue and does not throw', () => {
+  const dir = makeTempProject({ '.claude/harness-kit/blog.json': '{' });
+  try {
+    const r = readRecords(dir);
+    assert.deepEqual(r.issues.map((i) => i.code), ['RECORD_PARSE']);
+    assert.equal(r.issues[0].level, 'error');
+    assert.equal(r.issues[0].path, '.claude/harness-kit/blog.json');
+  } finally { removeTempProject(dir); }
+});
+
+test('malformed records (missing name, schemaVersion mismatch) also give RECORD_PARSE', () => {
+  const dir = makeTempProject({
+    '.claude/harness-kit/a.json': JSON.stringify({ schemaVersion: 1, files: [] }),
+    '.claude/harness-kit/b.json': JSON.stringify({ schemaVersion: 2, name: 'b', files: [] }),
+    '.claude/harness-kit/_project.json': '[]',
+  });
+  try {
+    const r = readRecords(dir);
+    assert.deepEqual(r.issues.map((i) => i.code), ['RECORD_PARSE', 'RECORD_PARSE', 'RECORD_PARSE']);
+    assert.equal(r.harnesses.size, 0);
+    assert.equal(r.project, null);
+  } finally { removeTempProject(dir); }
+});
+
+test('no record folder gives an empty result; drafts and non-json files are ignored', () => {
+  const empty = makeTempProject({ 'x.txt': '' });
+  const dir = makeTempProject({ '.claude/harness-kit/drafts/d.json': '{', '.claude/harness-kit/notes.txt': 'x' });
+  try {
+    const r0 = readRecords(empty);
+    assert.deepEqual([r0.harnesses.size, r0.project, r0.issues], [0, null, []]);
+    const r1 = readRecords(dir);
+    assert.deepEqual([r1.harnesses.size, r1.project, r1.issues], [0, null, []]);
+  } finally { removeTempProject(empty); removeTempProject(dir); }
+});
+
+test('ownedPaths distinguishes harness-owned and project-owned files', () => {
+  const hrec = buildHarnessRecord(bp, files, meta);
+  const prec = buildProjectRecord(null, files, renderSettingsAdditions(bp, recipes), { kitVersion: '0.1.0' });
+  const owned = ownedPaths(new Map([[bp.name, hrec]]), prec);
+  const guard = owned.get('.claude/hooks/harness-kit/env-guard.mjs');
+  assert.equal(guard?.owner, 'project');
+  assert.equal(guard?.harness, undefined);
+  const planner = owned.get('.claude/agents/blog-planner.md');
+  assert.equal(planner?.owner, 'harness');
+  assert.equal(planner?.harness, 'blog');
+  assert.match(planner?.sha256 ?? '', /^[0-9a-f]{64}$/);
+});
+
+test('buildProjectRecord: protection settings and merging with the previous record', () => {
+  const adds = renderSettingsAdditions(bp, recipes);
+  const rec = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0' });
+  assert.equal(rec.envProtection.enabled, adds.denyRules.length > 0);
+  assert.deepEqual(rec.files.map((f) => f.path), ['.claude/hooks/harness-kit/env-guard.mjs']);
+  // Other files from the previous record stay, and for the same path the new hash wins
+  const prev = { ...rec, files: [{ path: 'old.mjs', kind: /** @type {const} */ ('hook-script'), sha256: 'x' }, { path: rec.files[0].path, kind: /** @type {const} */ ('hook-script'), sha256: 'stale' }] };
+  const merged = buildProjectRecord(prev, files, adds, { kitVersion: '0.1.0' });
+  assert.deepEqual(merged.files.map((f) => f.path).sort(), ['.claude/hooks/harness-kit/env-guard.mjs', 'old.mjs']);
+  assert.equal(merged.files.find((f) => f.path === rec.files[0].path)?.sha256, rec.files[0].sha256);
+  // Previous protection is kept even when the additions are empty
+  const kept = buildProjectRecord(rec, [], { denyRules: [], hooks: [] }, { kitVersion: '0.1.0' });
+  assert.deepEqual(kept.envProtection, rec.envProtection);
+  // With no previous protection and empty additions, protection is disabled
+  const none = buildProjectRecord(null, [], { denyRules: [], hooks: [] }, { kitVersion: '0.1.0' });
+  assert.deepEqual(none.envProtection, { enabled: false, denyRules: [], hookEvent: null });
+});
+
+test('resolveInProject rejects paths outside the project', () => {
+  assert.throws(() => resolveInProject('/p', '../etc/passwd'), /project/);
+  assert.throws(() => resolveInProject('/p', '/etc/passwd'), /project/);
+  assert.throws(() => resolveInProject('/p', 'a/../../x'), /project/);
+  assert.equal(resolveInProject('/p', '.claude/a.md'), '/p/.claude/a.md');
+});
+
+test('listAgentPaths/listSkillPaths return sorted relative POSIX paths', () => {
+  const dir = makeTempProject({
+    '.claude/agents/b.md': '', '.claude/agents/a.md': '', '.claude/agents/c.txt': '',
+    '.claude/skills/z/SKILL.md': '', '.claude/skills/y/SKILL.md': '', '.claude/skills/nofile/README.md': '',
+  });
+  try {
+    assert.deepEqual(listAgentPaths(dir), ['.claude/agents/a.md', '.claude/agents/b.md']);
+    assert.deepEqual(listSkillPaths(dir), ['.claude/skills/y/SKILL.md', '.claude/skills/z/SKILL.md']);
+    assert.deepEqual(listAgentPaths(dir + '/none'), []);
+    assert.equal(readTextOrNull(dir + '/nope'), null);
+    assert.equal(readTextOrNull(dir + '/.claude/agents/a.md'), '');
+  } finally { removeTempProject(dir); }
+});

@@ -1,0 +1,12 @@
+{
+  "name": "harness-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=4"
+  },
+  "engines": {
+    "node": ">=18.3"
+  }
+}

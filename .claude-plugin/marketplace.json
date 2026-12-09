@@ -1,0 +1,17 @@
+{
+  "name": "harness-kit",
+  "owner": {
+    "name": "harness-kit contributors"
+  },
+  "metadata": {
+    "description": "Marketplace for harness-kit, a Claude Code plugin that builds project-scoped agent teams from a plain-language goal."
+  },
+  "plugins": [
+    {
+      "name": "harness-kit",
+      "source": "./",
+      "description": "Turns a plain-language goal into a reviewed, project-scoped Claude Code agent team (role agents, playbook skills, an entry command, vetted hooks and .env protection), installed only after you approve the exact preview.",
+      "version": "0.1.0"
+    }
+  ]
+}
