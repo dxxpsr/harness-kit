@@ -1,2 +1,5 @@
 node_modules/
 *.log
+
+# Local Claude Code config and trial output for working on this repo (not part of the plugin)
+/.claude/
