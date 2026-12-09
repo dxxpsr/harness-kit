@@ -189,6 +189,8 @@
 
 /**
  * Report printed by `kit.mjs status`. It never contains secret file contents: `signals.envFiles` holds relative paths only.
+ * `signals.manifests` and `signals.folders` are the known project files and top-level folders that exist;
+ * `signals.packageScripts` holds package.json script names only, never their commands.
  * `commands` lists the names of legacy command files (`.claude/commands/**\/*.md`) in the project and in the user's home:
  * a new skill with one of these names would replace or collide with that command.
  * @typedef {{
@@ -200,7 +202,10 @@
  *   personalSkills: string[],
  *   harnesses: Array<{ name: string, kind: 'execution' | 'planning', roles: string[], hooks: string[] }>,
  *   protection: { installed: boolean, settingsParseable: boolean },
- *   signals: { envFiles: string[], hasPackageJson: boolean, hasGit: boolean, hasClaudeMd: boolean },
+ *   signals: {
+ *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, hasClaudeMd: boolean,
+ *     manifests: string[], folders: string[], packageScripts: string[],
+ *   },
  *   issues: Issue[]
  * }} StatusReport
  */

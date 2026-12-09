@@ -13,10 +13,10 @@ import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
-const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 
-/** Installs the blog harness into dir. @param {string} dir */
-function installBlog(dir) {
+/** Installs the feature harness into dir. @param {string} dir */
+function installFeature(dir) {
   const plan = computePlan(dir, bp, { recipes, homeDir: makeTempProject({}), now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0' });
   const r = applyPlan(dir, plan);
   assert.equal(r.ok, true);
@@ -50,7 +50,10 @@ test('project signals and empty project defaults', () => {
   const dir = makeTempProject({ 'package.json': '{}', 'CLAUDE.md': '# x' });
   mkdirSync(join(dir, '.git'));
   const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
-  assert.deepEqual({ ...s.signals, envFiles: [] }, { envFiles: [], hasPackageJson: true, hasGit: true, hasClaudeMd: true });
+  assert.deepEqual({ ...s.signals, envFiles: [] }, {
+    envFiles: [], hasPackageJson: true, hasGit: true, hasClaudeMd: true,
+    manifests: ['package.json'], folders: [], packageScripts: [],
+  });
   assert.equal(s.kitVersion, '0.1.0');
   assert.equal(s.projectDir, dir);
   assert.deepEqual(s.personalSkills, []);
@@ -59,22 +62,63 @@ test('project signals and empty project defaults', () => {
   removeTempProject(dir);
 });
 
+test('project signals list manifest files, top-level folders and package.json script names only', () => {
+  // Why: with no goal, the skill suggests teams from these signals, so they must be exact and must never carry secrets.
+  const dir = makeTempProject({
+    'package.json': JSON.stringify({ name: 'app', scripts: { test: 'node --test', lint: 'eslint .', deploy: 'TOKEN=fake-token-123 ./deploy.sh' } }),
+    'pyproject.toml': '[project]\nname = "app"\n',
+    'Dockerfile': 'FROM node:20\n',
+    'src/index.js': '',
+    'tests/index.test.js': '',
+    'docs/guide.md': '',
+    '.github/workflows/ci.yml': 'on: push\n',
+    'notes/todo.md': '',
+    'lib': 'a file, not a folder',
+    '.env': 'SECRET=fake-secret-456\n',
+  });
+  const home = makeTempProject({});
+  try {
+    const s = collectStatus(dir, home, { kitVersion: '0.1.0' });
+    assert.deepEqual(s.signals.manifests, ['Dockerfile', 'package.json', 'pyproject.toml']);
+    assert.deepEqual(s.signals.folders, ['.github/workflows', 'docs', 'src', 'tests']);
+    assert.deepEqual(s.signals.packageScripts, ['deploy', 'lint', 'test']);
+    const json = JSON.stringify(s);
+    assert.ok(!json.includes('fake-token-123'), 'script values must never be reported');
+    assert.ok(!json.includes('fake-secret-456'), 'env file contents must never be reported');
+  } finally {
+    removeTempProject(dir); removeTempProject(home);
+  }
+});
+
+test('a package.json that cannot be parsed or has no scripts object gives no script names and no crash', () => {
+  for (const text of ['{ broken', '[]', '"x"', '{"scripts": "npm test"}', '{"scripts": ["test"]}', '{"name": "app"}']) {
+    const dir = makeTempProject({ 'package.json': text });
+    try {
+      const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
+      assert.deepEqual(s.signals.packageScripts, [], text);
+      assert.deepEqual(s.signals.manifests, ['package.json'], text);
+    } finally {
+      removeTempProject(dir);
+    }
+  }
+});
+
 test('personal skill names and the harness list', () => {
   const dir = makeTempProject({});
-  installBlog(dir);
-  const home = makeTempProject({ '.claude/skills/blog/SKILL.md': '# b', '.claude/skills/nofile/readme.md': 'x' });
+  installFeature(dir);
+  const home = makeTempProject({ '.claude/skills/feature/SKILL.md': '# b', '.claude/skills/nofile/readme.md': 'x' });
   const s = collectStatus(dir, home, { kitVersion: '0.1.0' });
-  assert.deepEqual(s.personalSkills, ['blog']);
+  assert.deepEqual(s.personalSkills, ['feature']);
   assert.equal(s.harnesses.length, 1);
-  assert.equal(s.harnesses[0].name, 'blog');
-  assert.deepEqual(s.harnesses[0].roles, ['planner', 'writer', 'editor']);
+  assert.equal(s.harnesses[0].name, 'feature');
+  assert.deepEqual(s.harnesses[0].roles, ['planner', 'implementer', 'tester', 'reviewer']);
   assert.ok(Array.isArray(s.harnesses[0].hooks));
-  const agent = s.agents.find((a) => a.path.endsWith('/blog-planner.md'));
+  const agent = s.agents.find((a) => a.path.endsWith('/feature-planner.md'));
   assert.ok(agent);
   assert.equal(agent.owner, 'harness');
-  assert.equal(agent.harness, 'blog');
-  assert.equal(agent.name, 'blog-planner');
-  assert.ok(s.skills.some((k) => k.owner === 'harness' && k.harness === 'blog'));
+  assert.equal(agent.harness, 'feature');
+  assert.equal(agent.name, 'feature-planner');
+  assert.ok(s.skills.some((k) => k.owner === 'harness' && k.harness === 'feature'));
   assert.deepEqual(s.protection, { installed: true, settingsParseable: true });
   removeTempProject(dir); removeTempProject(home);
 });
@@ -102,9 +146,9 @@ test('does not throw even when a broken user agent exists', () => {
 
 test('I5: status lists project and personal command names (subfolders included)', () => {
   const dir = makeTempProject({ '.claude/commands/deploy.md': 'x', '.claude/commands/tools/lint.md': 'x', '.claude/commands/notes.txt': 'x' });
-  const home = makeTempProject({ '.claude/commands/blog.md': 'x', '.claude/commands/blog/blog.md': 'x' });
+  const home = makeTempProject({ '.claude/commands/feature.md': 'x', '.claude/commands/feature/feature.md': 'x' });
   const s = collectStatus(dir, home, { kitVersion: '0.1.0' });
-  assert.deepEqual(s.commands, { project: ['deploy', 'lint'], personal: ['blog'] });
+  assert.deepEqual(s.commands, { project: ['deploy', 'lint'], personal: ['feature'] });
   const empty = collectStatus(makeTempProject({}), makeTempProject({}), { kitVersion: '0.1.0' });
   assert.deepEqual(empty.commands, { project: [], personal: [] });
   removeTempProject(dir); removeTempProject(home);

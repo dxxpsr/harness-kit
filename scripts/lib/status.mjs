@@ -21,6 +21,53 @@ const ENV_FILES_MAX = 50;
 /** @param {string} name @returns {boolean} */
 const isEnvFileName = (name) => name === '.env' || name === '.envrc' || name.startsWith('.env.');
 
+// Project-type signals. When the user asks for a team without a goal, the skill suggests teams from these.
+// Only fixed names at the project root are checked, so the scan is cheap and can never touch an env file.
+const MANIFEST_FILES = [
+  'package.json', 'pyproject.toml', 'requirements.txt', 'setup.py', 'go.mod', 'Cargo.toml', 'pom.xml',
+  'build.gradle', 'build.gradle.kts', 'Gemfile', 'composer.json', 'Makefile', 'Dockerfile',
+  'docker-compose.yml', 'compose.yaml',
+];
+const SIGNAL_FOLDERS = ['src', 'lib', 'app', 'apps', 'packages', 'tests', 'test', '__tests__', 'spec', 'docs', 'scripts', '.github/workflows'];
+
+/**
+ * The names from `candidates` that exist under projectDir as the given kind, sorted.
+ * @param {string} projectDir
+ * @param {string[]} candidates
+ * @param {'file' | 'dir'} kind
+ * @param {Io} io
+ * @returns {string[]}
+ */
+function existingOf(projectDir, candidates, kind, io) {
+  return candidates.filter((rel) => {
+    try {
+      const st = io.statSync(path.join(projectDir, rel));
+      return kind === 'file' ? st.isFile() : st.isDirectory();
+    } catch {
+      return false; // missing or unreadable: not a signal
+    }
+  }).sort();
+}
+
+/**
+ * The script NAMES of package.json (`test`, `lint`, ...), sorted. Never the commands themselves.
+ * Why: a script command can hold a token (`TOKEN=... ./deploy.sh`), and only the names are needed to suggest a team.
+ * A missing or malformed package.json gives an empty list rather than an error.
+ * @param {string} projectDir
+ * @param {Io} io
+ * @returns {string[]}
+ */
+function readPackageScriptNames(projectDir, io) {
+  const text = readTextOrNull(path.join(projectDir, 'package.json'), io);
+  if (text === null) return [];
+  try {
+    const pkg = JSON.parse(text);
+    return isObject(pkg) && isObject(pkg.scripts) ? Object.keys(pkg.scripts).sort() : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Finds env files by NAME only. File contents are never opened.
  * Why: Claude needs to know secrets exist so it can protect them, but must never see their values.
@@ -191,6 +238,9 @@ export function collectStatus(projectDir, homeDir, opts) {
       hasPackageJson: exists('package.json'),
       hasGit: exists('.git'),
       hasClaudeMd: exists('CLAUDE.md'),
+      manifests: existingOf(projectDir, MANIFEST_FILES, 'file', io),
+      folders: existingOf(projectDir, SIGNAL_FOLDERS, 'dir', io),
+      packageScripts: readPackageScriptNames(projectDir, io),
     },
     issues,
   };
