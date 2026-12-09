@@ -10,7 +10,7 @@ import { main, formatApplyResult, ROLLBACK_INCOMPLETE } from '../scripts/kit.mjs
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 const NOW = '2026-12-09T00:00:00Z';
-const bpPath = fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url));
+const bpPath = fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url));
 const home = makeTempProject({});
 
 /** @param {string[]} args @param {string} cwd */
@@ -31,7 +31,11 @@ test('plan -> apply (approval code) -> validate success flow', async () => {
   assert.equal(a.code, 0);
   assert.match(a.out, /^Installed\./);
   assert.equal((await run(['validate'], dir)).code, 0);
-  assert.match((await run(['validate'], dir)).out, /No problems found\./);
+  // The implementer and tester carry Bash on purpose, so a healthy install reports exactly these two warnings and no errors.
+  assert.equal((await run(['validate'], dir)).out, [
+    '[warning] AGENT_TOOL_BASH (.claude/agents/feature-implementer.md): tools includes Bash, so shell commands can be run. Review it in the preview.',
+    '[warning] AGENT_TOOL_BASH (.claude/agents/feature-tester.md): tools includes Bash, so shell commands can be run. Review it in the preview.',
+  ].join('\n'));
   removeTempProject(dir);
 });
 
@@ -66,12 +70,12 @@ test('plan --json omits file contents; relative --project resolves against cwd',
   removeTempProject(dir);
 });
 
-/** Installs the blog harness into a fresh project, then deletes one agent file so validate has a real error. */
+/** Installs the feature harness into a fresh project, then deletes one agent file so validate has a real error. */
 async function installedProjectMissingEditor() {
   const dir = makeTempProject({});
   const p = await run(['plan', bpPath], dir);
   assert.equal((await run(['apply', bpPath, '--approved', digestOf(p.out)], dir)).code, 0);
-  rmSync(join(dir, '.claude/agents/blog-editor.md'));
+  rmSync(join(dir, '.claude/agents/feature-reviewer.md'));
   return dir;
 }
 
@@ -80,7 +84,7 @@ test('validate exits exactly 1 and names the missing file', async () => {
   const r = await run(['validate'], dir);
   assert.equal(r.code, 1);
   assert.match(r.out, /FILE_MISSING/);
-  assert.match(r.out, /blog-editor\.md/);
+  assert.match(r.out, /feature-reviewer\.md/);
   removeTempProject(dir);
 });
 
@@ -170,15 +174,15 @@ test('M15: a successful apply prints its warnings (the draft outside drafts/ is 
 });
 
 test('M15: apply refused by the plan shows the plan errors and conflicts', async () => {
-  const dir = makeTempProject({ '.claude/agents/blog-planner.md': 'different content' });
+  const dir = makeTempProject({ '.claude/agents/feature-planner.md': 'different content' });
   const p = await run(['plan', bpPath], dir);
   assert.equal(p.code, 1);
   const a = await run(['apply', bpPath, '--approved', digestOf(p.out)], dir);
   assert.equal(a.code, 1);
   assert.match(a.err, /APPLY_PLAN_NOT_OK/);
-  assert.match(a.err, /\[error\] PLAN_CONFLICT \(\.claude\/agents\/blog-planner\.md\)/);
+  assert.match(a.err, /\[error\] PLAN_CONFLICT \(\.claude\/agents\/feature-planner\.md\)/);
   assert.match(a.err, /Nothing was written\.$/);
-  assert.equal(readFileSync(join(dir, '.claude/agents/blog-planner.md'), 'utf8'), 'different content');
+  assert.equal(readFileSync(join(dir, '.claude/agents/feature-planner.md'), 'utf8'), 'different content');
   removeTempProject(dir);
 });
 

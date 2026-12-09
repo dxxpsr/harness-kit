@@ -10,13 +10,13 @@ import { ENV_DENY_RULES, envExceptionRule, HOOK_EVENTS, PATHS } from '../scripts
 
 /** Reads the fixture fresh each time so tests do not share objects. */
 const load = () =>
-  JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+  JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const ctx = { recipes: loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url))) };
 /** @param {import('../scripts/lib/types.mjs').Issue[]} issues */
 const codes = (issues) => issues.map((i) => i.code);
 const levelOf = (issues, code) => issues.find((i) => i.code === code)?.level;
 
-test('the blog fixture has no errors', () => {
+test('the feature fixture has no errors', () => {
   assert.deepEqual(validateBlueprint(load(), ctx).filter((i) => i.level === 'error'), []);
 });
 
@@ -27,10 +27,10 @@ test('a non-object or a different schemaVersion is an error', () => {
 });
 
 test('name rules', () => {
-  assert.ok(codes(validateBlueprint({ ...load(), name: 'Blog Team' }, ctx)).includes('BP_NAME_INVALID'));
+  assert.ok(codes(validateBlueprint({ ...load(), name: 'Feature Team' }, ctx)).includes('BP_NAME_INVALID'));
   assert.ok(codes(validateBlueprint({ ...load(), name: 'a' }, ctx)).includes('BP_NAME_INVALID'));
   assert.ok(codes(validateBlueprint({ ...load(), name: 'a'.repeat(41) }, ctx)).includes('BP_NAME_INVALID'));
-  assert.ok(codes(validateBlueprint({ ...load(), name: 'blog--x' }, ctx)).includes('BP_NAME_INVALID'));
+  assert.ok(codes(validateBlueprint({ ...load(), name: 'feature--x' }, ctx)).includes('BP_NAME_INVALID'));
 });
 
 test('kind and language value checks', () => {
@@ -168,7 +168,7 @@ test('hook: recipe parameter errors surface in blueprint validation', () => {
 
 test('hook: attaching a project-only recipe (env-guard) to entry/role scope is an error', () => {
   const bp = load();
-  bp.hooks.push({ recipe: 'env-guard', scope: 'role:editor', params: { allow: ['.env.example'] } });
+  bp.hooks.push({ recipe: 'env-guard', scope: 'role:reviewer', params: { allow: ['.env.example'] } });
   const issues = validateBlueprint(bp, ctx);
   const hit = issues.find((i) => i.code === 'BP_HOOK_SCOPE_INVALID');
   assert.ok(hit);
@@ -197,18 +197,18 @@ test('an agent+playbook name over 40 characters is an error', () => {
   bp.flow[0].role = bp.roles[0].id;
   const issues = validateBlueprint(bp, ctx);
   assert.ok(codes(issues).includes('BP_AGENT_NAME_TOO_LONG'));
-  // Boundary: 'blog-planner-playbook' is 21 characters, so it passes
+  // Boundary: 'feature-planner-playbook' is 24 characters, so it passes
   assert.ok(!codes(validateBlueprint(load(), ctx)).includes('BP_AGENT_NAME_TOO_LONG'));
 });
 
 test('name helpers', () => {
-  assert.equal(agentNameOf('blog', 'planner'), 'blog-planner');
-  assert.equal(playbookNameOf('blog-planner'), 'blog-planner-playbook');
+  assert.equal(agentNameOf('feature', 'planner'), 'feature-planner');
+  assert.equal(playbookNameOf('feature-planner'), 'feature-planner-playbook');
 });
 
 test('isSafeRelativePath', () => {
-  assert.equal(isSafeRelativePath('work/blog'), true);
-  assert.equal(isSafeRelativePath('outline.md'), true);
+  assert.equal(isSafeRelativePath('work/feature'), true);
+  assert.equal(isSafeRelativePath('plan.md'), true);
   for (const bad of ['', '/tmp', '../x', 'a/../b', 'a\\b', 'C:\\x']) assert.equal(isSafeRelativePath(bad), false, bad);
 });
 
@@ -297,16 +297,16 @@ test('M7: dynamic-context commands in generated bodies or flow text are rejected
 
 test('M8: a role that owns a flow output without Write gets BP_ROLE_CANNOT_WRITE (warning)', () => {
   const bp = load();
-  bp.roles[2].tools = ['Read', 'Edit'];
+  bp.roles[3].tools = ['Read', 'Edit'];
   const issues = validateBlueprint(bp, ctx);
   const hit = issues.find((i) => i.code === 'BP_ROLE_CANNOT_WRITE');
   assert.equal(hit?.level, 'warning');
-  assert.equal(hit?.path, 'roles[2].tools');
-  assert.match(hit?.message ?? '', /final\.md/);
+  assert.equal(hit?.path, 'roles[3].tools');
+  assert.match(hit?.message ?? '', /review\.md/);
   assert.deepEqual(issues.filter((i) => i.level === 'error'), []);
-  // The fixture's editor has Write now, and a permission-scoped Write also counts.
+  // The fixture's reviewer has Write now, and a permission-scoped Write also counts.
   assert.ok(!codes(validateBlueprint(load(), ctx)).includes('BP_ROLE_CANNOT_WRITE'));
   const scoped = load();
-  scoped.roles[2].tools = ['Read', 'Write(work/**)'];
+  scoped.roles[3].tools = ['Read', 'Write(work/**)'];
   assert.ok(!codes(validateBlueprint(scoped, ctx)).includes('BP_ROLE_CANNOT_WRITE'));
 });

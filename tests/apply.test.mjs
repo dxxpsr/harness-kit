@@ -13,7 +13,7 @@ import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { makeTempProject, removeTempProject, readText } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
-const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 
 /** @param {string} _dir */
 const deps = (_dir) => ({ recipes, homeDir: makeTempProject({}), now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0' });
@@ -43,7 +43,7 @@ test('installing into an empty project creates all files and records, with no va
   const r = applyPlan(dir, computePlan(dir, bp, deps(dir)));
   assert.equal(r.ok, true);
   assert.equal(r.rolledBack, false);
-  assert.equal(r.written.length, 11); // 8 rendered + 2 records + 1 settings
+  assert.equal(r.written.length, 13); // 10 rendered + 2 records + 1 settings
   assert.deepEqual(validateProject(dir).filter((i) => i.level === 'error'), []);
   removeTempProject(dir);
 });
@@ -72,7 +72,7 @@ test('a failure on the last write (settings) restores pre-existing files and rem
 });
 
 test('a plan with ok=false writes nothing', () => {
-  const dir = makeTempProject({ '.claude/agents/blog-planner.md': 'different content' });
+  const dir = makeTempProject({ '.claude/agents/feature-planner.md': 'different content' });
   const before = tree(dir);
   const plan = computePlan(dir, bp, deps(dir));
   assert.equal(plan.ok, false);
@@ -86,22 +86,22 @@ test('a plan with ok=false writes nothing', () => {
 });
 
 test('on success only the draft under drafts is deleted', () => {
-  const dir = makeTempProject({ '.claude/harness-kit/drafts/blog.json': '{}', 'notes/outside.json': '{}' });
-  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { draftPath: '.claude/harness-kit/drafts/blog.json' });
+  const dir = makeTempProject({ '.claude/harness-kit/drafts/feature.json': '{}', 'notes/outside.json': '{}' });
+  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { draftPath: '.claude/harness-kit/drafts/feature.json' });
   assert.equal(r.ok, true);
-  assert.equal(existsSync(join(dir, '.claude/harness-kit/drafts/blog.json')), false);
+  assert.equal(existsSync(join(dir, '.claude/harness-kit/drafts/feature.json')), false);
 
-  const r2 = applyPlan(dir, computePlan(dir, { ...bp, name: 'blog2' }, deps(dir)), { draftPath: 'notes/outside.json' });
+  const r2 = applyPlan(dir, computePlan(dir, { ...bp, name: 'feature2' }, deps(dir)), { draftPath: 'notes/outside.json' });
   assert.equal(r2.ok, true);
   assert.equal(existsSync(join(dir, 'notes/outside.json')), true);
   removeTempProject(dir);
 });
 
 test('a draft is kept when the install is rolled back', () => {
-  const dir = makeTempProject({ '.claude/harness-kit/drafts/blog.json': '{}' });
-  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { io: failingIo(2), draftPath: '.claude/harness-kit/drafts/blog.json' });
+  const dir = makeTempProject({ '.claude/harness-kit/drafts/feature.json': '{}' });
+  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { io: failingIo(2), draftPath: '.claude/harness-kit/drafts/feature.json' });
   assert.equal(r.rolledBack, true);
-  assert.equal(existsSync(join(dir, '.claude/harness-kit/drafts/blog.json')), true);
+  assert.equal(existsSync(join(dir, '.claude/harness-kit/drafts/feature.json')), true);
   removeTempProject(dir);
 });
 
@@ -110,7 +110,7 @@ test('an error in a just-written file triggers a rollback with APPLY_VALIDATION_
   const before = tree(dir);
   const plan = computePlan(dir, bp, deps(dir));
   // Corrupt one agent so validation finds an error in a path this install wrote.
-  const bad = { ...plan, entries: plan.entries.map((e) => (e.kind === 'agent' && e.path.endsWith('blog-planner.md') ? { ...e, content: 'no frontmatter at all' } : e)) };
+  const bad = { ...plan, entries: plan.entries.map((e) => (e.kind === 'agent' && e.path.endsWith('feature-planner.md') ? { ...e, content: 'no frontmatter at all' } : e)) };
   const r = applyPlan(dir, bad);
   assert.equal(r.ok, false);
   assert.equal(r.rolledBack, true);
@@ -273,11 +273,11 @@ test('M1: when the rollback itself fails, the result says so instead of claiming
 });
 
 test('M15: a refused plan passes its errors and conflicts on, so the reason is visible', () => {
-  const dir = makeTempProject({ '.claude/agents/blog-planner.md': 'different content', '.claude/settings.json': '{ broken' });
+  const dir = makeTempProject({ '.claude/agents/feature-planner.md': 'different content', '.claude/settings.json': '{ broken' });
   const r = applyPlan(dir, computePlan(dir, bp, deps(dir)));
   assert.equal(r.ok, false);
   assert.equal(r.issues[0].code, 'APPLY_PLAN_NOT_OK');
-  assert.ok(r.issues.some((i) => i.code === 'PLAN_CONFLICT' && i.path === '.claude/agents/blog-planner.md'));
+  assert.ok(r.issues.some((i) => i.code === 'PLAN_CONFLICT' && i.path === '.claude/agents/feature-planner.md'));
   assert.ok(r.issues.some((i) => i.code === 'SETTINGS_PARSE'));
   removeTempProject(dir);
 });

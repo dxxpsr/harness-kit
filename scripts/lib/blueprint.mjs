@@ -122,7 +122,7 @@ export function validateBlueprint(bp, ctx) {
   // --- Name ---
   const name = typeof bp.name === 'string' ? bp.name : '';
   if (!isValidName(name)) {
-    err('BP_NAME_INVALID', `The harness name '${String(bp.name)}' cannot be used. Use only lowercase letters, digits, and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters long (e.g. blog-team).`, 'name');
+    err('BP_NAME_INVALID', `The harness name '${String(bp.name)}' cannot be used. Use only lowercase letters, digits, and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters long (e.g. feature-team).`, 'name');
   }
 
   // --- Kind and not-yet-supported fields ---
@@ -162,7 +162,7 @@ export function validateBlueprint(bp, ctx) {
 
   // --- workDir ---
   if (!isNonEmptyString(bp.workDir)) {
-    err('BP_FIELD_MISSING', "'workDir' is empty. Give the relative path where outputs go (e.g. work/blog).", 'workDir');
+    err('BP_FIELD_MISSING', "'workDir' is empty. Give the relative path where outputs go (e.g. work/feature).", 'workDir');
   } else if (!isSafeRelativePath(bp.workDir)) {
     err('BP_WORKDIR_UNSAFE', `workDir '${bp.workDir}' is not safe. Only relative paths inside the project are allowed (no absolute paths, '..', or backslashes).`, 'workDir');
   } else {
@@ -242,7 +242,7 @@ export function validateBlueprint(bp, ctx) {
       // input and output are printed into the entry skill body by the generated workflow section.
       if (requireString(step.input, `${base}.input`)) rejectDynamicCommand(step.input, `${base}.input`);
       if (!isNonEmptyString(step.output)) {
-        err('BP_FIELD_MISSING', `'${base}.output' is empty. Give the output file name (e.g. draft.md).`, `${base}.output`);
+        err('BP_FIELD_MISSING', `'${base}.output' is empty. Give the output file name (e.g. plan.md).`, `${base}.output`);
       } else if (!isSafeRelativePath(step.output)) {
         err('BP_FLOW_OUTPUT_UNSAFE', `The output '${step.output}' in step ${i + 1} is not safe. Only relative file names inside the work folder are allowed.`, `${base}.output`);
       } else {

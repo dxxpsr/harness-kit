@@ -13,51 +13,51 @@ import { ENV_DENY_RULES } from '../scripts/lib/constants.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 /** @returns {Blueprint} */
-const loadBp = () => JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const loadBp = () => JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const bp = loadBp();
 const files = renderHarness(bp, recipes);
 const byPath = Object.fromEntries(files.map((f) => [f.path, f]));
 
-test('the blog fixture produces 8 files', () => {
+test('the feature fixture produces 10 files', () => {
   assert.deepEqual(files.map((f) => f.path), [
     '.claude/hooks/harness-kit/env-guard.mjs',
-    '.claude/skills/blog-planner-playbook/SKILL.md', '.claude/skills/blog-writer-playbook/SKILL.md', '.claude/skills/blog-editor-playbook/SKILL.md',
-    '.claude/agents/blog-planner.md', '.claude/agents/blog-writer.md', '.claude/agents/blog-editor.md',
-    '.claude/skills/blog/SKILL.md']);
-  assert.deepEqual(files.map((f) => f.kind), ['hook-script', 'playbook', 'playbook', 'playbook', 'agent', 'agent', 'agent', 'entry']);
+    '.claude/skills/feature-planner-playbook/SKILL.md', '.claude/skills/feature-implementer-playbook/SKILL.md', '.claude/skills/feature-tester-playbook/SKILL.md', '.claude/skills/feature-reviewer-playbook/SKILL.md',
+    '.claude/agents/feature-planner.md', '.claude/agents/feature-implementer.md', '.claude/agents/feature-tester.md', '.claude/agents/feature-reviewer.md',
+    '.claude/skills/feature/SKILL.md']);
+  assert.deepEqual(files.map((f) => f.kind), ['hook-script', 'playbook', 'playbook', 'playbook', 'playbook', 'agent', 'agent', 'agent', 'agent', 'entry']);
   assert.equal(byPath['.claude/hooks/harness-kit/env-guard.mjs'].owner, 'project');
-  assert.equal(byPath['.claude/agents/blog-writer.md'].owner, 'harness');
+  assert.equal(byPath['.claude/agents/feature-implementer.md'].owner, 'harness');
   assert.equal(byPath['.claude/hooks/harness-kit/env-guard.mjs'].content, recipes.get('env-guard')?.scriptSource);
 });
 
-test('agents link their playbook, and only the editor has a Stop hook', () => {
-  const ed = parseFrontmatter(byPath['.claude/agents/blog-editor.md'].content).data;
-  assert.deepEqual(ed.skills, ['blog-editor-playbook']); assert.equal(ed.tools, 'Read, Write'); assert.ok(ed.hooks.Stop);
-  assert.equal(parseFrontmatter(byPath['.claude/agents/blog-writer.md'].content).data.hooks, undefined);
+test('agents link their playbook, and only the reviewer has a Stop hook', () => {
+  const ed = parseFrontmatter(byPath['.claude/agents/feature-reviewer.md'].content).data;
+  assert.deepEqual(ed.skills, ['feature-reviewer-playbook']); assert.equal(ed.tools, 'Read, Grep, Glob, Write'); assert.ok(ed.hooks.Stop);
+  assert.equal(parseFrontmatter(byPath['.claude/agents/feature-implementer.md'].content).data.hooks, undefined);
   assert.deepEqual(Object.keys(ed), ['name', 'description', 'tools', 'skills', 'hooks']);
-  const { body } = parseFrontmatter(byPath['.claude/agents/blog-editor.md'].content);
-  assert.ok(body.includes('## Procedure\nBefore you start, follow the procedure and checklist in the `blog-editor-playbook` skill, and in your final report state for each checklist item whether it is done.'));
+  const { body } = parseFrontmatter(byPath['.claude/agents/feature-reviewer.md'].content);
+  assert.ok(body.includes('## Procedure\nBefore you start, follow the procedure and checklist in the `feature-reviewer-playbook` skill, and in your final report state for each checklist item whether it is done.'));
 });
 
 test('the playbook is hidden from the menu and carries an only-for marker', () => {
-  const d = parseFrontmatter(byPath['.claude/skills/blog-planner-playbook/SKILL.md'].content).data;
-  assert.equal(d['user-invocable'], false); assert.match(/** @type {string} */ (d.description), /^Playbook for the blog-planner agent only\. /);
+  const d = parseFrontmatter(byPath['.claude/skills/feature-planner-playbook/SKILL.md'].content).data;
+  assert.equal(d['user-invocable'], false); assert.match(/** @type {string} */ (d.description), /^Playbook for the feature-planner agent only\. /);
 });
 
-test('the entry skill is user-invoked only and the workflow section lists the three agents in order', () => {
-  const { data, body } = parseFrontmatter(byPath['.claude/skills/blog/SKILL.md'].content);
-  assert.equal(data['disable-model-invocation'], true); assert.equal(data['argument-hint'], '[topic]');
+test('the entry skill is user-invoked only and the workflow section lists the four agents in order', () => {
+  const { data, body } = parseFrontmatter(byPath['.claude/skills/feature/SKILL.md'].content);
+  assert.equal(data['disable-model-invocation'], true); assert.equal(data['argument-hint'], '[feature request]');
   assert.equal(data.hooks, undefined);
   const flow = body.slice(body.indexOf('## Workflow'));
-  assert.ok(flow.indexOf('`blog-planner`') < flow.indexOf('`blog-writer`') && flow.indexOf('`blog-writer`') < flow.indexOf('`blog-editor`'));
+  assert.ok(flow.indexOf('`feature-planner`') < flow.indexOf('`feature-implementer`') && flow.indexOf('`feature-implementer`') < flow.indexOf('`feature-tester`') && flow.indexOf('`feature-tester`') < flow.indexOf('`feature-reviewer`'));
 });
 
 test('workflow section format', () => {
   const s = renderFlowSection(bp);
   assert.ok(s.startsWith('## Workflow (generated by harness-kit)'));
-  assert.ok(s.includes('`work/blog/<topic>/`'));
-  assert.ok(s.includes('1. Delegate to the `blog-planner` agent — input: the topic the user gave — output: `work/blog/<topic>/outline.md`'));
-  assert.ok(s.includes('3. Delegate to the `blog-editor` agent — input: draft.md — output: `work/blog/<topic>/final.md`'));
+  assert.ok(s.includes('`work/feature/<topic>/`'));
+  assert.ok(s.includes('1. Delegate to the `feature-planner` agent — input: the feature request the user gave — output: `work/feature/<topic>/plan.md`'));
+  assert.ok(s.includes('4. Delegate to the `feature-reviewer` agent — input: plan.md, changes.md, and test-report.md — output: `work/feature/<topic>/review.md`'));
   assert.ok(s.includes('with the Agent tool'));
   // The last bullet keeps the entry from pausing outside its confirmation points.
   const lastLine = s.split('\n').pop();
@@ -73,7 +73,7 @@ test('protection settings additions', () => {
 test('with envProtection=false there is neither a script nor settings', () => {
   const off = loadBp(); off.projectBaseline.envProtection = false;
   const f = renderHarness(off, recipes);
-  assert.equal(f.length, 7);
+  assert.equal(f.length, 9);
   assert.ok(!f.some((x) => x.kind === 'hook-script'));
   const a = renderSettingsAdditions(off, recipes);
   assert.deepEqual(a.denyRules, []); assert.deepEqual(a.hooks, []);
@@ -84,11 +84,11 @@ test('entry-scoped hooks go into the entry skill frontmatter, and hooks of the s
   const checklist = { checklist: ['item'] };
   b.hooks = [
     { recipe: 'output-check', scope: 'entry', params: checklist },
-    { recipe: 'output-check', scope: 'role:editor', params: checklist },
-    { recipe: 'output-check', scope: 'role:editor', params: { checklist: ['second'] } },
+    { recipe: 'output-check', scope: 'role:reviewer', params: checklist },
+    { recipe: 'output-check', scope: 'role:reviewer', params: { checklist: ['second'] } },
   ];
   const f = Object.fromEntries(renderHarness(b, recipes).map((x) => [x.path, x]));
-  const entry = parseFrontmatter(f['.claude/skills/blog/SKILL.md'].content).data;
+  const entry = parseFrontmatter(f['.claude/skills/feature/SKILL.md'].content).data;
   assert.equal(entry.hooks.Stop.length, 1);
-  assert.equal(parseFrontmatter(f['.claude/agents/blog-editor.md'].content).data.hooks.Stop.length, 2);
+  assert.equal(parseFrontmatter(f['.claude/agents/feature-reviewer.md'].content).data.hooks.Stop.length, 2);
 });

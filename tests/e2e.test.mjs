@@ -11,7 +11,7 @@ import { join, relative } from 'node:path';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const blueprintPath = join(repoRoot, 'tests', 'fixtures', 'blog.blueprint.json');
+const blueprintPath = join(repoRoot, 'tests', 'fixtures', 'feature.blueprint.json');
 
 /** Temp dirs created by this file; removed in after(). @type {string[]} */
 const tempDirs = [];
@@ -105,13 +105,13 @@ test('criterion 1: install into an empty project with .env and a space in its pa
   const r = install(dir);
   assert.equal(r.status, 0, r.stderr);
 
-  for (const role of ['planner', 'writer', 'editor']) {
-    assert.ok(existsSync(join(dir, `.claude/agents/blog-${role}.md`)), `agent ${role}`);
-    assert.ok(existsSync(join(dir, `.claude/skills/blog-${role}-playbook/SKILL.md`)), `playbook ${role}`);
+  for (const role of ['planner', 'implementer', 'tester', 'reviewer']) {
+    assert.ok(existsSync(join(dir, `.claude/agents/feature-${role}.md`)), `agent ${role}`);
+    assert.ok(existsSync(join(dir, `.claude/skills/feature-${role}-playbook/SKILL.md`)), `playbook ${role}`);
   }
-  assert.ok(existsSync(join(dir, '.claude/skills/blog/SKILL.md')), 'entry skill');
+  assert.ok(existsSync(join(dir, '.claude/skills/feature/SKILL.md')), 'entry skill');
   assert.ok(existsSync(join(dir, '.claude/hooks/harness-kit/env-guard.mjs')), 'env-guard');
-  assert.ok(existsSync(join(dir, '.claude/harness-kit/blog.json')), 'harness record');
+  assert.ok(existsSync(join(dir, '.claude/harness-kit/feature.json')), 'harness record');
   assert.ok(existsSync(join(dir, '.claude/harness-kit/_project.json')), 'project record');
 
   const settingsText = readFileSync(join(dir, '.claude/settings.json'), 'utf8');
@@ -139,10 +139,10 @@ test('criterion 1: install into an empty project with .env and a space in its pa
 });
 
 test('criterion 4: a same-name file makes plan exit 1, and apply writes nothing (directory snapshot identical)', () => {
-  const dir = makeProject({ '.claude/agents/blog-planner.md': '---\nname: blog-planner\ndescription: mine\n---\nuser file\n' });
+  const dir = makeProject({ '.claude/agents/feature-planner.md': '---\nname: feature-planner\ndescription: mine\n---\nuser file\n' });
   const before = snapshot(dir);
   const { p } = planBlockedThenApply(dir);
-  assert.ok(p.stdout.includes('[conflict] .claude/agents/blog-planner.md'), p.stdout);
+  assert.ok(p.stdout.includes('[conflict] .claude/agents/feature-planner.md'), p.stdout);
   assert.deepEqual(snapshot(dir), before, 'apply must not write');
 });
 
@@ -188,7 +188,7 @@ test('installing the same blueprint again exits 1 because of the harness record 
   assert.equal(install(dir).status, 0);
   const before = snapshot(dir);
   const { p } = planBlockedThenApply(dir);
-  assert.ok(p.stdout.includes('[conflict] .claude/harness-kit/blog.json'), p.stdout);
+  assert.ok(p.stdout.includes('[conflict] .claude/harness-kit/feature.json'), p.stdout);
   assert.ok(p.stdout.includes('A harness with the same name already exists.'), p.stdout);
   assert.deepEqual(snapshot(dir), before, 'second install must not change anything');
 });

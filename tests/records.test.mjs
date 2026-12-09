@@ -14,7 +14,7 @@ import { loadRecipes } from '../scripts/lib/recipes.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 /** @type {Blueprint} */
-const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const files = renderHarness(bp, recipes);
 const meta = { now: '2026-12-09T00:00:00.000Z', kitVersion: '0.1.0' };
 
@@ -35,12 +35,12 @@ test('record round trip: reading a written record with readRecords gives the sam
 });
 
 test('a broken record becomes a RECORD_PARSE error issue and does not throw', () => {
-  const dir = makeTempProject({ '.claude/harness-kit/blog.json': '{' });
+  const dir = makeTempProject({ '.claude/harness-kit/feature.json': '{' });
   try {
     const r = readRecords(dir);
     assert.deepEqual(r.issues.map((i) => i.code), ['RECORD_PARSE']);
     assert.equal(r.issues[0].level, 'error');
-    assert.equal(r.issues[0].path, '.claude/harness-kit/blog.json');
+    assert.equal(r.issues[0].path, '.claude/harness-kit/feature.json');
   } finally { removeTempProject(dir); }
 });
 
@@ -76,9 +76,9 @@ test('ownedPaths distinguishes harness-owned and project-owned files', () => {
   const guard = owned.get('.claude/hooks/harness-kit/env-guard.mjs');
   assert.equal(guard?.owner, 'project');
   assert.equal(guard?.harness, undefined);
-  const planner = owned.get('.claude/agents/blog-planner.md');
+  const planner = owned.get('.claude/agents/feature-planner.md');
   assert.equal(planner?.owner, 'harness');
-  assert.equal(planner?.harness, 'blog');
+  assert.equal(planner?.harness, 'feature');
   assert.match(planner?.sha256 ?? '', /^[0-9a-f]{64}$/);
 });
 

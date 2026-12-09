@@ -13,7 +13,7 @@ import { renderSettingsAdditions } from '../scripts/lib/render.mjs';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
-const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const GUARD = '.claude/hooks/harness-kit/env-guard.mjs';
 
 /** @param {Record<string, unknown>} [over] */
@@ -38,7 +38,7 @@ test('empty project: all new, settings created, ok, nothing written', () => {
   const before = snapshot(dir);
   const p = computePlan(dir, bp, deps());
   assert.equal(p.ok, true);
-  assert.equal(p.entries.length, 10);
+  assert.equal(p.entries.length, 12);
   assert.ok(p.entries.every((e) => e.status === 'new'));
   assert.ok(p.settings);
   assert.equal(p.settings?.before, null);
@@ -48,9 +48,9 @@ test('empty project: all new, settings created, ok, nothing written', () => {
 });
 
 test('an agent file with the same name gives conflict, ok=false', () => {
-  const dir = makeTempProject({ '.claude/agents/blog-planner.md': 'different content' });
+  const dir = makeTempProject({ '.claude/agents/feature-planner.md': 'different content' });
   const p = computePlan(dir, bp, deps());
-  const e = p.entries.find((x) => x.path === '.claude/agents/blog-planner.md');
+  const e = p.entries.find((x) => x.path === '.claude/agents/feature-planner.md');
   assert.equal(e?.status, 'conflict');
   assert.equal(e?.reason, 'This file already exists. Change the harness name or role id.');
   assert.equal(p.ok, false);
@@ -58,9 +58,9 @@ test('an agent file with the same name gives conflict, ok=false', () => {
 });
 
 test('an existing harness record gives conflict with the same-name reason', () => {
-  const dir = makeTempProject({ '.claude/harness-kit/blog.json': '{"old":true}' });
+  const dir = makeTempProject({ '.claude/harness-kit/feature.json': '{"old":true}' });
   const p = computePlan(dir, bp, deps());
-  const e = p.entries.find((x) => x.path === '.claude/harness-kit/blog.json');
+  const e = p.entries.find((x) => x.path === '.claude/harness-kit/feature.json');
   assert.equal(e?.status, 'conflict');
   assert.equal(e?.reason, 'A harness with the same name already exists.');
   assert.equal(p.ok, false);
@@ -68,10 +68,10 @@ test('an existing harness record gives conflict with the same-name reason', () =
 });
 
 test('a CRLF file with the same content is same', () => {
-  const planner = renderHarness(bp, recipes).find((f) => f.path === '.claude/agents/blog-planner.md');
-  const dir = makeTempProject({ '.claude/agents/blog-planner.md': (planner?.content ?? '').replace(/\n/g, '\r\n') });
+  const planner = renderHarness(bp, recipes).find((f) => f.path === '.claude/agents/feature-planner.md');
+  const dir = makeTempProject({ '.claude/agents/feature-planner.md': (planner?.content ?? '').replace(/\n/g, '\r\n') });
   const p = computePlan(dir, bp, deps());
-  assert.equal(p.entries.find((x) => x.path === '.claude/agents/blog-planner.md')?.status, 'same');
+  assert.equal(p.entries.find((x) => x.path === '.claude/agents/feature-planner.md')?.status, 'same');
   assert.equal(p.ok, true);
   removeTempProject(dir);
 });
@@ -105,7 +105,7 @@ test('an env-guard that still matches the recorded baseline is updated', () => {
 
 test('a personal skill with the same name as the entry gives ENTRY_SHADOWED', () => {
   const dir = makeTempProject({});
-  const homeDir = makeTempProject({ '.claude/skills/blog/SKILL.md': '---\nname: blog\ndescription: mine\n---\nx\n' });
+  const homeDir = makeTempProject({ '.claude/skills/feature/SKILL.md': '---\nname: feature\ndescription: mine\n---\nx\n' });
   const p = computePlan(dir, bp, deps({ homeDir }));
   assert.ok(p.issues.some((i) => i.code === 'ENTRY_SHADOWED' && i.level === 'error'));
   assert.equal(p.ok, false);
@@ -146,7 +146,7 @@ test('the user\'s malformed agent file is a warning, never an error', () => {
 test('the approval code is the same even if the time differs, and changes with the plan', () => {
   const dir = makeTempProject({});
   assert.equal(computePlan(dir, bp, deps()).digest, computePlan(dir, bp, deps({ now: '2027-01-01T00:00:00Z' })).digest);
-  const other = makeTempProject({ '.claude/agents/blog-planner.md': 'x' });
+  const other = makeTempProject({ '.claude/agents/feature-planner.md': 'x' });
   assert.notEqual(computePlan(dir, bp, deps()).digest, computePlan(other, bp, deps()).digest);
   removeTempProject(dir); removeTempProject(other);
 });
@@ -219,13 +219,13 @@ test('M5: an argumentHint of {} is a blueprint error, not a crash', () => {
 });
 
 test('I5: a project command with the entry name is a NAME_COLLISION (a skill would replace it)', () => {
-  for (const rel of ['.claude/commands/blog.md', '.claude/commands/tools/blog.md']) {
-    const dir = makeTempProject({ [rel]: 'Write a blog post.\n' });
+  for (const rel of ['.claude/commands/feature.md', '.claude/commands/tools/feature.md']) {
+    const dir = makeTempProject({ [rel]: 'Implement a feature.\n' });
     const p = computePlan(dir, bp, deps());
     const hit = p.issues.find((i) => i.code === 'NAME_COLLISION');
     assert.equal(hit?.level, 'error', rel);
     assert.equal(hit?.path, rel);
-    assert.match(hit?.message ?? '', /\/blog/);
+    assert.match(hit?.message ?? '', /\/feature/);
     assert.equal(p.ok, false);
     removeTempProject(dir);
   }
@@ -236,7 +236,7 @@ test('I5: a project command with the entry name is a NAME_COLLISION (a skill wou
 
 test('I5: a personal command with the entry or a playbook name is a NAME_COLLISION', () => {
   const dir = makeTempProject({});
-  for (const name of ['blog', 'blog-editor-playbook']) {
+  for (const name of ['feature', 'feature-reviewer-playbook']) {
     const homeDir = makeTempProject({ [`.claude/commands/${name}.md`]: 'mine\n' });
     const p = computePlan(dir, bp, deps({ homeDir }));
     const hit = p.issues.find((i) => i.code === 'NAME_COLLISION');
@@ -250,9 +250,9 @@ test('I5: a personal command with the entry or a playbook name is a NAME_COLLISI
 
 test('I5: a user agent or skill whose frontmatter name equals a generated name is a NAME_COLLISION', () => {
   const cases = {
-    '.claude/agents/my-planner.md': '---\nname: blog-planner\ndescription: mine\n---\nbody\n',
-    '.claude/skills/my-blog/SKILL.md': '---\nname: blog\ndescription: mine\n---\nbody\n',
-    '.claude/skills/pb/SKILL.md': '---\nname: blog-writer-playbook\ndescription: mine\n---\nbody\n',
+    '.claude/agents/my-planner.md': '---\nname: feature-planner\ndescription: mine\n---\nbody\n',
+    '.claude/skills/my-feature/SKILL.md': '---\nname: feature\ndescription: mine\n---\nbody\n',
+    '.claude/skills/pb/SKILL.md': '---\nname: feature-implementer-playbook\ndescription: mine\n---\nbody\n',
   };
   for (const [rel, content] of Object.entries(cases)) {
     const dir = makeTempProject({ [rel]: content });

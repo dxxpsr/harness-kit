@@ -5,8 +5,8 @@ import { parseFrontmatter, serializeFrontmatter, FrontmatterError } from '../scr
 import { makeTempProject, removeTempProject, readText } from './helpers.mjs';
 
 test('nested hooks structure is identical after writing and reading back', () => {
-  const data = { name: 'blog-editor', description: 'Proofread: "facts" check #1 café 日本語 🚀\nsecond line',
-    tools: 'Read, Edit', skills: ['blog-editor-playbook'],
+  const data = { name: 'feature-reviewer', description: 'Review: "facts" check #1 café 日本語 🚀\nsecond line',
+    tools: 'Read, Edit', skills: ['feature-reviewer-playbook'],
     hooks: { Stop: [{ hooks: [{ type: 'prompt', prompt: 'Check: $ARGUMENTS' }] }] } };
   const text = serializeFrontmatter(data, 'body\n');
   assert.deepEqual(parseFrontmatter(text), { hasFrontmatter: true, data, body: 'body\n' });

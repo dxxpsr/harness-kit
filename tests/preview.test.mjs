@@ -10,7 +10,7 @@ import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
-const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const deps = () => ({ recipes, homeDir: makeTempProject({}), now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0' });
 
 test('the preview has the sections, status labels, the actual hook command, and the approval code', () => {
@@ -18,8 +18,8 @@ test('the preview has the sections, status labels, the actual hook command, and 
   const plan = computePlan(dir, bp, deps());
   const out = formatPreview(bp, plan, recipes);
   for (const s of ['[Roles]', '[Workflow]', '[Hooks · owned by this harness]', '[Project protection (shared) · installed once, kept when harnesses are removed]', '[Files]',
-    '[new] .claude/agents/blog-editor.md', '[changed] .claude/settings.json (additions only)', 'env-guard.mjs',
-    'node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example', 'Harness plan: blog  (execution harness · 3 roles · 8 files · 1 hooks · project protection on)']) {
+    '[new] .claude/agents/feature-reviewer.md', '[changed] .claude/settings.json (additions only)', 'env-guard.mjs',
+    'node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example', 'Harness plan: feature  (execution harness · 4 roles · 10 files · 1 hooks · project protection on)']) {
     assert.ok(out.includes(s), s);
   }
   assert.ok(out.trimEnd().endsWith(`Approval code: ${plan.digest}`));
@@ -32,12 +32,12 @@ test('shows installed when protection already exists, and the conflict reason un
   const dir2 = makeTempProject({
     '.claude/settings.json': first.settings?.after ?? '',
     '.claude/hooks/harness-kit/env-guard.mjs': first.entries.find((e) => e.kind === 'hook-script')?.content ?? '',
-    '.claude/agents/blog-planner.md': 'different',
+    '.claude/agents/feature-planner.md': 'different',
   });
   const out = formatPreview(bp, computePlan(dir2, bp, deps()), recipes);
   assert.ok(out.includes(' installed'));
   assert.ok(!out.includes('[changed] .claude/settings.json'));
-  assert.ok(out.includes('[conflict] .claude/agents/blog-planner.md\n   This file already exists. Change the harness name or role id.'));
+  assert.ok(out.includes('[conflict] .claude/agents/feature-planner.md\n   This file already exists. Change the harness name or role id.'));
   removeTempProject(dir); removeTempProject(dir2);
 });
 

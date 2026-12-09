@@ -110,7 +110,7 @@ const COMMAND_SCAN_MAX_DEPTH = 3;
 /**
  * Lists command files (`*.md`) under a `.claude/commands` folder, subfolders included, as sorted POSIX paths relative to it.
  * Why subfolders: Claude Code names a command after its file name only (a subfolder just groups it), so
- * `frontend/blog.md` defines `/blog` too. Symlinked folders are not followed (avoids loops); a missing or unreadable
+ * `frontend/deploy.md` defines `/deploy` too. Symlinked folders are not followed (avoids loops); a missing or unreadable
  * folder gives an empty list instead of an error.
  * @param {string} commandsDir absolute path of the commands folder
  * @param {Io} [io]
@@ -142,7 +142,7 @@ export function listCommandFiles(commandsDir, io = defaultIo) {
 }
 
 /**
- * The command name a command file defines: its file name without `.md` (`frontend/blog.md` -> `blog`).
+ * The command name a command file defines: its file name without `.md` (`frontend/deploy.md` -> `deploy`).
  * @param {string} rel
  * @returns {string}
  */

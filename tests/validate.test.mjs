@@ -13,11 +13,20 @@ import { PATHS } from '../scripts/lib/constants.mjs';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
-const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const rendered = renderHarness(bp, recipes);
-const okCtx = { skillNames: new Set(['blog', 'blog-planner-playbook', 'blog-writer-playbook', 'blog-editor-playbook']), fileExists: () => true };
+const okCtx = { skillNames: new Set(['feature', 'feature-planner-playbook', 'feature-implementer-playbook', 'feature-tester-playbook', 'feature-reviewer-playbook']), fileExists: () => true };
 /** @param {string} p @param {string} content @param {boolean} [owned] */
 const agent = (p, content, owned = true) => ({ path: `.claude/agents/${p}.md`, content, owned });
+/**
+ * The fixture's implementer and tester carry Bash on purpose (they build and run tests), so a healthy install always reports
+ * exactly these two warnings and nothing else.
+ * @type {import('../scripts/lib/types.mjs').Issue[]}
+ */
+const BASH_WARNINGS = ['implementer', 'tester'].map((id) => ({
+  level: 'warning', code: 'AGENT_TOOL_BASH', path: `.claude/agents/feature-${id}.md`,
+  message: 'tools includes Bash, so shell commands can be run. Review it in the preview.',
+}));
 /** @param {import('../scripts/lib/types.mjs').Issue[]} issues */
 const codes = (issues) => issues.map((i) => i.code).sort();
 
@@ -103,20 +112,20 @@ function installed() {
 
 test('validateProject: a healthy installed state has no issues', () => {
   const dir = installed();
-  try { assert.deepEqual(validateProject(dir), []); } finally { removeTempProject(dir); }
+  try { assert.deepEqual(validateProject(dir), BASH_WARNINGS); } finally { removeTempProject(dir); }
 });
 
 test('validateProject: deleting a file gives FILE_MISSING, editing it gives a FILE_MODIFIED warning', () => {
   const dir = installed();
   try {
-    rmSync(join(dir, '.claude/agents/blog-writer.md'));
+    rmSync(join(dir, '.claude/agents/feature-implementer.md'));
     const missing = validateProject(dir);
-    assert.ok(missing.some((i) => i.code === 'FILE_MISSING' && i.level === 'error' && i.path === '.claude/agents/blog-writer.md'));
+    assert.ok(missing.some((i) => i.code === 'FILE_MISSING' && i.level === 'error' && i.path === '.claude/agents/feature-implementer.md'));
     assert.ok(missing.some((i) => i.code === 'HARNESS_FLOW_AGENT_MISSING'));
-    writeFileSync(join(dir, '.claude/agents/blog-writer.md'), rendered.find((f) => f.path.endsWith('blog-writer.md'))?.content + '\nextra note', 'utf8');
+    writeFileSync(join(dir, '.claude/agents/feature-implementer.md'), rendered.find((f) => f.path.endsWith('feature-implementer.md'))?.content + '\nextra note', 'utf8');
     const modified = validateProject(dir);
-    assert.deepEqual(modified.map((i) => [i.level, i.code]), [['warning', 'FILE_MODIFIED']]);
-    rmSync(join(dir, '.claude/skills/blog-editor-playbook'), { recursive: true });
+    assert.deepEqual(modified.map((i) => [i.level, i.code]), [['warning', 'FILE_MODIFIED'], ['warning', 'AGENT_TOOL_BASH'], ['warning', 'AGENT_TOOL_BASH']]);
+    rmSync(join(dir, '.claude/skills/feature-reviewer-playbook'), { recursive: true });
     const pb = validateProject(dir).map((i) => i.code);
     assert.ok(pb.includes('HARNESS_PLAYBOOK_MISSING') && pb.includes('AGENT_SKILL_MISSING'));
   } finally { removeTempProject(dir); }
@@ -125,9 +134,9 @@ test('validateProject: deleting a file gives FILE_MISSING, editing it gives a FI
 test('validateProject: an owned file converted to CRLF is not FILE_MODIFIED', () => {
   const dir = installed();
   try {
-    const f = rendered.find((x) => x.path.endsWith('blog-writer.md'));
-    writeFileSync(join(dir, '.claude/agents/blog-writer.md'), (f?.content ?? '').replace(/\n/g, '\r\n'), 'utf8');
-    assert.deepEqual(validateProject(dir), []);
+    const f = rendered.find((x) => x.path.endsWith('feature-implementer.md'));
+    writeFileSync(join(dir, '.claude/agents/feature-implementer.md'), (f?.content ?? '').replace(/\n/g, '\r\n'), 'utf8');
+    assert.deepEqual(validateProject(dir), BASH_WARNINGS);
   } finally { removeTempProject(dir); }
 });
 
@@ -136,12 +145,12 @@ test('validateProject: broken record/settings, missing env rules, broken hook', 
   try {
     writeFileSync(join(dir, PATHS.kit, 'broken.json'), '{', 'utf8');
     writeFileSync(join(dir, PATHS.settings), '{oops', 'utf8');
-    assert.deepEqual(codes(validateProject(dir)), ['RECORD_PARSE', 'SETTINGS_PARSE']);
+    assert.deepEqual(codes(validateProject(dir)), ['AGENT_TOOL_BASH', 'AGENT_TOOL_BASH', 'RECORD_PARSE', 'SETTINGS_PARSE']);
     writeFileSync(join(dir, PATHS.settings), JSON.stringify({
       hooks: { Bogus: [{ hooks: [{ type: 'command', command: 'node', args: ['$CLAUDE_PROJECT_DIR/.claude/hooks/harness-kit/none.mjs'] }] }], Stop: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] },
     }), 'utf8');
     const c = codes(validateProject(dir));
-    assert.deepEqual(c, ['ENV_RULES_MISSING', 'HOOK_SCRIPT_MISSING', 'HOOK_UNBRACED_VAR', 'HOOK_UNKNOWN_EVENT', 'RECORD_PARSE']);
+    assert.deepEqual(c, ['AGENT_TOOL_BASH', 'AGENT_TOOL_BASH', 'ENV_RULES_MISSING', 'HOOK_SCRIPT_MISSING', 'HOOK_UNBRACED_VAR', 'HOOK_UNKNOWN_EVENT', 'RECORD_PARSE']);
   } finally { removeTempProject(dir); }
 });
 
@@ -150,7 +159,7 @@ test('validateProject: another\'s agent gets warnings only, no errors', () => {
   try {
     writeFileSync(join(dir, '.claude/agents/mine.md'), '---\nname: Mine\npermissionMode: x\n---\nb', 'utf8');
     const issues = validateProject(dir);
-    assert.deepEqual(issues.map((i) => [i.level, i.code]), [['warning', 'AGENT_DESCRIPTION_MISSING']]);
+    assert.deepEqual(issues.map((i) => [i.level, i.code]), [['warning', 'AGENT_TOOL_BASH'], ['warning', 'AGENT_TOOL_BASH'], ['warning', 'AGENT_DESCRIPTION_MISSING']]);
   } finally { removeTempProject(dir); }
 });
 
@@ -190,6 +199,6 @@ test('validateProject: catches a kit-owned flat handler in settings.json and lea
       permissions: { deny: renderSettingsAdditions(bp, recipes).denyRules },
       hooks: { Bogus: [flat], Stop: [{ type: 'http', url: 'u' }], Other: 'str' },
     }), 'utf8');
-    assert.deepEqual(codes(validateProject(dir)), ['HOOK_BAD_STRUCTURE', 'HOOK_UNKNOWN_EVENT']);
+    assert.deepEqual(codes(validateProject(dir)), ['AGENT_TOOL_BASH', 'AGENT_TOOL_BASH', 'HOOK_BAD_STRUCTURE', 'HOOK_UNKNOWN_EVENT']);
   } finally { removeTempProject(dir); }
 });
