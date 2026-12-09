@@ -7,6 +7,7 @@ import { readFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { collectStatus } from '../scripts/lib/status.mjs';
+import { detectTooling } from '../scripts/lib/tooling.mjs';
 import { applyPlan } from '../scripts/lib/apply.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
@@ -53,6 +54,7 @@ test('project signals and empty project defaults', () => {
   assert.deepEqual({ ...s.signals, envFiles: [] }, {
     envFiles: [], hasPackageJson: true, hasGit: true, hasClaudeMd: true,
     manifests: ['package.json'], folders: [], packageScripts: [],
+    tooling: { languages: ['javascript'], packageManager: null, lockfiles: [], formatters: [], linters: [], migrationDirs: [] },
   });
   assert.equal(s.kitVersion, '0.1.0');
   assert.equal(s.projectDir, dir);
@@ -82,6 +84,9 @@ test('project signals list manifest files, top-level folders and package.json sc
     assert.deepEqual(s.signals.manifests, ['Dockerfile', 'package.json', 'pyproject.toml']);
     assert.deepEqual(s.signals.folders, ['.github/workflows', 'docs', 'src', 'tests']);
     assert.deepEqual(s.signals.packageScripts, ['deploy', 'lint', 'test']);
+    assert.deepEqual(s.signals.tooling, {
+      languages: ['javascript', 'python'], packageManager: null, lockfiles: [], formatters: [], linters: [], migrationDirs: [],
+    });
     const json = JSON.stringify(s);
     assert.ok(!json.includes('fake-token-123'), 'script values must never be reported');
     assert.ok(!json.includes('fake-secret-456'), 'env file contents must never be reported');
@@ -167,4 +172,23 @@ test('M6: a harness record whose blueprint.roles/hooks are not lists gives an is
   assert.deepEqual(h2?.roles, ['ok']);
   assert.deepEqual(h2?.hooks, ['output-check']);
   removeTempProject(dir);
+});
+
+test('signals.tooling is the detectTooling object for the same project', () => {
+  // Why: the skill reads tooling from status before it decides to scan, so both must report the same facts.
+  const dir = makeTempProject({
+    'package.json': JSON.stringify({ devDependencies: { prettier: '3', eslint: '9' } }),
+    'pnpm-lock.yaml': '', 'tsconfig.json': '{}', 'prisma/migrations/0001/migration.sql': '', '.env': 'SECRET=fake-tooling-secret',
+  });
+  try {
+    const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
+    assert.deepEqual(s.signals.tooling, {
+      languages: ['javascript', 'typescript'], packageManager: 'pnpm', lockfiles: ['pnpm-lock.yaml'],
+      formatters: ['prettier'], linters: ['eslint'], migrationDirs: ['prisma/migrations'],
+    });
+    assert.deepEqual(s.signals.tooling, detectTooling(dir));
+    assert.ok(!JSON.stringify(s).includes('fake-tooling-secret'));
+  } finally {
+    removeTempProject(dir);
+  }
 });

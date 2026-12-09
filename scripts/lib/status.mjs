@@ -7,6 +7,7 @@ import { commandNameOf, defaultIo, listAgentPaths, listCommandFiles, listSkillPa
 import { parseFrontmatter } from './frontmatter.mjs';
 import { readRecords, ownedPaths } from './records.mjs';
 import { readEnvProtection } from './settings.mjs';
+import { detectTooling } from './tooling.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -23,7 +24,8 @@ const isEnvFileName = (name) => name === '.env' || name === '.envrc' || name.sta
 
 // Project-type signals. When the user asks for a team without a goal, the skill suggests teams from these.
 // Only fixed names at the project root are checked, so the scan is cheap and can never touch an env file.
-const MANIFEST_FILES = [
+// `scan` reuses the list to put manifests first among its candidate files.
+export const MANIFEST_FILES = [
   'package.json', 'pyproject.toml', 'requirements.txt', 'setup.py', 'go.mod', 'Cargo.toml', 'pom.xml',
   'build.gradle', 'build.gradle.kts', 'Gemfile', 'composer.json', 'Makefile', 'Dockerfile',
   'docker-compose.yml', 'compose.yaml',
@@ -241,6 +243,7 @@ export function collectStatus(projectDir, homeDir, opts) {
       manifests: existingOf(projectDir, MANIFEST_FILES, 'file', io),
       folders: existingOf(projectDir, SIGNAL_FOLDERS, 'dir', io),
       packageScripts: readPackageScriptNames(projectDir, io),
+      tooling: detectTooling(projectDir, io),
     },
     issues,
   };
