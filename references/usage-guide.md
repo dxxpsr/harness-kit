@@ -7,40 +7,41 @@ What to tell the user after `apply` prints `Installed.`. Read this in Step 9 of 
 Fill in each part for the installed harness. Leave out a part only when it does not apply (for example the hook part when `hooks[]` is empty).
 
 1. **Ready**: one line: `/<name>` is installed, with its roles (by title) and the output folder `<workDir>/<topic>/`.
-2. **Try it**: 2-3 real example commands for the user's own goal, each with one line on what happens. For a blog harness: `/blog spring travel packing list`, `/blog how to start running at 40`.
+2. **Try it**: 2-3 real example commands for the user's own goal, each with one line on what happens. For a feature harness: `/feature password reset API`, `/feature export orders as CSV`.
 3. **Automatic rules**: one plain sentence per installed rule:
    - each `output-check`: "When the <role> finishes, Claude checks that its report covers <checklist items>. If something is missing, the <role> is sent back to finish it."
    - project protection (whether installed now or already there): "Claude cannot read `.env`, `.env.*` or `.envrc` files anywhere in this project (`.env.example` stays readable). Simple commands that read one of those files, such as `cat .env`, are blocked outright. For other Bash commands that mention one, such as a `node -e` one-liner or a script, Claude Code asks you before running it."
-4. **Limits of the protection**: see "Project protection: scope and limits" below. Say it in two or three sentences.
+4. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences.
 5. **When hooks run**: the two rules in "When hooks run" below, in two sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog.
 6. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
 7. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text.
 8. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
 
-## Example (blog harness, English)
+## Example (feature harness, English)
 
 ```text
-/blog is ready: a planner, a writer and an editor. Their files go to work/blog/<topic>/.
+/feature is ready: a planner, an implementer, a tester and a reviewer. Their files go to work/feature/<topic>/.
 
 Try it:
-- /blog spring travel packing list: outline, draft, then a proofread final.md
-- /blog how to start running at 40
+- /feature password reset API: plan.md, changes.md, test-report.md, then review.md
+- /feature export orders as CSV
 
 Automatic rules:
-- When the editor finishes, Claude checks that its report covers spelling, facts and the publishing
-  checklist. If something is missing, the editor is sent back to finish it.
+- When the reviewer finishes, Claude checks that its report covers every changed file, the acceptance
+  criteria and the severity ranking of the findings. If something is missing, the reviewer is sent back
+  to finish it.
 - Claude cannot read .env, .env.* or .envrc files in this project (.env.example stays readable).
   Simple commands that read one of those files (for example cat .env) are blocked outright; for other Bash
   commands that mention one (for example a node -e one-liner or a script), Claude Code asks you first.
   This keeps secret values out of the conversation; it cannot stop a program from reading the file itself.
 
-The editor's check runs only after you have accepted Claude Code's "trust this folder" prompt here in an
+The reviewer's check runs only after you have accepted Claude Code's "trust this folder" prompt here in an
 interactive session; until then it is skipped, also in `claude -p` runs.
 To turn hooks off just for you, add "disableAllHooks": true to .claude/settings.local.json; this turns off
 every hook, including the .env check (the .env read block stays).
 Commit .claude/agents, .claude/skills, .claude/hooks/harness-kit, .claude/settings.json and
-.claude/harness-kit/*.json so teammates can use /blog without harness-kit (the record includes your
-original request text). If /blog does not show up, run /reload-skills.
+.claude/harness-kit/*.json so teammates can use /feature without harness-kit (the record includes your
+original request text). If /feature does not show up, run /reload-skills.
 ```
 
 ## Facts to draw on
@@ -66,8 +67,8 @@ The two kinds of hooks behave differently. Do not merge them into one rule.
 - **All hooks**: add `"disableAllHooks": true` to `.claude/settings.local.json` (personal, not committed) to turn them off only for yourself; in the committed `.claude/settings.json` it turns them off for everyone who uses the project. Either way it turns off every hook, including the `env-guard` protection hook and any other hooks the user has. The `.env` deny rules keep working.
 - **One `output-check`**: delete the `hooks:` block from that agent's file, `.claude/agents/<name>-<id>.md`.
 - **`env-guard`**: delete its entry under `hooks` → `PreToolUse` in `.claude/settings.json` first; then the file `.claude/hooks/harness-kit/env-guard.mjs` can be deleted too. Never delete only the file: the remaining entry would show an error on every Bash command.
-- **All of the protection**: also delete the four `Read(...)` rules for `.env` files from `permissions.deny`.
-- Hand-edited files are fine. harness-kit notes that they were changed by the user (`validate` shows a `FILE_MODIFIED` warning) and will not overwrite them. A deleted file that harness-kit installed shows up in `validate` as `FILE_MISSING`; that is expected after turning something off.
+- **All of the protection**: also delete the `Read(...)` rules for `.env` files from `permissions.deny` (three, plus one exception rule per exception, four by default).
+- Hand-edited files are fine. harness-kit notes that they were changed by the user (`validate` shows a `FILE_MODIFIED` warning) and will not overwrite them. A deleted file that harness-kit installed shows up in `validate` as `FILE_MISSING`; that is expected after turning something off (`validate` then reports an error and exits 1; this is harmless).
 
 ### Playbooks are meant for their agent
 

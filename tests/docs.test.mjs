@@ -48,7 +48,11 @@ test('the example blueprint plans cleanly in an empty project (installable as wr
   const home = makeTempProject({});
   try {
     const plan = computePlan(dir, exampleBlueprint(), { recipes, homeDir: home, now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0' });
-    assert.deepEqual(plan.issues, []);
+    // The only issues are the expected Bash notices: the implementer and the tester need Bash to build and run tests.
+    assert.deepEqual(
+      plan.issues.map((i) => `${i.level} ${i.code} ${i.path}`).sort(),
+      ['implementer', 'tester'].map((id) => `warning AGENT_TOOL_BASH .claude/agents/feature-${id}.md`),
+    );
     assert.equal(plan.ok, true);
     assert.ok(plan.entries.every((e) => e.status === 'new'));
   } finally {
@@ -67,7 +71,7 @@ test('SKILL.md frontmatter', () => {
   assert.equal(data['argument-hint'], '[goal for the team you want]');
   // Model invocation must stay allowed so a plain-language request ("build me an agent team") can trigger the skill.
   assert.equal('disable-model-invocation' in data, false);
-  for (const phrase of ['build me an agent team', '하네스 만들어줘', '에이전트 팀 구성해줘']) {
+  for (const phrase of ['build me an agent team', 'set up a harness team', '하네스 만들어줘', '하네스 팀 구성해줘', '에이전트 팀 구성해줘']) {
     assert.ok(description.includes(phrase), `description must list the trigger phrase: ${phrase}`);
   }
   assert.ok(body.split('\n').length <= SKILL_BODY_WARN_LINES, 'SKILL.md body must stay within the recommended line limit');

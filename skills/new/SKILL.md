@@ -1,6 +1,6 @@
 ---
 name: new
-description: "Designs and installs a project-scoped AI work team (a harness) from a goal stated in plain language: role agents, each with its own playbook skill, an entry command that runs them in order, vetted hooks, and .env protection. Nothing is written until the user approves the exact preview. Use when the user states a goal or domain and asks to build an agent team, a harness, or a multi-agent workflow for it, for example 'build me an agent team for blog posts', 'set up a harness for writing API docs', 'make a team that researches competitors'. Users may also ask in Korean, for example '하네스 만들어줘', '하네스 구성해줘', '에이전트 팀 구성해줘', '에이전트 팀 만들어줘', '블로그 쓰는 팀 만들어줘'."
+description: "Designs and installs a project-scoped AI work team (a harness) from a goal stated in plain language: role agents, each with its own playbook skill, an entry command that runs them in order, vetted hooks, and .env protection. No harness file is installed until the user approves the exact preview. Use when the user asks to build an agent team, a harness, or a multi-agent workflow, with or without a goal, for example 'set up a harness team', 'set up an agent team', 'build me an agent team for feature development', 'make a team that fixes failing tests'. Users may also ask in Korean, for example '하네스 팀 구성해줘', '에이전트 팀 구성해줘', '하네스 만들어줘', '하네스 구성해줘', '에이전트 팀 만들어줘', '기능 개발 팀 만들어줘'."
 argument-hint: "[goal for the team you want]"
 ---
 
@@ -10,7 +10,7 @@ You design a **harness** for the user's goal and install it into this project's 
 
 User's goal: $ARGUMENTS
 
-If the goal above is empty, use the goal the user stated earlier in this conversation. If there is none, ask in one plain sentence what the team should produce, and wait.
+If the goal above is empty, use the goal the user stated earlier in this conversation. If there is none (for example the user only said "set up a harness team"), do not ask an open question: do Step 1, then suggest teams that fit the project as described in "When there is no goal" under Step 2.
 
 Talk to the user in the language they use. Keep messages short and plain: the user may not know what agents, skills or hooks are.
 
@@ -60,11 +60,22 @@ Run `status`. It prints JSON. Use it like this:
 - `protection.installed`: `.env` protection is already in place; the preview will show it as `installed`.
 - `protection.settingsParseable: false`: `.claude/settings.json` cannot be parsed (comments, a byte-order mark, or a syntax error), so the install would stop. Tell the user now, ask them to fix the file and run `/harness-kit:new` again, and stop. Do not edit `settings.json` yourself.
 - `signals.envFiles`: secret env files exist at these paths. Never open them. Mention in Step 9 that they are protected.
-- `issues`: problems in the user's own files. They never block the install. Do not fix them.
+- `signals.manifests`, `signals.folders`, `signals.packageScripts`: what kind of project this is (for example a `package.json` with a `test` script, or `src/` and `tests/` folders). Use them when there is no goal (Step 2). `packageScripts` holds script names only.
+- `issues`: problems found while reading the project. Problems in the user's own agent or skill files never block the install; do not fix them. A `RECORD_PARSE` issue means a harness-kit record is broken: tell the user which file and stop (see Step 6).
 
 ### Step 2. Analyze the goal
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles, the workflow (one output file per step) and the harness name (rules in `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md`).
+Read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles, the workflow (one output file per step) and the harness name. Read the "Name derivation" section of `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md` now, before choosing the name (you read the whole file in Step 5).
+
+#### When there is no goal
+
+Suggest teams that fit the project instead of asking an open question. Base the suggestions only on the `status` output; do not open other files for this.
+
+- Code project (a manifest such as `package.json`, `pyproject.toml` or `go.mod`, or a `src/` or `app/` folder): development teams such as feature development (plan, code, tests, review), bug fixing (reproduce, fix, verify) and code review. When tests exist (a test folder or a `test` script), say the team will run them.
+- A `docs/` folder: also a documentation team.
+- No code signals (an empty or document-only folder): general teams such as research, documentation or content production.
+
+Ask with AskUserQuestion: one question with one option per team. Each option says in one line what the team produces and which signal it is based on (for example "package.json has a test script"). Put the best fit first and mark it as recommended. A question holds up to 4 options, and the user can always type their own goal instead. The chosen team, or the goal the user typed, is the goal from then on: continue with the rest of this step. This question is separate from the design questions in Step 3.
 
 ### Step 3. Ask what the design needs
 
@@ -98,7 +109,7 @@ Run `plan`.
   | `[conflict]` file, or "A harness with the same name already exists." | Choose another harness name or role id |
   | `ENTRY_SHADOWED` | Choose another harness name |
   | `NAME_COLLISION` | An existing command, agent or skill already uses a generated name. Choose another harness name (or role id, if the line names a playbook or an agent) |
-  | `SETTINGS_PARSE` | The blueprint cannot fix this. Show the `SETTINGS_PARSE` line to the user verbatim. It says either that the file could not be parsed (the user fixes the file), or that it is valid JSON the script cannot rewrite safely; then it ends with entries to add by hand (`Add these entries by hand instead, ...: {...}`) in the shape of `settings.json`: relay that JSON as is, so the user can merge it into `.claude/settings.json` and run `/harness-kit:new` again. Then stop. Never edit `settings.json` yourself |
+  | `SETTINGS_PARSE` | The blueprint cannot fix this. Show the `SETTINGS_PARSE` line to the user verbatim. It says either that the file could not be parsed (the user fixes the file), or that it is valid JSON the script cannot rewrite safely, or that it is valid JSON with an unexpected structure (for example `permissions` is not an object; the user fixes the file). For the cannot-rewrite case it ends with entries to add by hand (`Add these entries by hand instead, ...: {...}`) in the shape of `settings.json`: relay that JSON as is, so the user can merge it into `.claude/settings.json` and run `/harness-kit:new` again. Then stop. Never edit `settings.json` yourself |
   | `RECORD_PARSE`, or a conflict on `.claude/harness-kit/_project.json` | A harness-kit record is broken. Tell the user which file, and stop |
 
   If the same error remains after 3 fixes, show its lines to the user, explain, and stop.
@@ -127,7 +138,7 @@ Run `apply` with `--approved <approval-code>`, where the code is the `Approval c
 - **`APPROVAL_MISMATCH`**: the blueprint or the project changed after the preview, and nothing was written. Run `plan` again, show the new preview as is, and ask for approval again (Step 7). Never retry `apply` with a different code.
 - **Output contains `WARNING: Rollback incomplete.`** (exit 1): the install failed and some files could not be restored. Show the whole output to the user verbatim in a code block, say that some files may not be in their state before the install and that the listed files must be checked by hand, and stop. Do not retry and do not fix files yourself.
 - **`APPLY_WRITE_FAILED`** (exit 1): a file could not be read or written (for example a full disk or a missing permission). The blueprint is not the cause. Show the error lines as is, say whether the output ends with `Everything was rolled back.` or `Nothing was written.`, and stop. Do not change the blueprint and do not retry.
-- **Any other failure** (exit 1, ending with `Everything was rolled back.` or `Nothing was written.`): nothing was installed. Fix the blueprint from the error lines and go back to Step 6; the user must approve the new preview. Do this at most 2 times. If it still fails, show the error lines as is, say that nothing was installed and that the draft is kept at its path, and stop.
+- **Any other failure** (exit 1; the output usually ends with `Everything was rolled back.` or `Nothing was written.`; if it only lists `[error]` lines, the draft no longer validates, so treat it like a Step 6 exit 1): nothing was installed. Fix the blueprint from the error lines and go back to Step 6; the user must approve the new preview. Do this at most 2 times. If it still fails, show the error lines as is, say that nothing was installed and that the draft is kept at its path, and stop.
 - **Exit 2**: if the output says `Blueprint file is not valid JSON`, the draft changed after the preview: rewrite it as valid JSON and go back to Step 6 (new preview, new approval). Otherwise check the command and run it once more; if it fails again, report the message and stop.
 
 ### Step 9. Explain the result

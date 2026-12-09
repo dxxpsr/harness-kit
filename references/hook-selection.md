@@ -2,7 +2,7 @@
 
 Hooks are automatic rules that Claude Code runs at fixed moments, such as before a Bash command or when an agent finishes. Users of harness-kit do not need to know how hooks work: you pick recipes, the script builds the exact hook configuration from vetted templates, and the preview shows it before anything is installed. Read this in Step 4 of `/harness-kit:new`.
 
-## Phase-1 recipes
+## Recipes in this version
 
 These are the only recipes that exist in this version.
 
@@ -17,7 +17,7 @@ Recipes for confirming dangerous commands, auto-formatting, lint feedback and pr
 
 - Put `"projectBaseline": { "envProtection": true, "envExceptions": [".env.example"] }` in every blueprint.
 - It installs once per project and is shared by every harness. It is kept when a harness is removed:
-  - layer 1: four `permissions.deny` rules in `.claude/settings.json` that stop Claude from reading `.env`, `.env.*` and `.envrc` anywhere in the project, with `.env.example` as the exception;
+  - layer 1: three `permissions.deny` rules plus one exception rule per `envExceptions` entry (four by default) in `.claude/settings.json` that stop Claude from reading `.env`, `.env.*` and `.envrc` anywhere in the project, with `.env.example` as the exception;
   - layer 2: the `env-guard` hook, which asks before other Bash commands that mention one of those files (for example a `node -e` one-liner or a script).
 - It never goes in `hooks[]` (that gives `BP_HOOK_SCOPE_INVALID`).
 - If `status` shows `protection.installed: true`, keep `envProtection: true`; the preview shows it as `installed`.
@@ -27,17 +27,17 @@ Recipes for confirming dangerous commands, auto-formatting, lint feedback and pr
 ## `output-check` goes on roles that produce file outputs
 
 - Candidates are the roles that write an output file in `flow`, which in practice is every role.
-- Put an `output-check` on the role that produces the final deliverable (usually the last step, such as the editor), and on every other role where a missing checklist item would break the next step (for example research handed over without sources). One `output-check` per role is enough: a second one on the same role repeats the same check.
+- Put an `output-check` on the role that produces the final deliverable (usually the last step, such as the reviewer), and on every other role where a missing checklist item would break the next step (for example a plan handed over without acceptance criteria). One `output-check` per role is enough: a second one on the same role repeats the same check. In the feature example only the reviewer has one: the reviewer reads the plan, the changes and the test report itself, so a gap in an earlier file surfaces in the review.
 - **The checklist comes from that role's playbook.** Copy the items of the playbook's `## Checklist` section into `params.checklist` verbatim: the same wording, the same order, at most 10 items.
 - Why verbatim: the hook does not open any files. It reads only the agent's final message (`last_assistant_message`) and checks it against the checklist. The playbook's completion report repeats every checklist item with done or not done, so the hook can judge it. If the wording differs, the hook may send the agent back for work it already did.
-- Good items are short phrases that the agent can report as done or not done: `Sources listed`, `Facts checked`, `Tests pass`. Do not use file paths, commands or multi-line text.
+- Good items are short phrases that the agent can report as done or not done: `Changed files listed`, `Tests pass`, `Acceptance criteria checked`. Do not use file paths, commands or multi-line text.
 - Avoid scope `entry`. It judges the main conversation's final message, and it can fire whenever the main conversation stops while `/<name>` is active, including at user checkpoints, which pushes Claude to continue instead of waiting for the user. Use role scope.
 
-Example (`hooks[]` entry for the blog editor):
+Example (`hooks[]` entry for the feature reviewer):
 
 ```text
-{ "recipe": "output-check", "scope": "role:editor",
-  "params": { "checklist": ["Spelling corrected", "Facts checked", "Publishing checklist written"] } }
+{ "recipe": "output-check", "scope": "role:reviewer",
+  "params": { "checklist": ["Every changed file reviewed", "Acceptance criteria checked", "Findings ranked by severity"] } }
 ```
 
 ## Hook count
@@ -48,7 +48,7 @@ There is no limit on the number of entries in `hooks[]`. Add a hook wherever the
 
 When you talk about hooks to the user (after the preview, in the usage guidance), say what happens and when, in plain words in the user's language. Do not explain them with event names (`SubagentStop`, `PreToolUse`) or JSON alone.
 
-- Good: "When the editor finishes, Claude checks that its report marks spelling, facts and the publishing checklist as done. If something is missing, the editor is sent back to finish it."
+- Good: "When the reviewer finishes, Claude checks that its report marks every changed file reviewed, the acceptance criteria checked and the findings ranked by severity as done. If something is missing, the reviewer is sent back to finish it."
 - Good: "Simple commands that read `.env`, such as `cat .env`, are blocked outright. For other Bash commands that mention it, such as a `node -e` one-liner or a script, Claude Code asks you before running it."
 - The preview itself always shows the exact command and when it runs. Never hide or shorten it.
 

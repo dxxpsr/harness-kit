@@ -5,10 +5,14 @@
 A Claude Code plugin that turns a goal stated in plain language into a **harness**: a small, project-scoped AI work team installed in your project's `.claude/` folder.
 
 ```text
-/harness-kit:new Build me a team that helps with blog posts from planning to publishing
+set up a harness team
+# or
+set up an agent team
 ```
 
-harness-kit analyzes the goal, designs the roles the work needs, asks about anything that would change the design, and shows you a preview of every file, settings change and hook command. Nothing is written until you approve that exact preview. After install you run the team with its own command, for example `/blog spring travel packing list`.
+You do not have to state a goal. harness-kit looks at the project and suggests teams that fit as choices (for example feature development, bug fixing or code review). If you already know the team you want, say so directly, for example `/harness-kit:new build me a feature development team`.
+
+harness-kit analyzes the goal, designs the roles the work needs, asks about anything that would change the design, and shows you a preview of every file, settings change and hook command. No harness file is installed until you approve that exact preview. After install you run the team with its own command, for example `/feature password reset API`.
 
 What you get:
 
@@ -16,7 +20,7 @@ What you get:
 - **An entry command** `/<name>` that runs the roles in order and passes files between them.
 - **Hooks built only from vetted recipes**, for example a check that sends a role back to work when its checklist is not done.
 - **`.env` protection by default**: Claude is blocked from reading secret env files in the project.
-- **No silent overwrites**: a script, not an instruction to Claude, refuses to write when any target file already exists, and rolls everything back if installation fails midway.
+- **No silent overwrites**: a script, not an instruction to Claude, refuses to overwrite any existing harness file; shared protection files and `settings.json` are only added to, and everything is shown in the preview first. If installation fails midway, everything is rolled back.
 
 The generated harness works without harness-kit: teammates who clone the repository can use `/<name>` without installing the plugin.
 
@@ -46,11 +50,13 @@ claude --plugin-dir /path/to/harness-kit
 /harness-kit:new <goal for the team you want>
 ```
 
-You can also just ask, for example "build me an agent team for our newsletter"; Claude may start the skill on its own.
+You can also just ask, for example "set up a harness team" or "set up an agent team"; Claude starts the skill on its own. If a different skill starts instead, type `/harness-kit:new`.
+
+You do not need a goal. Ask as above without one, or run `/harness-kit:new` with nothing after it: harness-kit looks at the project (common project files such as `package.json` or `go.mod`, top-level folders and `package.json` script names; never the script commands, and never the contents of `.env` files) and suggests teams that fit as choices, for example feature development, bug fixing or code review for a code project. You can also type your own goal instead.
 
 The flow:
 
-1. **Status check**: existing agents, skills, harnesses and `.env` files are listed (file names only; contents are never read).
+1. **Status check**: existing agents, skills, harnesses and `.env` files are listed (for `.env` files, file names only: their contents are never read), along with project signals such as `package.json`, a `src/` folder or a `test` script.
 2. **Design**: Claude derives the roles from the deliverable and asks multiple-choice questions, each with a default, about anything that would change the design.
 3. **Preview**: the exact roles, tools, workflow, hook commands, `settings.json` additions and file list, ending with an approval code.
 4. **Approval**: you choose approve, request changes, or cancel.
@@ -60,25 +66,27 @@ This version builds execution harnesses (a team that does the work). Design/plan
 
 ## What gets generated
 
-For a blog harness:
+For a feature harness:
 
 ```text
 .claude/
-├── settings.json                        # .env protection rules added (existing content kept)
+├── settings.json                          # .env protection rules added (existing content kept)
 ├── agents/
-│   ├── blog-planner.md
-│   ├── blog-writer.md
-│   └── blog-editor.md                   # carries the output-check hook
+│   ├── feature-planner.md
+│   ├── feature-implementer.md
+│   ├── feature-tester.md
+│   └── feature-reviewer.md                # carries the output-check hook
 ├── skills/
-│   ├── blog/SKILL.md                    # entry command /blog
-│   ├── blog-planner-playbook/SKILL.md   # hidden from the / menu
-│   ├── blog-writer-playbook/SKILL.md
-│   └── blog-editor-playbook/SKILL.md
-├── hooks/harness-kit/env-guard.mjs      # project protection hook script
+│   ├── feature/SKILL.md                   # entry command /feature
+│   ├── feature-planner-playbook/SKILL.md  # hidden from the / menu
+│   ├── feature-implementer-playbook/SKILL.md
+│   ├── feature-tester-playbook/SKILL.md
+│   └── feature-reviewer-playbook/SKILL.md
+├── hooks/harness-kit/env-guard.mjs        # project protection hook script
 └── harness-kit/
-    ├── blog.json                        # harness record: blueprint, owned files, hashes
-    └── _project.json                    # project-wide protection record
-work/blog/<topic>/                       # outputs the roles hand to each other
+    ├── feature.json                       # harness record: blueprint, owned files, hashes
+    └── _project.json                      # project-wide protection record
+work/feature/<topic>/                      # outputs the roles hand to each other
 ```
 
 - The entry command runs only when you type it (`disable-model-invocation: true`), so a team never starts by accident.
@@ -100,6 +108,7 @@ Limits: the goal is to keep secret values out of the conversation with Claude. A
 `settings.json` is only ever added to: missing entries are appended, and existing keys, values and order are kept. The file is never touched when it cannot be merged safely, and the install stops:
 
 - If it cannot be parsed (comments, a byte-order mark, or a syntax error), you are asked to fix it and run again.
+- If it is valid JSON but its structure is not what is expected (for example `permissions` is not an object), you are asked to fix the file and run again.
 - If it is valid JSON that cannot be rewritten without changing some of its values (very large integers, numbers such as `1.0` or `1e2`, duplicate keys, or escaped characters), the message ends with the missing entries as `settings.json` JSON, for example `{"permissions":{"deny":[...]},"hooks":{"PreToolUse":[...]}}`. Merge them into your file by hand and run again.
 
 ## Hooks: trust, and turning them off
@@ -129,7 +138,7 @@ If a new entry command does not appear in the `/` menu, run `/reload-skills`.
 |---|---|---|---|
 | `references/` | Guidance documents for Claude: designing roles (`role-design`), choosing hooks (`hook-selection`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`) and explaining the result (`usage-guide`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide | No |
 | `recipes/` | Vetted hook templates. Each recipe fixes the event, the hook type and the parameters it accepts. There are two: `env-guard` (asks before a Bash command that mentions a secret env file) and `output-check` (sends a role back to work when its checklist is not done) | The blueprint only names a recipe and its parameters; the script builds the actual hook from the recipe, so Claude never writes hook commands freely | Partly: the `env-guard` script is copied to `.claude/hooks/harness-kit/`, and `output-check` becomes a hook entry in the agent file |
-| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has four commands (`status`, `plan`, `apply`, `validate`); `lib/` holds validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors) | No |
+| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has four commands (`status`, `plan`, `apply`, `validate`); `lib/` holds validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once) | No |
 
 In short: `references/` guides Claude's judgment, `recipes/` limits what a hook can be, and `scripts/` does every file write and check. The safety rules therefore do not depend on Claude following instructions.
 

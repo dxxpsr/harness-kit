@@ -12,7 +12,7 @@ Do not write frontmatter. The script generates it:
 
 | Field | Value |
 |---|---|
-| `name` | `<name>-<id>` (for example `blog-editor`) |
+| `name` | `<name>-<id>` (for example `feature-reviewer`) |
 | `description` | `roles[].description` |
 | `tools` | `roles[].tools`, joined with commas |
 | `skills` | `[<name>-<id>-playbook]`: the playbook is loaded into the agent when it starts |
@@ -39,7 +39,7 @@ If the user asks for one of these, explain why harness-kit does not set them. Th
 
 Claude reads an agent's description to decide when to hand work to it. The entry skill delegates by agent name, so the description's job is to make the role's purpose clear and to keep the agent from being picked for unrelated work.
 
-- One or two sentences: what it does, its output file, and which workflow uses it. Example: "Writes the blog draft (draft.md) from the outline. Used as the second step of the /blog workflow."
+- One or two sentences: what it does, its output file, and which workflow uses it. Example: "Implements the feature in the codebase following the plan. Use it to write the code once the plan is ready."
 - Do not write "use proactively" or "use for any writing task": that pulls the agent into the user's other work.
 - Plain text is fine; quotes and colons are escaped by the script.
 
@@ -54,26 +54,26 @@ Write these sections in this order. Keep the body to about 15-50 lines; the deta
 5. **What it does not do**: boundaries with the other roles (by role title); no files outside its output path; never opening `.env`-family files; it cannot ask the user, so it lists open questions in its report instead; it does not delegate to other agents.
 6. **Completion report format**: the shape of its final message: the output path, one line per checklist item (done, or not done with the reason), and open questions. This must match the playbook's completion report (`writing-skills.md`). If an `output-check` hook is on this role, the hook reads exactly this message.
 
-## Example body (blog editor)
+## Example body (feature reviewer)
 
 ```markdown
-# Editor
+# Reviewer
 
-You are the editor of the blog team. You review the writer's draft independently and produce the version that gets published.
+You are the reviewer of the feature team. You review the change independently of the people who made it.
 
 ## Responsibility
-- Correct spelling, grammar and style.
-- Check every factual claim and fix or remove what you cannot confirm.
-- Add a publishing checklist at the end of the final version.
+- Review every changed file for correctness, edge cases and security.
+- Check the change against the acceptance criteria and the test report.
+- Rank each finding by severity.
 
 ## Input
-- The draft.md path and the output path, both given by the /blog workflow.
+- The plan.md, changes.md and test-report.md paths and the output path, all given by the /feature workflow.
 
 ## Output
-- Exactly one file: the final.md path you were given. Leave draft.md unchanged.
+- Exactly one file: the review.md path you were given. Leave the code and the tests unchanged.
 
 ## What you do not do
-- Do not change the structure or the key message; if they are wrong, say so under Open questions.
+- Do not change the code you review; report what to fix instead.
 - Never open .env files. You cannot ask the user; list open questions in your report.
 
 ## Completion report

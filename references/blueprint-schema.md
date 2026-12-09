@@ -35,15 +35,15 @@ Every field below is required unless marked optional. An empty or missing requir
 | `flow` | array | One step per output file, in run order | Empty: `BP_FIELD_MISSING`. A role missing from `flow` is never called (warning `BP_ROLE_NOT_IN_FLOW`) |
 | `flow[].step` | number | `1`, `2`, `3`, ... matching the array order | Must equal the position in the array, starting at 1 (`BP_FLOW_STEP_INVALID`) |
 | `flow[].role` | string | A role `id` | Must exist in `roles` (`BP_FLOW_ROLE_UNKNOWN`) |
-| `flow[].input` | string | Plain words: `the topic the user gave` for the first step, otherwise the earlier output file name (`outline.md`) | Printed into the entry skill body, so no dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
-| `flow[].output` | string | Output file name, created under `<workDir>/<topic>/` (`draft.md`) | Relative, no `..` (`BP_FLOW_OUTPUT_UNSAFE`). The step's role needs `Write` in its tools to create it (warning `BP_ROLE_CANNOT_WRITE`) |
+| `flow[].input` | string | Plain words: `the feature request the user gave` for the first step, otherwise the earlier output file name (`plan.md`) | Printed into the entry skill body, so no dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
+| `flow[].output` | string | Output file name, created under `<workDir>/<topic>/` (`changes.md`) | Relative, no `..` (`BP_FLOW_OUTPUT_UNSAFE`). The step's role needs `Write` in its tools to create it (warning `BP_ROLE_CANNOT_WRITE`) |
 | `entry.description` | string | What `/<name>` does and what to pass; shown in the `/` menu | See `writing-skills.md` |
-| `entry.argumentHint` | string (optional) | Placeholder shown after the command, e.g. `"[topic]"` | If present, a non-empty string (`BP_FIELD_MISSING`); leave the field out otherwise |
+| `entry.argumentHint` | string (optional) | Placeholder shown after the command, e.g. `"[feature request]"` | If present, a non-empty string (`BP_FIELD_MISSING`); leave the field out otherwise |
 | `entry.body` | string | Entry skill body: coordination rules and user checkpoints (not the step list) | See `writing-skills.md`. No dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
 | `hooks` | array | Harness-owned hooks; `[]` if none | See `hook-selection.md` |
 | `hooks[].recipe` | string | `"output-check"` | Unknown recipe: `BP_HOOK_RECIPE_UNKNOWN` |
 | `hooks[].scope` | string | `"role:<id>"` (or `"entry"`) | Must name a defined role, and the recipe must allow the scope (`BP_HOOK_SCOPE_INVALID`) |
-| `hooks[].params` | object | output-check: `{ "checklist": [ ... ] }` with 1-10 non-empty strings copied from that role's playbook checklist | `HOOK_PARAM_MISSING`, `HOOK_PARAM_TYPE` |
+| `hooks[].params` | object | output-check: `{ "checklist": [ ... ] }` with 1-10 non-empty strings copied from that role's playbook checklist | `HOOK_PARAM_MISSING` (no items), `HOOK_PARAM_TYPE` (not an array of non-empty strings, or more than 10 items), `HOOK_PARAM_PATTERN` (item format) |
 | `projectBaseline.envProtection` | boolean | `true` | `false` only when the user explicitly turns protection off |
 | `projectBaseline.envExceptions` | string[] | `[".env.example"]`; `[]` is allowed | Only template files with no real values: each name starts with `.env`, uses only letters, digits, `.`, `_`, `-`, and ends with `.example`, `.sample`, `.template` or `.dist` (any case) (`BP_ENV_EXCEPTION_INVALID`). At most 10 (`BP_ENV_EXCEPTIONS_TOO_MANY`). `.env`, `.envrc`, `.env.local` and the like are always rejected |
 | `conventions`, `links`, `sharedSkills` | (optional) | Leave them out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
@@ -52,12 +52,12 @@ Every field below is required unless marked optional. An empty or missing requir
 
 ## Name derivation
 
-- **Harness `name`**: the domain or deliverable as a short English noun in kebab-case, ideally one or two words, because the user types it as `/<name>`: `blog`, `newsletter`, `api-docs`, `market-research`. Translate or romanize a non-English request (a Korean request about blog posts still gives `blog`).
-- **The name must be free.** Check the `status` output: it must not be the name of an installed harness (`harnesses`), an existing skill or agent in `.claude/` (`skills`, `agents`: compare both the file names and the `name` values), an existing command file (`commands.project`, `commands.personal`; the new skill would replace that command, and `plan` reports `NAME_COLLISION`), or a personal skill (`personalSkills`; a personal skill with the same name would hide the entry command, and `plan` reports `ENTRY_SHADOWED`). Also avoid Claude Code's built-in command names such as `help`, `init`, `review`, `status`, `agents` or `config`. If the obvious name is taken, add a qualifier: `blog-team`, `blog-ko`.
-- **Role `id`**: the job in one English word or short kebab-case: `planner`, `researcher`, `writer`, `editor`, `reviewer`, `fixer`. Do not repeat the harness name; the script adds it.
-- **Derived names** (built by the script): agent `<name>-<id>` (`blog-editor`), playbook skill `<name>-<id>-playbook` (`blog-editor-playbook`), entry skill `<name>`. Because the playbook name has a 40-character limit, the harness name and the role id together may have at most 30 characters.
+- **Harness `name`**: the domain or deliverable as a short English noun in kebab-case, ideally one or two words, because the user types it as `/<name>`: `feature`, `newsletter`, `api-docs`, `market-research`. Translate or romanize a non-English request (a Korean request about feature development still gives `feature`).
+- **The name must be free.** Check the `status` output: it must not be the name of an installed harness (`harnesses`), an existing skill or agent in `.claude/` (`skills`, `agents`: compare both the file names and the `name` values), an existing command file (`commands.project`, `commands.personal`; the new skill would replace that command, and `plan` reports `NAME_COLLISION`), or a personal skill (`personalSkills`; a personal skill with the same name would hide the entry command, and `plan` reports `ENTRY_SHADOWED`). Also avoid Claude Code's built-in command names such as `help`, `init`, `review`, `status`, `agents` or `config`. If the obvious name is taken, add a qualifier: `feature-team`, `feature-ko`.
+- **Role `id`**: the job in one English word or short kebab-case: `planner`, `researcher`, `writer`, `implementer`, `tester`, `reviewer`. Do not repeat the harness name; the script adds it.
+- **Derived names** (built by the script): agent `<name>-<id>` (`feature-reviewer`), playbook skill `<name>-<id>-playbook` (`feature-reviewer-playbook`), entry skill `<name>`. Because the playbook name has a 40-character limit, the harness name and the role id together may have at most 30 characters.
 - **`workDir`**: `work/<name>` unless the user asked for another folder.
-- **Output file names**: short kebab-case names for the artifact: `outline.md`, `draft.md`, `final.md`, `findings.md`, `review.md`.
+- **Output file names**: short kebab-case names for the artifact: `plan.md`, `changes.md`, `test-report.md`, `findings.md`, `review.md`.
 
 ## What gets generated
 
@@ -65,73 +65,98 @@ For the example below, `plan` lists these files (the preview shows each with its
 
 | File | Built from |
 |---|---|
-| `.claude/agents/blog-<id>.md` (one per role) | `roles[].description`, `tools`, `body`, plus hooks scoped to `role:<id>` and the appended `## Procedure` section |
-| `.claude/skills/blog-<id>-playbook/SKILL.md` (one per role) | `roles[].playbook`, with the description prefix `Playbook for the blog-<id> agent only. ` and `user-invocable: false` |
-| `.claude/skills/blog/SKILL.md` | `entry`, with `disable-model-invocation: true` and the appended `## Workflow (generated by harness-kit)` section built from `flow` |
+| `.claude/agents/feature-<id>.md` (one per role) | `roles[].description`, `tools`, `body`, plus hooks scoped to `role:<id>` and the appended `## Procedure` section |
+| `.claude/skills/feature-<id>-playbook/SKILL.md` (one per role) | `roles[].playbook`, with the description prefix `Playbook for the feature-<id> agent only. ` and `user-invocable: false` |
+| `.claude/skills/feature/SKILL.md` | `entry`, with `disable-model-invocation: true` and the appended `## Workflow (generated by harness-kit)` section built from `flow` |
 | `.claude/hooks/harness-kit/env-guard.mjs` and additions to `.claude/settings.json` | `projectBaseline` (project protection, shared by all harnesses) |
-| `.claude/harness-kit/blog.json`, `.claude/harness-kit/_project.json` | Install records (the blueprint, owned files and their hashes) |
+| `.claude/harness-kit/feature.json`, `.claude/harness-kit/_project.json` | Install records (the blueprint, owned files and their hashes) |
 
-## Complete example (blog)
+## Complete example (feature)
 
-A valid execution harness for the request "write blog posts by splitting the work into roles, from planning through proofreading". Copy its shape, not its wording: write bodies for the user's actual goal, in the user's language, and set `language` to match.
+A valid execution harness for the request "take a feature request through planning, implementation, tests and code review". Copy its shape, not its wording: write bodies for the user's actual goal, in the user's language, and set `language` to match.
 
 ```json
 {
   "schemaVersion": 1,
-  "name": "blog",
+  "name": "feature",
   "kind": "execution",
   "language": "en",
   "goal": {
-    "request": "I want to write blog posts by splitting the work into roles, from planning through proofreading, instead of handling everything myself",
-    "summary": "A blog production harness that takes a topic and produces an outline, a draft and a proofread final version in order"
+    "request": "I want a team that takes a feature request from planning through implementation, tests and code review, instead of doing every step myself",
+    "summary": "A feature development harness that takes a feature request and performs planning, implementation, testing, and review in order"
   },
-  "workDir": "work/blog",
+  "workDir": "work/feature",
   "roles": [
     {
       "id": "planner",
       "title": "Planner",
-      "description": "Researches a blog topic and writes the post outline (outline.md). Used as the first step of the /blog workflow.",
-      "responsibility": "Topic research and the outline (outline.md)",
+      "description": "Reads the feature request and the related code and writes an implementation plan. Use it when a new feature needs a plan before coding.",
+      "responsibility": "Writing the implementation plan (plan.md)",
       "tools": [
         "Read",
-        "Write",
-        "WebSearch"
-      ],
-      "body": "# Planner\n\nYou are the planner of the blog team. You turn a topic into an outline the writer can draft from without guessing.\n\n## Responsibility\n- Settle the audience, the key message and the section structure.\n- Back every key claim in the outline with a source.\n\n## Input\n- The topic and the output path, both given by the /blog workflow.\n\n## Output\n- Exactly one file: the outline.md path you were given.\n\n## What you do not do\n- Do not write the post body; that is the writer's job.\n- Do not create or change any other file, and never open .env files.\n- You cannot ask the user. If something only the user can decide is unclear, list it under Open questions.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
-      "playbook": {
-        "description": "Steps and checklist for turning a blog topic into outline.md.",
-        "body": "# Outline playbook\n\n## Procedure\n1. Restate the topic in one sentence and name the target audience.\n2. Search for 3-5 reliable sources and note the key facts with their links.\n3. Decide the key message: the one thing the reader should take away.\n4. Plan 4-7 sections, each with a heading and 2-3 bullet points.\n5. Write outline.md using the output format below.\n\n## Checklist\n- Audience stated\n- Key message stated\n- Every section has bullet points\n- Sources listed\n\n## Output format\n```markdown\n# <working title>\nAudience: <who>\nKey message: <one sentence>\n\n## <section heading>\n- <point>\n\n## Sources\n- <title>: <link>\n```\n\n## Quality criteria\n- A writer could draft every section from the bullets alone.\n- Every factual bullet can be traced to a listed source.\n\n## Common mistakes\n- Sections that repeat each other.\n- Writing paragraphs of body text instead of bullets.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Audience stated: done | not done (reason)\n- Key message stated: done | not done (reason)\n- Every section has bullet points: done | not done (reason)\n- Sources listed: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
-      }
-    },
-    {
-      "id": "writer",
-      "title": "Writer",
-      "description": "Writes the blog draft (draft.md) from the outline. Used as the second step of the /blog workflow.",
-      "responsibility": "The draft (draft.md) written from the outline",
-      "tools": [
-        "Read",
+        "Grep",
+        "Glob",
         "Write"
       ],
-      "body": "# Writer\n\nYou are the writer of the blog team. You turn the planner's outline into a readable draft.\n\n## Responsibility\n- Cover every section of the outline, in its order, for its audience.\n- Keep the key message visible in the introduction and the conclusion.\n\n## Input\n- The outline.md path and the output path, both given by the /blog workflow.\n\n## Output\n- Exactly one file: the draft.md path you were given.\n\n## What you do not do\n- Do not change outline.md, and do not add facts that are not in its sources.\n- Do not proofread for publication; that is the editor's job.\n- Never open .env files. You cannot ask the user; list open questions in your report.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
+      "body": "# Planner\n\nYou are the planner of the feature team. You turn a feature request into a plan the implementer can follow without guessing.\n\n## Responsibility\n- Name the files and functions the feature touches.\n- Write acceptance criteria that the tester can check one by one.\n\n## Input\n- The feature request and the output path, both given by the /feature workflow.\n\n## Output\n- Exactly one file: the plan.md path you were given.\n\n## What you do not do\n- Do not change any code; that is the implementer's job.\n- Do not create or change any other file, and never open .env files.\n- You cannot ask the user. If something only the user can decide is unclear, list it under Open questions.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
       "playbook": {
-        "description": "Steps and checklist for writing draft.md from outline.md.",
-        "body": "# Drafting playbook\n\n## Procedure\n1. Read outline.md and note the audience and the key message.\n2. Write each section in outline order, turning each bullet into prose.\n3. Write an introduction that states the key message and a conclusion that repeats it.\n4. Save the result to draft.md.\n\n## Checklist\n- Every outline section covered\n- Introduction states the key message\n- Conclusion written\n\n## Output format\nA markdown document: a title (# heading), the introduction, one ## heading per outline section, and the conclusion.\n\n## Quality criteria\n- Sentences a reader in the stated audience understands on the first read.\n- No claim that is missing from the outline's sources.\n\n## Common mistakes\n- Skipping a section that looked minor.\n- Copying the outline bullets instead of writing prose.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Every outline section covered: done | not done (reason)\n- Introduction states the key message: done | not done (reason)\n- Conclusion written: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
+        "description": "Procedure for planning a feature. Follow it when the planner receives a feature request and writes the plan.",
+        "body": "# Planning playbook\n\n## Procedure\n1. Restate the request as one goal sentence.\n2. Find the files and functions the feature touches.\n3. Write the approach, the acceptance criteria and the test plan in plan.md.\n\n## Checklist\n- Goal stated\n- Affected files listed\n- Acceptance criteria written\n\n## Output format\n```markdown\n# <feature name>\nGoal: <one sentence>\n\n## Affected files\n- <path>: <why>\n\n## Approach\n1. <step>\n\n## Acceptance criteria\n- <criterion>\n\n## Test plan\n- <test>\n```\n\n## Quality criteria\n- An implementer could start from the plan alone.\n- Every acceptance criterion can be checked by a test.\n\n## Common mistakes\n- Describing the code instead of the change.\n- Acceptance criteria that cannot be tested.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Goal stated: done | not done (reason)\n- Affected files listed: done | not done (reason)\n- Acceptance criteria written: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
       }
     },
     {
-      "id": "editor",
-      "title": "Editor",
-      "description": "Proofreads the blog draft and writes the final version (final.md) with a publishing checklist. Used as the last step of the /blog workflow.",
-      "responsibility": "Proofreading and the final version (final.md)",
+      "id": "implementer",
+      "title": "Implementer",
+      "description": "Implements the feature in the codebase following the plan. Use it to write the code once the plan is ready.",
+      "responsibility": "Implementing the plan and summarizing the changes (changes.md)",
       "tools": [
         "Read",
+        "Grep",
+        "Glob",
+        "Edit",
         "Write",
-        "WebSearch"
+        "Bash"
       ],
-      "body": "# Editor\n\nYou are the editor of the blog team. You review the writer's draft independently and produce the version that gets published.\n\n## Responsibility\n- Correct spelling, grammar and style.\n- Check every factual claim and fix or remove what you cannot confirm.\n- Add a publishing checklist at the end of the final version.\n\n## Input\n- The draft.md path and the output path, both given by the /blog workflow.\n\n## Output\n- Exactly one file: the final.md path you were given. Leave draft.md unchanged.\n\n## What you do not do\n- Do not change the structure or the key message; if they are wrong, say so under Open questions.\n- Never open .env files. You cannot ask the user; list open questions in your report.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
+      "body": "# Implementer\n\nYou are the implementer of the feature team. You change the code so that the plan's acceptance criteria are met.\n\n## Responsibility\n- Follow the plan's approach and the existing code style of each file you change.\n- Keep the change as small as the plan allows.\n\n## Input\n- The plan.md path and the output path, both given by the /feature workflow.\n\n## Output\n- Exactly one summary file: the changes.md path you were given, next to the code changes you make.\n\n## What you do not do\n- Do not change plan.md or any test file; that is the planner's and the tester's job.\n- Never open .env files. You cannot ask the user; list open questions in your report.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
       "playbook": {
-        "description": "Steps and checklist for proofreading draft.md into final.md.",
-        "body": "# Proofreading playbook\n\n## Procedure\n1. Read draft.md from start to end once without editing.\n2. Correct spelling, grammar and awkward sentences.\n3. List every factual claim, check each one with a search, and fix or remove claims you cannot confirm.\n4. Save the corrected text to final.md.\n5. Append a \"Publishing checklist\" section: title, summary line, tags, and any image credits needed.\n\n## Checklist\n- Spelling corrected\n- Facts checked\n- Publishing checklist written\n\n## Output format\nThe corrected post, followed by:\n```markdown\n## Publishing checklist\n- Title: <final title>\n- Summary: <one line>\n- Tags: <tags>\n- Image credits: <list, or none>\n```\n\n## Quality criteria\n- No spelling or grammar errors left.\n- Every remaining factual claim was confirmed by a source.\n\n## Common mistakes\n- Rewriting the post in your own voice instead of correcting it.\n- Marking facts as checked without searching.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Spelling corrected: done | not done (reason)\n- Facts checked: done | not done (reason)\n- Publishing checklist written: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
+        "description": "Procedure for implementing a planned feature. Follow it when the implementer receives the plan and changes the code.",
+        "body": "# Implementation playbook\n\n## Procedure\n1. Read plan.md.\n2. Make the code changes step by step.\n3. List the changed files and the reason for each in changes.md.\n\n## Checklist\n- Every plan step done\n- Changed files listed\n- Acceptance criteria met\n\n## Output format\n```markdown\n# Changes\n- <path>: <what changed and why>\n```\n\n## Quality criteria\n- Every acceptance criterion in the plan is met by the code.\n- Each change is listed with its reason.\n\n## Common mistakes\n- Changing files the plan does not mention without saying why.\n- Listing only some of the changed files.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Every plan step done: done | not done (reason)\n- Changed files listed: done | not done (reason)\n- Acceptance criteria met: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
+      }
+    },
+    {
+      "id": "tester",
+      "title": "Tester",
+      "description": "Writes tests for the acceptance criteria and runs the test suite. Use it after the implementation to confirm the feature works.",
+      "responsibility": "Adding tests and reporting the test results (test-report.md)",
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Edit",
+        "Write",
+        "Bash"
+      ],
+      "body": "# Tester\n\nYou are the tester of the feature team. You prove that the implementation meets each acceptance criterion.\n\n## Responsibility\n- Add one test for each acceptance criterion in the plan.\n- Report what each test covers and what is still untested.\n\n## Input\n- The plan.md path, the changes.md path and the output path, all given by the /feature workflow.\n\n## Output\n- Exactly one report file: the test-report.md path you were given, next to the test files you add.\n\n## What you do not do\n- Do not change application code, only test files; if the code is wrong, say so under Open questions.\n- Never open .env files. You cannot ask the user; list open questions in your report.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
+      "playbook": {
+        "description": "Procedure for testing a feature. Follow it when the tester receives the plan and the changes.",
+        "body": "# Testing playbook\n\n## Procedure\n1. Read plan.md and changes.md.\n2. Add a test for each acceptance criterion.\n3. Record in test-report.md which test covers which criterion and what is untested.\n\n## Checklist\n- Every criterion has a test\n- Untested areas listed\n- Test results recorded\n\n## Output format\n```markdown\n# Test report\n- <criterion>: <test name>\n\n## Untested\n- <area, or none>\n```\n\n## Quality criteria\n- Each test fails when its criterion is not met.\n- Untested areas are named, not hidden.\n\n## Common mistakes\n- Writing tests that only repeat the implementation.\n- Leaving a criterion without a test and not saying so.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Every criterion has a test: done | not done (reason)\n- Untested areas listed: done | not done (reason)\n- Test results recorded: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
+      }
+    },
+    {
+      "id": "reviewer",
+      "title": "Reviewer",
+      "description": "Reviews the code changes against the plan and the test results. Use it for an independent review before merging.",
+      "responsibility": "Reviewing the changes and writing the review report (review.md)",
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "body": "# Reviewer\n\nYou are the reviewer of the feature team. You review the change independently of the people who made it.\n\n## Responsibility\n- Review every changed file for correctness, edge cases and security.\n- Check the change against the acceptance criteria and the test report.\n- Rank each finding by severity.\n\n## Input\n- The plan.md, changes.md and test-report.md paths and the output path, all given by the /feature workflow.\n\n## Output\n- Exactly one file: the review.md path you were given. Leave the code and the tests unchanged.\n\n## What you do not do\n- Do not change the code you review; report what to fix instead.\n- Never open .env files. You cannot ask the user; list open questions in your report.\n\n## Completion report\nEnd with the output path, one line per checklist item (done, or not done with the reason), and Open questions (or \"none\").\n",
+      "playbook": {
+        "description": "Procedure for reviewing a feature change. Follow it when the reviewer receives the plan, the changes, and the test report.",
+        "body": "# Review playbook\n\n## Procedure\n1. Read plan.md, changes.md and test-report.md.\n2. Review every changed file for correctness, edge cases and security.\n3. Check each acceptance criterion against the code and the tests.\n4. Write the findings, ranked by severity, in review.md.\n\n## Checklist\n- Every changed file reviewed\n- Acceptance criteria checked\n- Findings ranked by severity\n\n## Output format\n```markdown\n# Review\n## Findings\n- [high|medium|low] <path>: <problem and suggested fix>\n\n## Acceptance criteria\n- <criterion>: met | not met\n```\n\n## Quality criteria\n- Each finding names a file and a concrete fix.\n- No changed file is left unreviewed.\n\n## Common mistakes\n- Reviewing only the files with tests.\n- Listing findings without a severity.\n\n## Completion report\n```text\nOutput: <output path>\nChecklist:\n- Every changed file reviewed: done | not done (reason)\n- Acceptance criteria checked: done | not done (reason)\n- Findings ranked by severity: done | not done (reason)\nOpen questions: <list, or none>\n```\n"
       }
     }
   ],
@@ -139,36 +164,42 @@ A valid execution harness for the request "write blog posts by splitting the wor
     {
       "step": 1,
       "role": "planner",
-      "input": "the topic the user gave",
-      "output": "outline.md"
+      "input": "the feature request the user gave",
+      "output": "plan.md"
     },
     {
       "step": 2,
-      "role": "writer",
-      "input": "outline.md",
-      "output": "draft.md"
+      "role": "implementer",
+      "input": "plan.md",
+      "output": "changes.md"
     },
     {
       "step": 3,
-      "role": "editor",
-      "input": "draft.md",
-      "output": "final.md"
+      "role": "tester",
+      "input": "plan.md and changes.md",
+      "output": "test-report.md"
+    },
+    {
+      "step": 4,
+      "role": "reviewer",
+      "input": "plan.md, changes.md, and test-report.md",
+      "output": "review.md"
     }
   ],
   "entry": {
-    "description": "Produces a blog post for a topic: outline, draft, then a proofread final version with a publishing checklist.",
-    "argumentHint": "[topic]",
-    "body": "# Blog production\n\nTopic: $ARGUMENTS\n\nIf the topic above is empty, ask the user for a topic and wait for the answer.\n\n## Topic folder\n- Use a short lowercase folder name for `<topic>` made of letters, digits and hyphens (for example `spring-packing-list`).\n- If that folder already exists, ask the user whether to overwrite it or use a new name.\n\n## Delegation rules\n- Every step is done by its agent. Do not write the outline, the draft or the final version yourself.\n- In each delegation, give the topic, the exact input path and the exact output path.\n- After each step, check that the output file exists and read the completion report. If an item is not done, delegate the same step once more with the missing items. If it is still not done, show the report to the user and ask how to continue.\n- If an agent lists open questions, ask the user before starting the next step.\n\n## User checkpoints\n1. After the outline: show the key message and the section headings, and ask whether to continue or adjust.\n2. At the end: give the path of final.md, a three-line summary of the post, and the publishing checklist.\n"
+    "description": "Starts feature development. Given a feature request, it proceeds through planning, implementation, testing, and review in order.",
+    "argumentHint": "[feature request]",
+    "body": "# Feature development\n\nTopic: $ARGUMENTS\n\nIf the topic above is empty, ask the user for a feature request and wait for the answer.\n\n## Topic folder\n- Use a short lowercase folder name for `<topic>` made of letters, digits and hyphens (for example `password-reset-api`).\n- If that folder already exists, ask the user whether to overwrite it or use a new name.\n\n## Delegation rules\n- Every step is done by its agent. Do not write the plan, the code, the tests or the review yourself.\n- In each delegation, give the feature request, the exact input path(s) and the exact output path.\n- After each step, check that the output file exists and read the completion report. If an item is not done, delegate the same step once more with the missing items. If it is still not done, show the report to the user and ask how to continue.\n- If an agent lists open questions, keep them and raise them at the next user checkpoint, or list them in the final report.\n\n## User checkpoints\n1. After the plan: show the goal and the acceptance criteria, and ask whether to continue or adjust.\n2. At the end: give the path of review.md and a three-line summary of the findings.\n"
   },
   "hooks": [
     {
       "recipe": "output-check",
-      "scope": "role:editor",
+      "scope": "role:reviewer",
       "params": {
         "checklist": [
-          "Spelling corrected",
-          "Facts checked",
-          "Publishing checklist written"
+          "Every changed file reviewed",
+          "Acceptance criteria checked",
+          "Findings ranked by severity"
         ]
       }
     }
@@ -184,6 +215,7 @@ A valid execution harness for the request "write blog posts by splitting the wor
 
 Notes on the example:
 - Each role's playbook ends with a completion report that repeats its checklist items word for word.
-- The editor's `output-check` checklist is the editor playbook's checklist, copied verbatim.
-- The entry body has no step list: the `## Workflow` section is appended from `flow`. It keeps `Topic: $ARGUMENTS` on its own line so Claude Code can fill in what the user typed after `/blog`.
-- The editor gets `Write` because it creates a new file (`final.md`); `Edit` only changes existing files.
+- The reviewer's `output-check` checklist is the reviewer playbook's checklist, copied verbatim.
+- The entry body has no step list: the `## Workflow` section is appended from `flow`. It keeps `Topic: $ARGUMENTS` on its own line so Claude Code can fill in what the user typed after `/feature`.
+- The reviewer gets `Write` because it creates a new file (`review.md`); `Edit` only changes existing files.
+- The implementer and the tester get `Bash` because they build the code and run the tests. Every role with `Bash` gets an `AGENT_TOOL_BASH` warning in the preview so the user can review it; say in the preview summary which roles can run commands and why. The planner and the reviewer get no `Bash` and no `Edit`.
