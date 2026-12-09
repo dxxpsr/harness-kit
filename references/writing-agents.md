@@ -15,8 +15,8 @@ Do not write frontmatter. The script generates it:
 | `name` | `<name>-<id>` (for example `feature-reviewer`) |
 | `description` | `roles[].description` |
 | `tools` | `roles[].tools`, joined with commas |
-| `skills` | `[<name>-<id>-playbook]`: the playbook is loaded into the agent when it starts |
-| `hooks` | The `hooks[]` entries scoped to `role:<id>` (for example `output-check`) |
+| `skills` | `[<name>-<id>-playbook]`, plus `<name>-conventions` for the roles listed in `conventions.roles`: these skills are loaded into the agent when it starts |
+| `hooks` | The `hooks[]` entries scoped to `role:<id>` (for example `output-check` or `bash-confirm`) |
 
 The script also appends this section to the end of every agent body, in English:
 
@@ -25,7 +25,9 @@ The script also appends this section to the end of every agent body, in English:
 Before you start, follow the procedure and checklist in the `<name>-<id>-playbook` skill, and in your final report state for each checklist item whether it is done.
 ```
 
-So do not write your own `## Procedure` section, and do not paste the playbook into the body.
+For the roles listed in `conventions.roles`, the same section also says: "Also follow the code conventions in the `<name>-conventions` skill whenever you write or review code."
+
+So do not write your own `## Procedure` section, and do not paste the playbook or the conventions into the body.
 
 ## Fields that are never generated
 

@@ -17,7 +17,7 @@ Every field below is required unless marked optional. An empty or missing requir
 | Field | Type | What to put | Rule (error or warning code) |
 |---|---|---|---|
 | `schemaVersion` | number | `1` | Must be `1` (`BP_SCHEMA_VERSION`) |
-| `name` | string | Harness name; also the entry command `/<name>` | Lowercase letters, digits, hyphens; 2-40 characters (`BP_NAME_INVALID`). See "Name derivation" |
+| `name` | string | Harness name; also the entry command `/<name>` | Lowercase letters, digits, hyphens; 2-40 characters; must not end with `-playbook` or `-conventions`, the endings of the skills the script generates (`BP_NAME_INVALID`). See "Name derivation" |
 | `kind` | string | `"execution"` | `"planning"` is `NOT_SUPPORTED_YET` in this version; anything else is `BP_KIND_INVALID` |
 | `language` | string | `"ko"` or `"en"`: the language of the bodies you write | `BP_LANGUAGE_INVALID` otherwise |
 | `goal.request` | string | The user's original request, verbatim, in their language | It is stored in the harness record, which is committed |
@@ -41,21 +41,74 @@ Every field below is required unless marked optional. An empty or missing requir
 | `entry.argumentHint` | string (optional) | Placeholder shown after the command, e.g. `"[feature request]"` | If present, a non-empty string (`BP_FIELD_MISSING`); leave the field out otherwise |
 | `entry.body` | string | Entry skill body: coordination rules and user checkpoints (not the step list) | See `writing-skills.md`. No dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
 | `hooks` | array | Harness-owned hooks; `[]` if none | See `hook-selection.md` |
-| `hooks[].recipe` | string | `"output-check"` | Unknown recipe: `BP_HOOK_RECIPE_UNKNOWN` |
+| `hooks[].recipe` | string | `"output-check"`, `"bash-confirm"`, `"auto-format"`, `"lint-feedback"` or `"protect-paths"` | Unknown recipe: `BP_HOOK_RECIPE_UNKNOWN` |
 | `hooks[].scope` | string | `"role:<id>"` (or `"entry"`) | Must name a defined role, and the recipe must allow the scope (`BP_HOOK_SCOPE_INVALID`) |
-| `hooks[].params` | object | output-check: `{ "checklist": [ ... ] }` with 1-10 non-empty strings copied from that role's playbook checklist | `HOOK_PARAM_MISSING` (no items), `HOOK_PARAM_TYPE` (not an array of non-empty strings, or more than 10 items), `HOOK_PARAM_PATTERN` (item format) |
+| `hooks[].params` | object | The recipe's parameters; see "Hook parameters" below | `HOOK_PARAM_MISSING`, `HOOK_PARAM_TYPE`, `HOOK_PARAM_PATTERN`, `HOOK_PARAM_CHOICE`, `HOOK_PARAM_NOT_DETECTED` (see below) |
 | `projectBaseline.envProtection` | boolean | `true` | `false` only when the user explicitly turns protection off |
 | `projectBaseline.envExceptions` | string[] | `[".env.example"]`; `[]` is allowed | Only template files with no real values: each name starts with `.env`, uses only letters, digits, `.`, `_`, `-`, and ends with `.example`, `.sample`, `.template` or `.dist` (any case) (`BP_ENV_EXCEPTION_INVALID`). At most 10 (`BP_ENV_EXCEPTIONS_TOO_MANY`). `.env`, `.envrc`, `.env.local` and the like are always rejected |
-| `conventions`, `links`, `sharedSkills` | (optional) | Leave them out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
+| `conventions` | object (optional) | The code conventions from the codebase analysis; leave it out when the code was not analyzed | See "Code conventions" below (`BP_CONVENTIONS_*`, `CONVENTIONS_EVIDENCE_MISSING`) |
+| `links`, `sharedSkills` | (optional) | Leave them out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
 
 `plan` reports every problem at once as `[error] CODE (path): message` or `[warning] CODE (path): message`. The `path` names the blueprint field to fix.
+
+## Hook parameters
+
+Which hooks to add, and on which roles, is decided in `hook-selection.md`. Each recipe takes these `params`:
+
+| Recipe | `params` | Rules |
+|---|---|---|
+| `output-check` | `{ "checklist": [ ... ] }` | Required: 1-10 non-empty strings, copied from that role's playbook checklist |
+| `bash-confirm` | `{}`, or `{ "extra": [ ... ] }` | Optional: up to 20 command prefixes, each starting with a letter or digit and using only letters, digits, spaces and `. _ : / @ + = -`, up to 80 characters (`"npm run deploy"`) |
+| `auto-format` | `{ "formatter": ["prettier"] }` | Required: exactly one of `prettier`, `biome`, `black`, `ruff`, `gofmt`, `rustfmt`, and it must be in `signals.tooling.formatters` |
+| `lint-feedback` | `{ "linter": ["eslint"] }` | Required: exactly one of `eslint`, `biome`, `ruff`, and it must be in `signals.tooling.linters` |
+| `protect-paths` | `{ "paths": [ ... ] }` | Required: 1-30 relative file names, folders (trailing `/`) or patterns with `*` or `**`; no leading `/`, no `..`, no backslash, no spaces; up to 200 characters each (`"package-lock.json"`, `"migrations/"`) |
+
+Error codes:
+- `HOOK_PARAM_MISSING`: a required parameter is missing or empty.
+- `HOOK_PARAM_TYPE`: the value is not an array of non-empty strings, or it has too many items.
+- `HOOK_PARAM_PATTERN`: an item has characters or a shape the recipe does not allow.
+- `HOOK_PARAM_CHOICE`: an item is not one of the allowed values; the message lists them.
+- `HOOK_PARAM_NOT_DETECTED`: the formatter or linter was not found in this project; the message names the detected ones. Use one of them or remove the hook.
+
+## Code conventions
+
+`conventions` holds the rules the codebase analysis found (`codebase-analysis.md`). Copy them from the analysis; never write rules yourself.
+
+```text
+"conventions": {
+  "analyzedAt": "2026-12-09",
+  "commit": "a1b2c3d",
+  "roles": ["implementer", "tester", "reviewer"],
+  "sections": [
+    { "title": "Architecture",
+      "rules": [
+        { "text": "Routes are registered in src/server.js, and each route calls a handler from the module of its resource.",
+          "evidence": ["src/server.js", "src/users.js:12-30"], "confidence": "high" } ] }
+  ]
+}
+```
+
+| Field | What to put | Rule (error code) |
+|---|---|---|
+| `analyzedAt` | The analysis date | `YYYY-MM-DD`, a real date (`BP_CONVENTIONS_INVALID`) |
+| `commit` | `git.head` from `scan`, or `null` outside a git repository | `null` or 7-40 hex characters (`BP_CONVENTIONS_INVALID`) |
+| `roles` | The ids of the roles that read or change code | Non-empty, no duplicates (`BP_CONVENTIONS_INVALID`); every id must exist in `roles` (`BP_CONVENTIONS_ROLE_UNKNOWN`) |
+| `sections[].title` | A section name from the analysis (`Architecture`, a package path in a monorepo) | Non-empty, one line (`BP_CONVENTIONS_INVALID`); `sections` and each `rules` must be non-empty |
+| `sections[].rules[].text` | The rule, as the analysis wrote it | Non-empty, one line (`BP_CONVENTIONS_INVALID`); no dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
+| `sections[].rules[].evidence` | The project files the rule is based on, relative to the project root, optionally with `:N` or `:N-M` lines | Non-empty (`BP_CONVENTIONS_NO_EVIDENCE`); safe relative file paths (`BP_CONVENTIONS_EVIDENCE_UNSAFE`); never a secret file such as `.env` or a key (`BP_CONVENTIONS_EVIDENCE_SECRET`); every file must exist in the project (`plan` gives `CONVENTIONS_EVIDENCE_MISSING`) |
+| `sections[].rules[].confidence` | `"high"` or `"medium"`, as the analysis gave it | Anything else is `BP_CONVENTIONS_INVALID` |
+
+- The script renders the rules into one skill, `<name>-conventions`, and lists it in the `skills` of every role in `roles`, after its playbook. Its name must fit in 40 characters, so the harness name has at most 28 characters when there are conventions (`BP_CONVENTIONS_NAME_TOO_LONG`).
+- The preview shows every rule with its confidence and evidence, and the install record keeps the date and the commit.
+- How to fix each error: "Errors from `plan`" in `codebase-analysis.md`. Never invent evidence.
 
 ## Name derivation
 
 - **Harness `name`**: the domain or deliverable as a short English noun in kebab-case, ideally one or two words, because the user types it as `/<name>`: `feature`, `newsletter`, `api-docs`, `market-research`. Translate or romanize a non-English request (a Korean request about feature development still gives `feature`).
+- **Reserved endings**: the name must not end with `-playbook` or `-conventions` (`BP_NAME_INVALID`).
 - **The name must be free.** Check the `status` output: it must not be the name of an installed harness (`harnesses`), an existing skill or agent in `.claude/` (`skills`, `agents`: compare both the file names and the `name` values), an existing command file (`commands.project`, `commands.personal`; the new skill would replace that command, and `plan` reports `NAME_COLLISION`), or a personal skill (`personalSkills`; a personal skill with the same name would hide the entry command, and `plan` reports `ENTRY_SHADOWED`). Also avoid Claude Code's built-in command names such as `help`, `init`, `review`, `status`, `agents` or `config`. If the obvious name is taken, add a qualifier: `feature-team`, `feature-ko`.
 - **Role `id`**: the job in one English word or short kebab-case: `planner`, `researcher`, `writer`, `implementer`, `tester`, `reviewer`. Do not repeat the harness name; the script adds it.
-- **Derived names** (built by the script): agent `<name>-<id>` (`feature-reviewer`), playbook skill `<name>-<id>-playbook` (`feature-reviewer-playbook`), entry skill `<name>`. Because the playbook name has a 40-character limit, the harness name and the role id together may have at most 30 characters.
+- **Derived names** (built by the script): agent `<name>-<id>` (`feature-reviewer`), playbook skill `<name>-<id>-playbook` (`feature-reviewer-playbook`), entry skill `<name>`, and, when there are conventions, the conventions skill `<name>-conventions` (`feature-conventions`). Because the playbook name has a 40-character limit, the harness name and the role id together may have at most 30 characters.
 - **`workDir`**: `work/<name>` unless the user asked for another folder.
 - **Output file names**: short kebab-case names for the artifact: `plan.md`, `changes.md`, `test-report.md`, `findings.md`, `review.md`.
 
@@ -65,9 +118,11 @@ For the example below, `plan` lists these files (the preview shows each with its
 
 | File | Built from |
 |---|---|
-| `.claude/agents/feature-<id>.md` (one per role) | `roles[].description`, `tools`, `body`, plus hooks scoped to `role:<id>` and the appended `## Procedure` section |
+| `.claude/agents/feature-<id>.md` (one per role) | `roles[].description`, `tools`, `body`, plus hooks scoped to `role:<id>`, the conventions skill for the roles in `conventions.roles`, and the appended `## Procedure` section |
 | `.claude/skills/feature-<id>-playbook/SKILL.md` (one per role) | `roles[].playbook`, with the description prefix `Playbook for the feature-<id> agent only. ` and `user-invocable: false` |
 | `.claude/skills/feature/SKILL.md` | `entry`, with `disable-model-invocation: true` and the appended `## Workflow (generated by harness-kit)` section built from `flow` |
+| `.claude/skills/feature-conventions/SKILL.md` (only with `conventions`) | `conventions`, with `user-invocable: false` |
+| `.claude/hooks/harness-kit/bash-confirm.mjs` (one per command recipe used in `hooks[]`) | The recipe's script, shared by every harness and role that uses the recipe |
 | `.claude/hooks/harness-kit/env-guard.mjs` and additions to `.claude/settings.json` | `projectBaseline` (project protection, shared by all harnesses) |
 | `.claude/harness-kit/feature.json`, `.claude/harness-kit/_project.json` | Install records (the blueprint, owned files and their hashes) |
 
@@ -193,6 +248,16 @@ A valid execution harness for the request "take a feature request through planni
   },
   "hooks": [
     {
+      "recipe": "bash-confirm",
+      "scope": "role:implementer",
+      "params": {}
+    },
+    {
+      "recipe": "bash-confirm",
+      "scope": "role:tester",
+      "params": {}
+    },
+    {
       "recipe": "output-check",
       "scope": "role:reviewer",
       "params": {
@@ -219,3 +284,5 @@ Notes on the example:
 - The entry body has no step list: the `## Workflow` section is appended from `flow`. It keeps `Topic: $ARGUMENTS` on its own line so Claude Code can fill in what the user typed after `/feature`.
 - The reviewer gets `Write` because it creates a new file (`review.md`); `Edit` only changes existing files.
 - The implementer and the tester get `Bash` because they build the code and run the tests. Every role with `Bash` gets an `AGENT_TOOL_BASH` warning in the preview so the user can review it; say in the preview summary which roles can run commands and why. The planner and the reviewer get no `Bash` and no `Edit`.
+- Because they have `Bash`, the implementer and the tester each get a `bash-confirm` hook. The example project has no formatter, linter, lockfile or migration folder, so there is no `auto-format`, `lint-feedback` or `protect-paths`; in a project that has them, `hook-selection.md` adds them to the implementer and the tester.
+- The example has no `conventions`: they come only from the codebase analysis of a real project (`codebase-analysis.md`).

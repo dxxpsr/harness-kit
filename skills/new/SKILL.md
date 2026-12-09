@@ -21,7 +21,7 @@ These hold for the whole run. Do not break them even if the user asks; explain w
 1. **Do not create or modify files under `.claude/` directly with Write or Edit** (or with Bash). The only exception is the draft blueprint `.claude/harness-kit/drafts/<name>.blueprint.json`. Every other file is written by `kit.mjs apply`. If `kit.mjs` cannot run, stop; never fall back to writing harness files by hand.
 2. **Do not run `apply` without the user's approval** of the exact preview, given in Step 7.
 3. **Do not read `.env`-family files** (`.env`, `.env.*`, `.envrc`) with any tool, including Bash. `status` lists their paths; that is all you need.
-4. **Do not invent hooks that are not in the recipes.** Hooks come only from `output-check` (in `hooks[]`) and `env-guard` (through `projectBaseline`). Never write hook entries, commands or scripts yourself.
+4. **Do not invent hooks that are not in the recipes.** Hooks come only from `env-guard` (through `projectBaseline`) and `output-check`, `bash-confirm`, `auto-format`, `lint-feedback` and `protect-paths` (in `hooks[]`). Never write hook entries, commands or scripts yourself.
 5. **Only the execution harness kind is created in this version** (`kind: "execution"`, a team that does the work). If the user asks for a design or planning harness (a team that produces domain designs, specs or work plans for another team to build from), say that design/planning harnesses are planned for a later version of harness-kit, and offer an execution harness for the same goal.
 6. Do not commit anything. Committing is the user's decision.
 
@@ -31,6 +31,7 @@ Use exactly these command forms with the Bash tool:
 
 ```text
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" status --project "<project-root>"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" scan --project "<project-root>"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" plan "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json" --project "<project-root>"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" apply "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json" --approved <approval-code> --project "<project-root>"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" validate --project "<project-root>"
@@ -61,11 +62,14 @@ Run `status`. It prints JSON. Use it like this:
 - `protection.settingsParseable: false`: `.claude/settings.json` cannot be parsed (comments, a byte-order mark, or a syntax error), so the install would stop. Tell the user now, ask them to fix the file and run `/harness-kit:new` again, and stop. Do not edit `settings.json` yourself.
 - `signals.envFiles`: secret env files exist at these paths. Never open them. Mention in Step 9 that they are protected.
 - `signals.manifests`, `signals.folders`, `signals.packageScripts`: what kind of project this is (for example a `package.json` with a `test` script, or `src/` and `tests/` folders). Use them when there is no goal (Step 2). `packageScripts` holds script names only.
+- `signals.tooling`: the project's languages and package manager, and the formatters, linters, lockfiles and migration folders found in it. Step 2b uses it to decide whether to analyze the code, and Step 4 uses it to choose hooks.
 - `issues`: problems found while reading the project. Problems in the user's own agent or skill files never block the install; do not fix them. A `RECORD_PARSE` issue means a harness-kit record is broken: tell the user which file and stop (see Step 6).
 
 ### Step 2. Analyze the goal
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles, the workflow (one output file per step) and the harness name. Read the "Name derivation" section of `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md` now, before choosing the name (you read the whole file in Step 5).
+Once you have a goal (if there is none, first see "When there is no goal" below), read `${CLAUDE_PLUGIN_ROOT}/references/templates.md` before you design roles. When the goal matches a template, start from it as that file describes.
+
+Otherwise, read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles, the workflow (one output file per step) and the harness name. Either way, read the "Name derivation" section of `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md` now, before choosing the name (you read the whole file in Step 5).
 
 #### When there is no goal
 
@@ -76,6 +80,10 @@ Suggest teams that fit the project instead of asking an open question. Base the 
 - No code signals (an empty or document-only folder): general teams such as research, documentation or content production.
 
 Ask with AskUserQuestion: one question with one option per team. Each option says in one line what the team produces and which signal it is based on (for example "package.json has a test script"). Put the best fit first and mark it as recommended. A question holds up to 4 options, and the user can always type their own goal instead. The chosen team, or the goal the user typed, is the goal from then on: continue with the rest of this step. This question is separate from the design questions in Step 3.
+
+### Step 2b. Analyze the codebase (code projects only)
+
+Read `${CLAUDE_PLUGIN_ROOT}/references/codebase-analysis.md` and follow it. In a code project whose team will read or change code, you run `scan`, start the read-only `harness-kit:codebase-analyst` agent, and turn the rules it finds into the blueprint's `conventions`. Otherwise skip this step.
 
 ### Step 3. Ask what the design needs
 
@@ -100,12 +108,15 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md`, `${CLAUDE_PLUGIN_RO
 
 Run `plan`.
 
-- **Exit 0**: show the printed preview to the user **as is**: the whole output in one code block, every line, untranslated and unshortened, including the hook commands, the settings additions, the file list and the `Approval code:` line. After it, add a short explanation in the user's language: what each role does, what each hook does in plain words, and any `[warning]` lines. Never replace the preview with a summary.
+- **Exit 0**: show the printed preview to the user **as is**: the whole output in one code block, every line, untranslated and unshortened, including the hook commands, the settings additions, the file list and the `Approval code:` line. After it, add a short explanation in the user's language: what each role does, what each hook does in plain words, what the code conventions are when the preview lists them (`codebase-analysis.md`), and any `[warning]` lines. Never replace the preview with a summary.
 - **Exit 1**: the output lists `[error] CODE (path): message` lines and/or `[conflict]` files. Fix the blueprint (never files on disk) and run `plan` again. Do not show a preview with errors and do not ask for approval.
 
   | Problem | Fix |
   |---|---|
   | `BP_*`, `HOOK_PARAM_*`, `NOT_SUPPORTED_YET` | Fix the named field (see `blueprint-schema.md`) |
+  | `CONVENTIONS_EVIDENCE_MISSING`, `BP_CONVENTIONS_*` | Fix or remove the rule the line names (see "Errors from `plan`" in `codebase-analysis.md`). Never invent evidence |
+  | `HOOK_PARAM_NOT_DETECTED` | The project does not have that formatter or linter. Use a detected one (the message names them), or remove the hook |
+  | `HOOK_PARAM_CHOICE` | Use one of the allowed values the message lists |
   | `[conflict]` file, or "A harness with the same name already exists." | Choose another harness name or role id |
   | `ENTRY_SHADOWED` | Choose another harness name |
   | `NAME_COLLISION` | An existing command, agent or skill already uses a generated name. Choose another harness name (or role id, if the line names a playbook or an agent) |

@@ -8,14 +8,20 @@ Fill in each part for the installed harness. Leave out a part only when it does 
 
 1. **Ready**: one line: `/<name>` is installed, with its roles (by title) and the output folder `<workDir>/<topic>/`.
 2. **Try it**: 2-3 real example commands for the user's own goal, each with one line on what happens. For a feature harness: `/feature password reset API`, `/feature export orders as CSV`.
-3. **Automatic rules**: one plain sentence per installed rule:
+3. **Automatic rules**: one plain sentence per installed rule (roles with the same rule can share one sentence):
    - each `output-check`: "When the <role> finishes, Claude checks that its report covers <checklist items>. If something is missing, the <role> is sent back to finish it."
+   - each `bash-confirm`: "Before the <role> runs a command that deletes files recursively or by force, discards or rewrites git history, pushes, publishes a package, deploys or drops data, Claude Code asks you first." With `extra`, add: "It also asks before <the extra commands>."
+   - each `auto-format`: "Each time the <role> writes or edits a file, the project's <formatter> formats it."
+   - each `lint-feedback`: "Each time the <role> writes or edits a file, the project's <linter> checks it; if it finds problems, the <role> is told and fixes them before going on."
+   - each `protect-paths`: "Before the <role> writes or edits <paths>, Claude Code asks you first."
    - project protection (whether installed now or already there): "Claude cannot read `.env`, `.env.*` or `.envrc` files anywhere in this project (`.env.example` stays readable). Simple commands that read one of those files, such as `cat .env`, are blocked outright. For other Bash commands that mention one, such as a `node -e` one-liner or a script, Claude Code asks you before running it."
-4. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences.
-5. **When hooks run**: the two rules in "When hooks run" below, in two sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog.
-6. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
-7. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text.
-8. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
+4. **Code conventions** (only when the harness has them): one or two sentences from "Code conventions" below: the <roles> follow the rules found in the code, kept in `.claude/skills/<name>-conventions/SKILL.md`; `CLAUDE.md` wins where they differ; a wrong rule can be edited or deleted in that file.
+5. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences.
+6. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below.
+7. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
+8. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text.
+9. **Checking later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing."
+10. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
 
 ## Example (feature harness, English)
 
@@ -30,18 +36,23 @@ Automatic rules:
 - When the reviewer finishes, Claude checks that its report covers every changed file, the acceptance
   criteria and the severity ranking of the findings. If something is missing, the reviewer is sent back
   to finish it.
+- Before the implementer or the tester runs a command that deletes files recursively or by force,
+  discards or rewrites git history, pushes, publishes a package, deploys or drops data, Claude Code asks
+  you first.
 - Claude cannot read .env, .env.* or .envrc files in this project (.env.example stays readable).
   Simple commands that read one of those files (for example cat .env) are blocked outright; for other Bash
   commands that mention one (for example a node -e one-liner or a script), Claude Code asks you first.
   This keeps secret values out of the conversation; it cannot stop a program from reading the file itself.
 
-The reviewer's check runs only after you have accepted Claude Code's "trust this folder" prompt here in an
-interactive session; until then it is skipped, also in `claude -p` runs.
+The reviewer's check and the command check run only after you have accepted Claude Code's "trust this
+folder" prompt here in an interactive session; until then they are skipped, also in `claude -p` runs.
+If a step reports a command as refused by that check, run the command yourself if you meant it.
 To turn hooks off just for you, add "disableAllHooks": true to .claude/settings.local.json; this turns off
 every hook, including the .env check (the .env read block stays).
 Commit .claude/agents, .claude/skills, .claude/hooks/harness-kit, .claude/settings.json and
 .claude/harness-kit/*.json so teammates can use /feature without harness-kit (the record includes your
-original request text). If /feature does not show up, run /reload-skills.
+original request text). If something seems off later, /harness-kit:check explains what it finds.
+If /feature does not show up, run /reload-skills.
 ```
 
 ## Facts to draw on
@@ -57,22 +68,39 @@ original request text). If /feature does not show up, run /reload-skills.
 
 The two kinds of hooks behave differently. Do not merge them into one rule.
 
-- **Hooks in agent files (`output-check`)**: they run only after the user has accepted Claude Code's folder-trust dialog for this project in an interactive session. Until then they are skipped silently, so the check seems to do nothing. This also applies to `claude -p` and Agent SDK runs: they show no dialog, so agent-file hooks run there only if the folder was already trusted interactively (measured: a `-p` run in an untrusted folder skipped them). If the user never accepted the dialog, they should start Claude Code interactively in this folder once and accept it.
+- **Hooks in agent files (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`)**: they run only after the user has accepted Claude Code's folder-trust dialog for this project in an interactive session. Until then they are skipped silently, so the check seems to do nothing. This also applies to `claude -p` and Agent SDK runs: they show no dialog, so agent-file hooks run there only if the folder was already trusted interactively (measured: a `-p` run in an untrusted folder skipped them). If the user never accepted the dialog, they should start Claude Code interactively in this folder once and accept it.
 - **Hooks in `.claude/settings.json` (`env-guard`)**: Claude Code's documentation says non-interactive runs (`claude -p`, the Agent SDK) run project hooks without a trust dialog, so `env-guard` is active in those runs too. Point this out if the user runs Claude Code from scripts or CI.
 - The `.env` deny rules work regardless of trust.
-- `env-guard` needs Node.js on the machine that runs it. Without Node, the hook reports an error but does not block work, and the deny rules still apply.
+- The command hooks (`env-guard`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`) need Node.js on the machine that runs them. Without Node, each hook reports an error but does not block work, so it checks nothing; the deny rules still apply.
+
+### When a hook asks
+
+`bash-confirm`, `protect-paths` and `env-guard` never block on their own: Claude Code asks the user before the command or edit runs, and the user allows or refuses it. This also holds for team members running in the background: Claude Code shows the question with the reason, for example "This command pushes to a remote (git push)". If the user refuses, the member reports the refused step in its completion report instead of trying another way. In non-interactive `claude -p` runs nobody can answer, so the step is refused. Tell the user what that looks like: if they refused something they meant, they can run the command or make the edit themselves.
+
+### Format and lint hooks
+
+- `auto-format` and `lint-feedback` run only the project's own installed tool: JavaScript tools from `node_modules/.bin` (installed with the project's dependencies), Python tools from `.venv/bin`, `venv/bin` or `PATH`, `gofmt` and `rustfmt` from `PATH`. They never download anything.
+- Without the tool installed they do nothing, silently; the same on native Windows (outside WSL) in this version. If the user expects formatting and sees none, the first thing to check is that the project's dependencies are installed.
+- `auto-format` prints nothing; the file simply comes out formatted. `lint-feedback` speaks only when the linter finds problems, and then the role fixes them before it goes on.
+
+### Code conventions
+
+- The `<name>-conventions` skill holds the rules the analysis found in the code, each with the files it is based on. It is hidden from the `/` menu and loaded into the roles listed in the preview, which follow it when they write or review code.
+- If `CLAUDE.md` says otherwise, `CLAUDE.md` takes precedence: the skill says so at the top.
+- To change or delete a wrong rule, edit `.claude/skills/<name>-conventions/SKILL.md` by hand (`validate` then shows a `FILE_MODIFIED` warning, which is expected).
+- When the code changes and a file a rule is based on is deleted, `/harness-kit:check` reports it (`CONVENTIONS_EVIDENCE_MISSING`), so the rule can be reviewed.
 
 ### Turning hooks off
 
 - **All hooks**: add `"disableAllHooks": true` to `.claude/settings.local.json` (personal, not committed) to turn them off only for yourself; in the committed `.claude/settings.json` it turns them off for everyone who uses the project. Either way it turns off every hook, including the `env-guard` protection hook and any other hooks the user has. The `.env` deny rules keep working.
-- **One `output-check`**: delete the `hooks:` block from that agent's file, `.claude/agents/<name>-<id>.md`.
+- **One hook of a role** (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`): open that role's agent file, `.claude/agents/<name>-<id>.md`, and remove that hook from its `hooks:` block: the list item that runs the hook's script (`.claude/hooks/harness-kit/<recipe>.mjs`) or, for `output-check`, its checklist prompt, with all of its lines. The item starts with `- matcher:` (or `- hooks:` for `output-check`). Remove an event name (`PreToolUse:`, `PostToolUse:`, `Stop:`) left with no items, and the whole `hooks:` block when no hook is left. Leave the script file in `.claude/hooks/harness-kit/`: other roles or harnesses may use it.
 - **`env-guard`**: delete its entry under `hooks` → `PreToolUse` in `.claude/settings.json` first; then the file `.claude/hooks/harness-kit/env-guard.mjs` can be deleted too. Never delete only the file: the remaining entry would show an error on every Bash command.
 - **All of the protection**: also delete the `Read(...)` rules for `.env` files from `permissions.deny` (three, plus one exception rule per exception, four by default).
 - Hand-edited files are fine. harness-kit notes that they were changed by the user (`validate` shows a `FILE_MODIFIED` warning) and will not overwrite them. A deleted file that harness-kit installed shows up in `validate` as `FILE_MISSING`; that is expected after turning something off (`validate` then reports an error and exits 1; this is harmless).
 
 ### Playbooks are meant for their agent
 
-The `<name>-<id>-playbook` skills are hidden from the `/` menu and are loaded into their agents automatically. Claude in the main conversation can technically still call them; that cannot be fully blocked. The user should start work with `/<name>`.
+The `<name>-<id>-playbook` skills (and the `<name>-conventions` skill) are hidden from the `/` menu and are loaded into their agents automatically. Claude in the main conversation can technically still call them; that cannot be fully blocked. The user should start work with `/<name>`.
 
 ### What to commit
 
@@ -85,9 +113,11 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
 | `work/<name>/` | The user's call | It is the user's own content produced by the harness |
 
+If the project runs a lint or format check over the whole folder (for example `eslint .` or `prettier --check .`), the files under `.claude/` are written in Claude Code's formats, not in the project's style, so the check may list them. Tell the user they can add `.claude/` (and `work/` if they commit it) to that tool's ignore list (for example `.prettierignore`, or `ignores` in `eslint.config.js`). harness-kit does not change those files.
+
 ### Changing the harness later
 
-This version installs new harnesses only. To change an installed one, the user can edit its files directly; a guided edit command is planned. Running `/harness-kit:new` again with the same name stops with a conflict, so a new harness needs a new name.
+This version installs new harnesses only. To change an installed one, the user can edit its files directly; a guided edit command is planned. `/harness-kit:check` explains any problem it finds in the installed files, with how to fix it, and changes nothing. Running `/harness-kit:new` again with the same name stops with a conflict, so a new harness needs a new name.
 
 ### If the entry command does not appear
 

@@ -12,13 +12,14 @@ set up an agent team
 
 You do not have to state a goal. harness-kit looks at the project and suggests teams that fit as choices (for example feature development, bug fixing or code review). If you already know the team you want, say so directly, for example `/harness-kit:new build me a feature development team`.
 
-harness-kit analyzes the goal, designs the roles the work needs, asks about anything that would change the design, and shows you a preview of every file, settings change and hook command. No harness file is installed until you approve that exact preview. After install you run the team with its own command, for example `/feature password reset API`.
+harness-kit analyzes the goal, designs the roles the work needs, asks about anything that would change the design, and shows you a preview of every file, settings change and hook command. In a code project it first reads part of the code, read-only, to learn how the project is written, and the preview lists the rules it found with the files each one is based on. No harness file is installed until you approve that exact preview. After install you run the team with its own command, for example `/feature password reset API`.
 
 What you get:
 
 - **One agent per role** (who it is) paired with **a playbook skill** (how it works: procedure, checklist, output format).
 - **An entry command** `/<name>` that runs the roles in order and passes files between them.
-- **Hooks built only from vetted recipes**, for example a check that sends a role back to work when its checklist is not done.
+- **Code conventions from your own code** (code projects): rules found in the project, each with the files it is based on, which the roles that read or change code follow.
+- **Hooks built only from vetted recipes**, for example Claude Code asking you before a role runs a dangerous command, written files formatted and linted with the project's own tools, or a check that sends a role back to work when its checklist is not done.
 - **`.env` protection by default**: Claude is blocked from reading secret env files in the project.
 - **No silent overwrites**: a script, not an instruction to Claude, refuses to overwrite any existing harness file; shared protection files and `settings.json` are only added to, and everything is shown in the preview first. If installation fails midway, everything is rolled back.
 
@@ -27,7 +28,7 @@ The generated harness works without harness-kit: teammates who clone the reposit
 ## Requirements
 
 - Claude Code
-- Node.js 18.3 or later (the plugin's script and the `env-guard` hook run on Node; no npm packages are needed)
+- Node.js 18.3 or later (the plugin's script and the hook scripts run on Node; no npm packages are needed)
 
 ## Install
 
@@ -56,33 +57,75 @@ You do not need a goal. Ask as above without one, or run `/harness-kit:new` with
 
 The flow:
 
-1. **Status check**: existing agents, skills, harnesses and `.env` files are listed (for `.env` files, file names only: their contents are never read), along with project signals such as `package.json`, a `src/` folder or a `test` script.
-2. **Design**: Claude derives the roles from the deliverable and asks multiple-choice questions, each with a default, about anything that would change the design.
-3. **Preview**: the exact roles, tools, workflow, hook commands, `settings.json` additions and file list, ending with an approval code.
-4. **Approval**: you choose approve, request changes, or cancel.
-5. **Install**: the script writes the files only if the approved preview still matches; then Claude explains how to use the team.
+1. **Status check**: existing agents, skills, harnesses and `.env` files are listed (for `.env` files, file names only: their contents are never read), along with project signals such as `package.json`, a `src/` folder or a `test` script, and the formatters, linters, lockfiles and migration folders the project has.
+2. **Code analysis** (code projects whose team will read or change code): a read-only agent reads part of the code and returns the project's conventions. See "Code analysis and conventions" below.
+3. **Design**: Claude starts from a template when one fits the goal, or derives the roles from the deliverable, and asks multiple-choice questions, each with a default, about anything that would change the design.
+4. **Preview**: the exact roles, tools, workflow, code conventions with their evidence files, hook commands, `settings.json` additions and file list, ending with an approval code.
+5. **Approval**: you choose approve, request changes, or cancel.
+6. **Install**: the script writes the files only if the approved preview still matches; then Claude explains how to use the team.
 
-This version builds execution harnesses (a team that does the work). Design/planning harnesses, codebase analysis, more hook recipes, editing an installed harness and templates are planned for later versions.
+This version builds execution harnesses (a team that does the work). Design/planning harnesses and editing an installed harness are planned for later versions.
+
+## Code analysis and conventions
+
+When the project has code and the team will read or change it, harness-kit learns how the project is written before it designs the team. You are not asked first: the analysis only reads, Claude tells you in one line before it starts, and you review the result in the preview.
+
+- **The script makes the reading list.** `kit.mjs scan` lists the tooling, folders, docs, recent commit subjects and the files worth reading. It lists names only and opens no file except `package.json` and `pyproject.toml`. Secret files (`.env`-family files, keys, credentials), symlinks, dependencies and build output never appear in its lists.
+- **A read-only agent reads from that list and nothing else.** The `codebase-analyst` agent reads at most 40 files from the list, with only the Read and Glob tools (no Grep, no Bash). It never opens `.env`-family, key or credential files, even if one is listed by mistake, and the file contents stay out of your main conversation.
+- **Every rule has evidence.** The agent returns rules about the architecture, the code conventions and the working rules (commit or branch rules only when a file states them), each with the files it read that show the rule and a confidence (`high` or `medium`). A rule without evidence is dropped, and the agent never copies a value such as a URL or a token from a config file. `plan` rejects a rule whose evidence file does not exist.
+- **You see every rule before install.** The preview shows each rule with its confidence and its evidence files. Remove a wrong one with "Request changes".
+- **After install** the rules live in `.claude/skills/<name>-conventions/SKILL.md`, a skill hidden from the `/` menu and loaded by the roles that read or change code. Where `CLAUDE.md` says otherwise, `CLAUDE.md` wins. You can edit or delete a rule in that file by hand, and `/harness-kit:check` reports a rule whose evidence file was later deleted.
+
+Why the reading list matters: the analysis runs before anything is installed, so in a project without it the `.env` protection is not in place yet. The list the script made and the agent's limited tools are what keep secret files out of the analysis.
+
+## Template: code review
+
+When the goal is reviewing code changes (a pull request, a branch, a commit range or some files), harness-kit starts from the ready-made `code-review` template instead of designing the team from scratch. The harness is named `change-review`, so it does not clash with Claude Code's own review commands, and you run it as `/change-review`:
+
+1. The **change analyst** maps what changed in each file and where the risk is, with read-only git commands (`scope.md`).
+2. The **reviewer** ranks the findings by severity, each with its file and line, why it matters and the direction of the fix (`review.md`).
+3. `/change-review` shows the findings and asks which to fix (by default every high and medium finding). If you choose none, the run ends with the review.
+4. The **fixer** applies only the findings you chose, edits only the files they name, and records what it changed or why it could not (`fixes.md`).
+
+The template is adapted to your project like any other design: its texts are written in your language, the code conventions go to the reviewer and the fixer, and the format, lint and protected-path hooks are added to the fixer when the project has what they need. Ask for a review-only team and the fixer is left out. You still see the full preview and approve it before anything is installed.
+
+## Checking a harness
+
+```text
+/harness-kit:check
+# or
+check my harness
+```
+
+`/harness-kit:check` checks the harnesses harness-kit installed in this project: the role agents, the playbook, entry and conventions skills, the hooks, the `.env` protection and the install records. It explains each problem in plain words with how to fix it, errors first, then warnings. For example: a harness file that was deleted or changed by hand, a hook that no vetted recipe produced, missing `.env` deny rules, or a code convention whose evidence file no longer exists.
+
+It only reads and changes no files. If you ask it to fix something, it tells you the exact change to make instead. Problems in your own agents and skills are explained too, but whether to fix them is up to you.
 
 ## What gets generated
 
-For a feature harness:
+For a feature harness in a JavaScript project with Prettier, ESLint and a `package-lock.json`:
 
 ```text
 .claude/
 ├── settings.json                          # .env protection rules added (existing content kept)
 ├── agents/
 │   ├── feature-planner.md
-│   ├── feature-implementer.md
-│   ├── feature-tester.md
+│   ├── feature-implementer.md             # carries the command, format, lint and protected-path hooks
+│   ├── feature-tester.md                  # carries the same hooks
 │   └── feature-reviewer.md                # carries the output-check hook
 ├── skills/
 │   ├── feature/SKILL.md                   # entry command /feature
 │   ├── feature-planner-playbook/SKILL.md  # hidden from the / menu
 │   ├── feature-implementer-playbook/SKILL.md
 │   ├── feature-tester-playbook/SKILL.md
-│   └── feature-reviewer-playbook/SKILL.md
-├── hooks/harness-kit/env-guard.mjs        # project protection hook script
+│   ├── feature-reviewer-playbook/SKILL.md
+│   └── feature-conventions/SKILL.md       # code conventions from the analysis, hidden from the / menu
+├── hooks/harness-kit/                     # hook scripts shared by every harness
+│   ├── env-guard.mjs                      # project protection
+│   ├── bash-confirm.mjs
+│   ├── auto-format.mjs
+│   ├── lint-feedback.mjs
+│   └── protect-paths.mjs
 └── harness-kit/
     ├── feature.json                       # harness record: blueprint, owned files, hashes
     └── _project.json                      # project-wide protection record
@@ -91,7 +134,26 @@ work/feature/<topic>/                      # outputs the roles hand to each othe
 
 - The entry command runs only when you type it (`disable-model-invocation: true`), so a team never starts by accident.
 - Agents inherit your main model. Generated agents never get `permissionMode` or `mcpServers`.
-- Playbooks are hidden from the `/` menu and loaded into their agent automatically.
+- Playbooks and the conventions skill are hidden from the `/` menu and loaded into their agents automatically.
+- The conventions skill exists only when the code was analyzed, and a hook script only when a hook uses its recipe. Each script is copied once into `.claude/hooks/harness-kit/` and shared by every harness and role that uses it; what differs per hook (for example `--formatter prettier`) is passed as arguments, which the preview shows.
+
+## Hook recipes
+
+Claude only picks recipes and their parameters; the script builds each hook from its recipe, and the preview shows the exact command and when it runs. These are all the recipes:
+
+| Recipe | What it does | When it runs | Where it goes |
+|---|---|---|---|
+| `env-guard` | Asks before a Bash command that mentions a secret env file and is not already blocked by the deny rules (see "Protection settings") | Before every Bash command | The whole project, in `.claude/settings.json`, installed with the `.env` protection |
+| `output-check` | Checks that the role finished every item of its playbook checklist, and sends it back to work if not | When the role finishes | The agent file of the role that produces the final output, and of any role whose gaps would break the next step |
+| `bash-confirm` | Asks before a command that deletes files recursively or by force, discards or rewrites git history, pushes, publishes a package, deploys or drops data, and before project commands named for it (such as `npm run deploy`) | Before each Bash command of the role | The agent file of every role that can run commands |
+| `auto-format` | Formats the file with the project's formatter (Prettier, Biome, Black, Ruff, gofmt or rustfmt) | Right after the role writes or edits a file | The agent files of roles that write code, when the project has a formatter |
+| `lint-feedback` | Runs the project's linter (ESLint, Biome or Ruff) on the file and tells the role about any problems, so it fixes them before going on | Right after the role writes or edits a file | The agent files of roles that write code, when the project has a linter |
+| `protect-paths` | Asks before the role writes or edits a protected path: a lockfile, a migration folder, or a path you name | Before each Write or Edit of the role | The agent files of roles that edit project files, when the project has lockfiles or migration folders or you name paths |
+
+- **Format and lint hooks use the project's own tools.** They run only a tool already installed for the project: JavaScript tools from `node_modules/.bin`, Python tools from `.venv/bin`, `venv/bin` or `PATH`, `gofmt` and `rustfmt` from `PATH`. They never download anything. Without the tool installed they do nothing, and on native Windows (outside WSL) they also do nothing in this version. Only a formatter or linter the project has can be chosen.
+- **"Ask" means Claude Code asks you** before the command or the edit runs, and you allow or refuse it. `env-guard`, `bash-confirm` and `protect-paths` never block on their own. This works for team members running in the background too. If you refuse, the member reports the refused step. In non-interactive `claude -p` runs nobody can answer, so the step is refused; if you meant it, run the command or make the edit yourself.
+- `protect-paths` watches Claude's Write and Edit tools only. A command that changes the file, such as `npm install` updating `package-lock.json`, is not covered.
+- An automatic rule that no recipe covers (for example running the tests after each change) cannot be installed as a hook. Claude can add it to a playbook as a step instead: an instruction the agent follows, not an enforced rule.
 
 ## Protection settings
 
@@ -113,9 +175,10 @@ Limits: the goal is to keep secret values out of the conversation with Claude. A
 
 ## Hooks: trust, and turning them off
 
-- Hooks inside project agent files (`output-check`) run only after you have accepted Claude Code's folder-trust dialog for the project in an interactive session. Until then they are skipped silently, and that includes non-interactive runs (`claude -p`, the Agent SDK), which show no dialog.
+- Hooks inside project agent files (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`) run only after you have accepted Claude Code's folder-trust dialog for the project in an interactive session. Until then they are skipped silently, and that includes non-interactive runs (`claude -p`, the Agent SDK), which show no dialog.
 - The hook in `.claude/settings.json` (`env-guard`) is different: per Claude Code's documentation, non-interactive runs execute project settings hooks without a trust dialog. The `.env` deny rules apply regardless of trust.
-- To turn all hooks off for yourself, add `"disableAllHooks": true` to `.claude/settings.local.json` (personal, not committed); in the shared `.claude/settings.json` it turns them off for everyone. Either way it disables every hook, including the `env-guard` protection hook (the `.env` deny rules stay). To remove one hook, delete its entry: the `hooks:` block in the agent file, or the `env-guard` entry in `settings.json` followed by its script file.
+- The hook scripts need Node.js on the machine that runs them. Without it, each hook reports an error but does not block your work, so it checks nothing; the `.env` deny rules still apply.
+- To turn all hooks off for yourself, add `"disableAllHooks": true` to `.claude/settings.local.json` (personal, not committed); in the shared `.claude/settings.json` it turns them off for everyone. Either way it disables every hook, including the `env-guard` protection hook (the `.env` deny rules stay). To remove one hook of a role, delete its item from the `hooks:` block in that agent file and leave its script in `.claude/hooks/harness-kit/`, because other roles or harnesses may use it. To remove `env-guard`, delete its entry in `settings.json` first, then its script file.
 
 ## What to commit
 
@@ -128,6 +191,8 @@ harness-kit never commits and never edits your `.gitignore`.
 | `.claude/harness-kit/drafts/` | No: temporary drafts |
 | `work/<name>/` | Your call |
 
+If your project runs a lint or format check over the whole folder (`eslint .`, `prettier --check .`), add `.claude/` (and `work/` if you commit it) to that tool's ignore list: the generated files follow Claude Code's formats, not your project's style. harness-kit does not change those tool settings.
+
 Note on drafts: in Claude Code's default and accept-edits permission modes, writing the draft under `.claude/` shows a permission prompt, because `.claude/` is a protected folder. Choosing "Yes, and allow Claude to edit files in this project's .claude folder for this session" avoids a new prompt each time the draft is revised.
 
 If a new entry command does not appear in the `/` menu, run `/reload-skills`.
@@ -136,11 +201,13 @@ If a new entry command does not appear in the `/` menu, run `/reload-skills`.
 
 | Folder | What it is | When it is used | Copied into your project? |
 |---|---|---|---|
-| `references/` | Guidance documents for Claude: designing roles (`role-design`), choosing hooks (`hook-selection`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`) and explaining the result (`usage-guide`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide | No |
-| `recipes/` | Vetted hook templates. Each recipe fixes the event, the hook type and the parameters it accepts. There are two: `env-guard` (asks before a Bash command that mentions a secret env file) and `output-check` (sends a role back to work when its checklist is not done) | The blueprint only names a recipe and its parameters; the script builds the actual hook from the recipe, so Claude never writes hook commands freely | Partly: the `env-guard` script is copied to `.claude/hooks/harness-kit/`, and `output-check` becomes a hook entry in the agent file |
-| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has four commands (`status`, `plan`, `apply`, `validate`); `lib/` holds validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once) | No |
+| `references/` | Guidance documents for Claude: designing roles (`role-design`), analyzing the code (`codebase-analysis`), starting from a template (`templates`), choosing hooks (`hook-selection`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`) and explaining the result (`usage-guide`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide | No |
+| `agents/` | The read-only analysis agent `codebase-analyst`. It reads only files from the list `kit.mjs scan` made, has only the Read and Glob tools, and returns the project's conventions with their evidence files | `/harness-kit:new` starts it in a code project, before the design | No: its rules reach your project only as the conventions skill you approved in the preview |
+| `templates/` | Ready-made blueprints for common teams, with roles, playbooks, workflow and hooks already written and checked. There is one: `code-review` (the `/change-review` team) | `/harness-kit:new` starts from a template when the goal fits it, then adapts it to your project and language | No: a harness built from it is installed like any other, after the preview |
+| `recipes/` | Vetted hook templates. Each recipe fixes the event, the hook type and the parameters it accepts. There are six, listed in "Hook recipes" above | The blueprint only names a recipe and its parameters; the script builds the actual hook from the recipe, so Claude never writes hook commands freely | Partly: the script of each recipe in use is copied once to `.claude/hooks/harness-kit/`, and the hook entries go into the agent files (`env-guard` into `settings.json`). `output-check` has no script and becomes a hook entry in the agent file |
+| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has five commands (`status`, `scan`, `plan`, `apply`, `validate`); `lib/` holds tooling detection and the analysis file list, validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the code analysis (`scan`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once). `/harness-kit:check` runs only `validate` | No |
 
-In short: `references/` guides Claude's judgment, `recipes/` limits what a hook can be, and `scripts/` does every file write and check. The safety rules therefore do not depend on Claude following instructions.
+In short: `references/` guides Claude's judgment, `templates/` gives it a checked starting point, the agent in `agents/` can only read, `recipes/` limits what a hook can be, and `scripts/` does every file write and check. The safety rules therefore do not depend on Claude following instructions.
 
 ## Development
 
@@ -159,10 +226,13 @@ Layout:
 ```text
 .claude-plugin/      plugin.json, marketplace.json
 skills/new/          the /harness-kit:new skill
-references/          guidance the skill reads (role design, blueprint schema, writing agents and skills, hooks, usage)
-recipes/             vetted hook recipes (env-guard, output-check)
-scripts/kit.mjs      the only script: status | plan | apply | validate
-scripts/lib/         validation, rendering, planning, settings merge, install with rollback
+skills/check/        the /harness-kit:check skill
+agents/              the read-only codebase-analyst agent
+references/          guidance the skill reads (role design, code analysis, templates, blueprint schema, writing agents and skills, hooks, usage)
+templates/           ready-made blueprints (code-review)
+recipes/             vetted hook recipes (env-guard, output-check, bash-confirm, auto-format, lint-feedback, protect-paths)
+scripts/kit.mjs      the command-line script: status | scan | plan | apply | validate
+scripts/lib/         tooling detection and scan, validation, rendering, planning, settings merge, install with rollback
 tests/               node:test suites and fixtures
 ```
 

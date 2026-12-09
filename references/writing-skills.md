@@ -1,6 +1,6 @@
 # Writing skills
 
-A harness has two kinds of skills: one **playbook** per role (how that role works) and one **entry skill** (the `/<name>` command that runs the team). In the blueprint you write their descriptions and bodies; the script builds the frontmatter and appends generated sections. Read this in Step 5 of `/harness-kit:new`.
+A harness has two kinds of skills that you write: one **playbook** per role (how that role works) and one **entry skill** (the `/<name>` command that runs the team). In the blueprint you write their descriptions and bodies; the script builds the frontmatter and appends generated sections. Read this in Step 5 of `/harness-kit:new`. When the code was analyzed, the script also writes a hidden `<name>-conventions` skill from `conventions` (`codebase-analysis.md`); you write no text for it.
 
 Write descriptions and bodies in the user's request language. The sections the script appends stay in English.
 

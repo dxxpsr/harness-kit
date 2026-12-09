@@ -70,6 +70,10 @@ Give each role only what its work needs. The preview shows every role's tools, a
 
 Rules:
 - `Write` creates a file; `Edit` changes part of an existing file. A role whose output is a new file needs `Write`.
-- `Bash` lets an agent run any shell command with the user's permissions, and no harness-kit hook restricts it except the project-wide `.env` check (`env-guard`). Give it only to a code role that must run tests or builds, and point it out to the user after the preview (the validator also warns about it).
+- `Bash` lets an agent run any shell command with the user's permissions. harness-kit adds a `bash-confirm` hook to every role that has it, which asks the user before dangerous commands such as deleting files recursively, pushing or deploying (`hook-selection.md`); every other command runs without asking, apart from the project-wide `.env` check (`env-guard`). Give it only to a role that must run tests, builds or read-only commands such as `git diff`, and point it out to the user after the preview (the validator also warns about it).
 - Do not give `Agent` (agents do not delegate) or tools "just in case".
 - Do not set a model. Agents inherit the main conversation's model, so the user controls cost and quality in one place.
+
+## 7. Code projects
+
+When the codebase analysis (`codebase-analysis.md`) shows separate stacks with different conventions, for example a frontend and a backend, consider whether implementation or review should be split by stack (a frontend reviewer and a backend reviewer), because one role that checks two sets of rules misses more. Either way, link the conventions to every role that reads or changes code (`conventions.roles`). Every linked role gets all sections, so when roles are split by stack, name the folders or packages each one works on in its body.

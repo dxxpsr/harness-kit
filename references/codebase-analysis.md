@@ -1,0 +1,76 @@
+# Codebase analysis
+
+How `/harness-kit:new` learns how a code project is built before it designs the team, so the agents work the way that project works. Read this in Step 2b of `/harness-kit:new`.
+
+The analysis reads part of the project's code with a read-only agent and turns what it finds into **code conventions**: short rules, each with the project files it is based on. The script installs them as one hidden skill, `<name>-conventions`, that the roles working on code load when they start. The user sees every rule in the preview and can remove any of them before anything is installed.
+
+## When to analyze
+
+Analyze when both are true:
+
+- **The project has code**: `status` shows a code manifest (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml` and the like), a language in `signals.tooling.languages`, or a source folder such as `src/` or `app/`.
+- **The team will read or change code**: feature development, bug fixing, code review, tests, refactoring, documentation of the code.
+
+Otherwise (a research, writing or content team, or an empty folder) skip this step and leave `conventions` out of the blueprint. Do not ask the user whether to analyze: the analysis only reads, and the user reviews its result in the preview.
+
+## Steps
+
+1. **Run `scan`**:
+
+   ```text
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" scan --project "<project-root>"
+   ```
+
+   It prints JSON: `tooling` (the same object as `signals.tooling` in `status`), `tree` (folders up to two levels deep), `docs` (`CLAUDE.md`, `CONTRIBUTING.md`, `docs/*.md` and the like), `git` (`head`: the short commit, or `null` outside a git repository; `recentSubjects`), `candidates` (the files the analysis may read, the most telling first) and `candidatesTruncated`. It lists names only and opens no file except `package.json` and `pyproject.toml`. Secret files, symlinks, dependencies and build output never appear in its lists.
+2. **Tell the user in one line**, in their language, that you will now read some of their code, read-only, to learn how it is written. For example: "I'll read some of your code (read-only, nothing is changed) to learn how this project is written."
+3. **Start the analyst**: call the Agent tool with the agent `harness-kit:codebase-analyst`. Its prompt holds:
+   - the project root (`<project-root>`);
+   - the goal summary: one sentence from Step 2;
+   - the language for rule texts: the blueprint `language` you will set (`en` or `ko`, see Step 5 of `/harness-kit:new`);
+   - from the scan output, copied as printed: `tooling`, `tree`, `docs`, `git.recentSubjects`, `candidates`, and whether `candidatesTruncated` is true.
+
+   Do not add files to the lists, and do not read the code for the analysis yourself: the agent keeps the file contents out of this conversation and works under the read-only rules in "Why the analyst reads only listed files" below.
+4. **Check the reply**: the agent answers with one `json` block, `{ "sections": [...], "readFiles": [...] }`. Remove any evidence path that is not in `readFiles`, then any rule left without evidence, then any section left without rules. Do not reword rules, and never add rules or evidence of your own.
+5. **Write `conventions` into the blueprint** (Step 5 of `/harness-kit:new`):
+   - `analyzedAt`: today's date as `YYYY-MM-DD`;
+   - `commit`: `git.head` from the scan output, as printed; `null` when it is `null`;
+   - `roles`: the ids of the roles that read or change code, for example the planner, the implementer, the tester and the reviewer, but not a role that only writes a summary from other output files;
+   - `sections`: the agent's sections after step 4.
+
+   The field and its checks are described under "Code conventions" in `blueprint-schema.md`.
+6. **Use the facts in the design**: the detected formatters, linters, lockfiles and migration folders feed the hook choice (Step 4, `hook-selection.md`); separate stacks may change the roles (`role-design.md`, "Code projects").
+
+Do not ask design questions about the conventions in Step 3: the preview shows every rule, and the user removes the wrong ones there.
+
+## When the analysis gives nothing
+
+If `scan` fails, the agent fails or stops, its reply has no valid `json` block, or it returns no sections: continue without conventions. Leave `conventions` out of the blueprint, and tell the user in one line that no code conventions will be added and why (the analysis did not finish, or it found no rule it could back with a file). Do not start the analyst again, and do not write rules yourself.
+
+## In the preview
+
+- The preview shows a `[Code conventions · <name>-conventions · for: <roles>]` block: every rule with its confidence (`high` or `medium`) and its evidence files.
+- In your explanation after the preview, say in one or two plain sentences what this block is: rules found in their code, which the listed roles will follow, each based on the files shown; if `CLAUDE.md` says otherwise, `CLAUDE.md` wins. Say that they can remove any wrong rule with **Request changes**.
+- When the user asks to remove a rule: delete it from `conventions`, delete a section left without rules, delete `conventions` entirely when no section is left, and run `plan` again.
+- When the user wants a rule that the code does not show (for example a rule they plan to adopt), it does not belong in `conventions`, where every rule needs evidence from the code. Put it in the playbooks of the roles that need it, as a procedure step or a quality criterion.
+
+## Errors from `plan`
+
+| Problem | Fix |
+|---|---|
+| `CONVENTIONS_EVIDENCE_MISSING` | An evidence file does not exist in the project, usually a mistyped path. Correct the path only when the right one is in the agent's `readFiles`. Otherwise remove that evidence item, and remove the rule when it has no evidence left |
+| `BP_CONVENTIONS_NO_EVIDENCE`, `BP_CONVENTIONS_EVIDENCE_UNSAFE`, `BP_CONVENTIONS_EVIDENCE_SECRET` | Remove the evidence item, or the rule when it has no evidence left |
+| `BP_CONVENTIONS_INVALID`, `BP_CONVENTIONS_ROLE_UNKNOWN` | Fix the field the line names: for example, put a rule text on one line, or list only role ids that exist in `conventions.roles` |
+| `BP_CONVENTIONS_NAME_TOO_LONG` | Shorten the harness name: `<name>-conventions` must fit in 40 characters |
+
+Never invent evidence, and never point a rule at a file nobody read to make an error go away. A rule without real evidence is removed.
+
+## Why the analyst reads only listed files
+
+The analysis runs before anything is installed, so in a project that does not have it yet, the `.env` protection (the deny rules and the `env-guard` hook) does not exist at that point. Only the agent's own instructions stop it from opening a secret file. So the safety rests on the lists and the tools:
+
+- `scan` leaves `.env`-family files, key files and credential files out of every list it prints;
+- the analyst reads only files from the `candidates` and `docs` lists, at most 40, and never opens a secret file even if one is listed by mistake;
+- it has only `Read` and `Glob`. It has no `Grep`, because a search could print lines of a secret file, and no `Bash`. It uses `Glob` only to see file names;
+- it never copies values from config files (URLs, tokens) into a rule.
+
+The same reason is why you do not read the code for the analysis yourself.
