@@ -23,7 +23,7 @@ Every field below is required unless marked optional. An empty or missing requir
 | `goal.request` | string | The user's original request, verbatim, in their language | It is stored in the harness record, which is committed |
 | `goal.summary` | string | One sentence: the refined goal | |
 | `workDir` | string | Where run outputs go. Default `work/<name>` | Relative path inside the project: no leading `/`, no `..`, no backslash, no drive letter (`BP_WORKDIR_UNSAFE`) |
-| `roles` | array | 3-5 roles (see `role-design.md`) | Empty: `BP_ROLES_EMPTY`. More than 5: warning `BP_ROLES_MANY`. More than 8: `BP_ROLES_TOO_MANY` |
+| `roles` | array | One or more roles (see `role-design.md`) | Empty: `BP_ROLES_EMPTY` |
 | `roles[].id` | string | Short job name: `planner`, `writer`, `reviewer` | Same pattern as `name` (`BP_ROLE_ID_INVALID`); unique (`BP_ROLE_ID_DUPLICATE`); `<name>-<id>-playbook` must be 40 characters or fewer (`BP_AGENT_NAME_TOO_LONG`) |
 | `roles[].title` | string | Display name in the request language | Kept in the record |
 | `roles[].description` | string | The agent's description: what it does and which workflow uses it | See `writing-agents.md` |
@@ -40,7 +40,7 @@ Every field below is required unless marked optional. An empty or missing requir
 | `entry.description` | string | What `/<name>` does and what to pass; shown in the `/` menu | See `writing-skills.md` |
 | `entry.argumentHint` | string (optional) | Placeholder shown after the command, e.g. `"[topic]"` | If present, a non-empty string (`BP_FIELD_MISSING`); leave the field out otherwise |
 | `entry.body` | string | Entry skill body: coordination rules and user checkpoints (not the step list) | See `writing-skills.md`. No dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
-| `hooks` | array | Harness-owned hooks; `[]` if none | At most 3 (`BP_HOOKS_TOO_MANY`). See `hook-selection.md` |
+| `hooks` | array | Harness-owned hooks; `[]` if none | See `hook-selection.md` |
 | `hooks[].recipe` | string | `"output-check"` | Unknown recipe: `BP_HOOK_RECIPE_UNKNOWN` |
 | `hooks[].scope` | string | `"role:<id>"` (or `"entry"`) | Must name a defined role, and the recipe must allow the scope (`BP_HOOK_SCOPE_INVALID`) |
 | `hooks[].params` | object | output-check: `{ "checklist": [ ... ] }` with 1-10 non-empty strings copied from that role's playbook checklist | `HOOK_PARAM_MISSING`, `HOOK_PARAM_TYPE` |

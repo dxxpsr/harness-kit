@@ -12,7 +12,7 @@ Work backwards from what the user wants at the end. Do not start from job titles
 2. **Ask what must exist right before it.** A proofread post needs a draft; a draft needs an outline. Each intermediate artifact produced by a different kind of work is a handoff file.
 3. **One handoff file = one `flow` step = one role.** The role that produces a file owns its quality.
 4. **Check the chain.** The first step's input is what the user types after `/<name>` (`the topic the user gave`). Every later input is an earlier output.
-5. **Stop at 3-5 steps.** If the chain is longer, apply the merge rules below.
+5. **Check every step against sections 2 and 3.** Split or merge by the kind of work, never to reach a particular number of roles.
 
 Example: "help me write blog posts from planning to publishing"
 
@@ -40,16 +40,9 @@ Merge two candidate roles when any of these is true:
 - A role only coordinates, approves or "manages" (see section 5).
 - A role's output is a short list that the next role could produce as its own first step.
 
-When in doubt, merge. Every extra role adds a handoff, more tokens and one more thing the user has to understand.
+## 4. Role count
 
-## 4. Count rules
-
-| Roles | Rule |
-|---|---|
-| 3-5 | The default target |
-| 1-2 | Allowed when the work has only one or two distinct kinds of work. Say so to the user: a single agent may be enough |
-| 6-8 | `plan` warns (`BP_ROLES_MANY`). Use only with a clear reason for every extra role, explain it to the user, and try merging first |
-| 9 or more | Not allowed (`BP_ROLES_TOO_MANY` error). Merge |
+There is no fixed number of roles. The count follows from sections 1-3: a small task may need one role, a large project many.
 
 Every role must appear in `flow`; a role outside the flow is never called.
 

@@ -157,6 +157,15 @@ test('the names and versions in plugin.json and marketplace.json match', () => {
   assert.equal('license' in plugin, false);
 });
 
+test('the docs set no limit on the role count, the hook count or design questions', () => {
+  // Why: the user decided a team may have as many roles and hooks as the work needs, and design questions have no count or round limit.
+  const limits = /BP_ROLES_(MANY|TOO_MANY)|BP_HOOKS_TOO_MANY|3-5 (roles|role agents|steps)|roles \(3-5\)|at most 3 (multiple-choice )?questions|3 design questions|3-hook|more than 3 hooks|at most 3 per harness/i;
+  for (const file of ['skills/new/SKILL.md', 'references/role-design.md', 'references/blueprint-schema.md', 'references/hook-selection.md', 'README.md']) {
+    assert.doesNotMatch(read(file), limits, file);
+  }
+  assert.doesNotMatch(read('README.ko.md'), /3~5개|3개까지/, 'README.ko.md');
+});
+
 test('plugin docs are English (Korean only in the skill trigger phrases)', () => {
   const { body } = parseFrontmatter(read('skills/new/SKILL.md'));
   assert.equal(HANGUL.test(body), false, 'SKILL.md body contains Korean text');

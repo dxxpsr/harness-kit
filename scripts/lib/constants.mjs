@@ -8,12 +8,6 @@ export const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const NAME_MIN_LENGTH = 2;
 export const NAME_MAX_LENGTH = 40;
 
-// Role count: more than 5 is a warning (higher coordination cost); more than 8 is an error
-export const ROLE_COUNT_WARN = 5;
-export const ROLE_COUNT_MAX = 8;
-// Maximum number of hooks per harness (prevents excessive automation)
-export const HARNESS_HOOKS_MAX = 3;
-
 // Maximum skill description length and recommended body line limit (exceeding it is a warning)
 export const SKILL_DESCRIPTION_MAX = 1536;
 export const SKILL_BODY_WARN_LINES = 500;

@@ -2,8 +2,8 @@
 // Blueprint validator. It does not stop at the first error; it collects every problem and returns them all at once.
 // Why: so everything can be fixed in one pass, which cuts down on round trips.
 import {
-  SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH, ROLE_COUNT_WARN, ROLE_COUNT_MAX,
-  HARNESS_HOOKS_MAX, KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES,
+  SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
+  KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
@@ -173,14 +173,10 @@ export function validateBlueprint(bp, ctx) {
   // --- Roles ---
   /** @type {Set<string>} */
   const roleIds = new Set();
+  // No upper limit on the role count: a large project may need a large team, so the count is a design decision.
   if (!Array.isArray(bp.roles) || bp.roles.length === 0) {
     err('BP_ROLES_EMPTY', 'There are no roles. Add at least one role to roles.', 'roles');
   } else {
-    if (bp.roles.length > ROLE_COUNT_MAX) {
-      err('BP_ROLES_TOO_MANY', `There are ${bp.roles.length} roles. Reduce them to ${ROLE_COUNT_MAX} or fewer.`, 'roles');
-    } else if (bp.roles.length > ROLE_COUNT_WARN) {
-      add('warning', 'BP_ROLES_MANY', `There are ${bp.roles.length} roles. ${ROLE_COUNT_WARN} or fewer is easier to manage.`, 'roles');
-    }
     bp.roles.forEach((role, i) => {
       const base = `roles[${i}]`;
       if (!isPlainObject(role)) {
@@ -275,9 +271,7 @@ export function validateBlueprint(bp, ctx) {
   if (!Array.isArray(bp.hooks)) {
     err('BP_FIELD_MISSING', "'hooks' must be an array (use an empty array [] if there are none).", 'hooks');
   } else {
-    if (bp.hooks.length > HARNESS_HOOKS_MAX) {
-      err('BP_HOOKS_TOO_MANY', `There are ${bp.hooks.length} hooks. Reduce them to ${HARNESS_HOOKS_MAX} or fewer.`, 'hooks');
-    }
+    // No upper limit on the hook count: each hook is chosen by need, and only its own shape is checked below.
     bp.hooks.forEach((hook, i) => {
       const base = `hooks[${i}]`;
       if (!isPlainObject(hook)) {

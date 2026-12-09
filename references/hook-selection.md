@@ -19,7 +19,7 @@ Recipes for confirming dangerous commands, auto-formatting, lint feedback and pr
 - It installs once per project and is shared by every harness. It is kept when a harness is removed:
   - layer 1: four `permissions.deny` rules in `.claude/settings.json` that stop Claude from reading `.env`, `.env.*` and `.envrc` anywhere in the project, with `.env.example` as the exception;
   - layer 2: the `env-guard` hook, which asks before other Bash commands that mention one of those files (for example a `node -e` one-liner or a script).
-- It does not count toward the 3-hook limit, and it never goes in `hooks[]` (that gives `BP_HOOK_SCOPE_INVALID`).
+- It never goes in `hooks[]` (that gives `BP_HOOK_SCOPE_INVALID`).
 - If `status` shows `protection.installed: true`, keep `envProtection: true`; the preview shows it as `installed`.
 - `envExceptions`: keep `.env.example`. Add another name only when the user says that file is a template with no real values (for example `.env.sample` or `.env.template`). The script accepts only names that end with `.example`, `.sample`, `.template` or `.dist`; anything else, such as `.env`, `.envrc` or `.env.local`, is rejected (`BP_ENV_EXCEPTION_INVALID`), because an exception switches the protection off for that file. `[]` (no exceptions) is allowed; at most 10 names.
 - Set `envProtection: false` only when the user explicitly asks to turn protection off after you have explained what it protects.
@@ -27,7 +27,7 @@ Recipes for confirming dangerous commands, auto-formatting, lint feedback and pr
 ## `output-check` goes on roles that produce file outputs
 
 - Candidates are the roles that write an output file in `flow`, which in practice is every role.
-- Default: one `output-check` on the role that produces the final deliverable (usually the last step, such as the editor). Add it to another role only when a missing checklist item there would break the next step (for example research handed over without sources). Never more than 3 hooks in total, and at most one `output-check` per role.
+- Put an `output-check` on the role that produces the final deliverable (usually the last step, such as the editor), and on every other role where a missing checklist item would break the next step (for example research handed over without sources). One `output-check` per role is enough: a second one on the same role repeats the same check.
 - **The checklist comes from that role's playbook.** Copy the items of the playbook's `## Checklist` section into `params.checklist` verbatim: the same wording, the same order, at most 10 items.
 - Why verbatim: the hook does not open any files. It reads only the agent's final message (`last_assistant_message`) and checks it against the checklist. The playbook's completion report repeats every checklist item with done or not done, so the hook can judge it. If the wording differs, the hook may send the agent back for work it already did.
 - Good items are short phrases that the agent can report as done or not done: `Sources listed`, `Facts checked`, `Tests pass`. Do not use file paths, commands or multi-line text.
@@ -40,9 +40,9 @@ Example (`hooks[]` entry for the blog editor):
   "params": { "checklist": ["Spelling corrected", "Facts checked", "Publishing checklist written"] } }
 ```
 
-## At most 3 per harness
+## Hook count
 
-`hooks[]` holds at most 3 entries (`BP_HOOKS_TOO_MANY`). Project protection is separate and not counted. Fewer is better: every hook adds a check the user has to understand, and every `output-check` adds a model call when its role finishes.
+There is no limit on the number of entries in `hooks[]`. Add a hook wherever the rules above call for one. Project protection is separate and never goes in `hooks[]`. Each `output-check` adds a model call when its role finishes; say so in the preview summary when there are several.
 
 ## Plain-description principle
 

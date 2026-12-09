@@ -48,13 +48,13 @@ function withRoles(count) {
   return bp;
 }
 
-test('6 roles is a warning, 9 is an error', () => {
-  const six = validateBlueprint(withRoles(6), ctx);
-  assert.equal(levelOf(six, 'BP_ROLES_MANY'), 'warning');
-  assert.ok(!codes(six).includes('BP_ROLES_TOO_MANY'));
-  const nine = validateBlueprint(withRoles(9), ctx);
-  assert.equal(levelOf(nine, 'BP_ROLES_TOO_MANY'), 'error');
-  assert.ok(!codes(validateBlueprint(withRoles(5), ctx)).includes('BP_ROLES_MANY'));
+test('any number of roles is allowed: no role-count warning or error', () => {
+  // Why: a large project may need a large team, so the role count is the designer's call, not a validation rule.
+  for (const n of [1, 6, 9, 20]) {
+    const issues = validateBlueprint(withRoles(n), ctx);
+    assert.ok(!codes(issues).some((c) => c.startsWith('BP_ROLES_')), `${n} roles: ${codes(issues).join(', ')}`);
+    assert.deepEqual(issues.filter((i) => i.level === 'error').map((i) => i.code), [], `${n} roles`);
+  }
 });
 
 test('no roles is an error', () => {
@@ -140,12 +140,19 @@ test('hook: unknown recipe, invalid scope, more than 3', () => {
   const b2 = load();
   b2.hooks[0].scope = 'everywhere';
   assert.ok(codes(validateBlueprint(b2, ctx)).includes('BP_HOOK_SCOPE_INVALID'));
-  const c = load();
-  c.hooks = Array.from({ length: 4 }, () => ({ recipe: 'output-check', scope: 'entry', params: {} }));
-  assert.ok(codes(validateBlueprint(c, ctx)).includes('BP_HOOKS_TOO_MANY'));
-  const three = load();
-  three.hooks = Array.from({ length: 3 }, () => ({ recipe: 'output-check', scope: 'entry', params: {} }));
-  assert.ok(!codes(validateBlueprint(three, ctx)).includes('BP_HOOKS_TOO_MANY'));
+});
+
+test('any number of harness hooks is allowed', () => {
+  // Why: hooks are chosen per role by need, so a large team may carry many of them; only each hook's own shape is checked.
+  const bp = withRoles(10);
+  bp.hooks = [
+    ...bp.roles.map((r) => ({ recipe: 'output-check', scope: `role:${r.id}`, params: { checklist: ['Done'] } })),
+    { recipe: 'output-check', scope: 'entry', params: { checklist: ['Done'] } },
+  ];
+  const issues = validateBlueprint(bp, ctx);
+  assert.equal(bp.hooks.length, 11);
+  assert.deepEqual(issues.filter((i) => i.level === 'error').map((i) => i.code), []);
+  assert.ok(!codes(issues).some((c) => c.startsWith('BP_HOOKS_')), codes(issues).join(', '));
 });
 
 test('hook: recipe parameter errors surface in blueprint validation', () => {

@@ -1,6 +1,6 @@
 ---
 name: new
-description: "Designs and installs a project-scoped AI work team (a harness) from a goal stated in plain language: 3-5 role agents, each with its own playbook skill, an entry command that runs them in order, vetted hooks, and .env protection. Nothing is written until the user approves the exact preview. Use when the user states a goal or domain and asks to build an agent team, a harness, or a multi-agent workflow for it, for example 'build me an agent team for blog posts', 'set up a harness for writing API docs', 'make a team that researches competitors'. Users may also ask in Korean, for example '하네스 만들어줘', '하네스 구성해줘', '에이전트 팀 구성해줘', '에이전트 팀 만들어줘', '블로그 쓰는 팀 만들어줘'."
+description: "Designs and installs a project-scoped AI work team (a harness) from a goal stated in plain language: role agents, each with its own playbook skill, an entry command that runs them in order, vetted hooks, and .env protection. Nothing is written until the user approves the exact preview. Use when the user states a goal or domain and asks to build an agent team, a harness, or a multi-agent workflow for it, for example 'build me an agent team for blog posts', 'set up a harness for writing API docs', 'make a team that researches competitors'. Users may also ask in Korean, for example '하네스 만들어줘', '하네스 구성해줘', '에이전트 팀 구성해줘', '에이전트 팀 만들어줘', '블로그 쓰는 팀 만들어줘'."
 argument-hint: "[goal for the team you want]"
 ---
 
@@ -10,7 +10,7 @@ You design a **harness** for the user's goal and install it into this project's 
 
 User's goal: $ARGUMENTS
 
-If the goal above is empty, use the goal the user stated earlier in this conversation. If there is none, ask in one plain sentence what the team should produce, and wait. (This does not count toward the 3 design questions.)
+If the goal above is empty, use the goal the user stated earlier in this conversation. If there is none, ask in one plain sentence what the team should produce, and wait.
 
 Talk to the user in the language they use. Keep messages short and plain: the user may not know what agents, skills or hooks are.
 
@@ -64,14 +64,13 @@ Run `status`. It prints JSON. Use it like this:
 
 ### Step 2. Analyze the goal
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles (3-5), the workflow (one output file per step) and the harness name (rules in `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md`).
+Read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles, the workflow (one output file per step) and the harness name (rules in `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md`).
 
-### Step 3. Ask at most 3 questions
+### Step 3. Ask what the design needs
 
 - Ask only what would change the design: the form of the deliverable, whether an independent review step is wanted, the scope, or the name when it is ambiguous. Skip anything the request already answers. Zero questions is fine.
-- Ask with one AskUserQuestion call holding at most 3 questions. Every question is multiple choice and has a default: put the recommended option first and mark it as recommended. If AskUserQuestion is not available, ask the same questions as numbered options in plain text and wait for the answer (the same applies in Step 7).
+- Ask with AskUserQuestion. One call holds up to 4 questions; when you need more, or an answer raises a new decision, ask again in another call. There is no limit on the number of questions or rounds. Every question is multiple choice and has a default: put the recommended option first and mark it as recommended. If AskUserQuestion is not available, ask the same questions as numbered options in plain text and wait for the answer (the same applies in Step 7).
 - Do not ask about tools, hooks or protection. You decide them (Step 4), and the user reviews them in the preview.
-- Change requests in Step 7 do not count toward this limit.
 
 ### Step 4. Choose hooks
 
