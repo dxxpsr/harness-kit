@@ -22,13 +22,11 @@ One sentence: which procedure it holds and when the agent follows it. Example: "
 Write these sections in this order:
 
 1. **Procedure**: numbered steps. Each step is a concrete action with a visible result ("List every changed file and check each one against the plan"), not an attitude ("be careful").
-2. **Checklist**: short items, at most 10 (the `output-check` limit), each a short phrase of 2-6 words that the agent can report as done or not done: `Findings ranked by severity`, `Changed files listed`. Keep the wording stable: an `output-check` hook copies it verbatim.
+2. **Checklist**: short items, at most 10 (the `output-check` limit), each a short phrase that the agent can report as done or not done: `Findings ranked by severity`, `Changed files listed`. Keep the wording stable: an `output-check` hook copies it verbatim.
 3. **Output format**: a template of the output file: headings, required fields, order. A fenced code block is fine.
 4. **Quality criteria**: what "good" means for this output, measurable where possible.
-5. **Common mistakes**: 2-5 typical failures to avoid.
+5. **Common mistakes**: typical failures to avoid.
 6. **Completion report format**: the exact template of the agent's final message, listing every checklist item.
-
-A playbook body is usually 30-120 lines.
 
 ### The completion report uses the checklist wording
 

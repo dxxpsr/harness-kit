@@ -45,10 +45,10 @@ Claude reads an agent's description to decide when to hand work to it. The entry
 
 ## Body structure
 
-Write these sections in this order. Keep the body to about 15-50 lines; the detailed procedure belongs in the playbook.
+Write these sections in this order. Keep the detailed procedure in the playbook, not in the body.
 
 1. **Identity**: a heading with the role title and one sentence: who this agent is on the team and what it is for.
-2. **Responsibility**: what the role owns, its decisions and its quality bar, in 2-4 bullets.
+2. **Responsibility**: what the role owns, its decisions and its quality bar, as bullets. If the role edits existing project files (code, tests, docs), include a bullet that it keeps each file's existing language and style. The request language sets only the language of the agent file: a section added to an English README is still written in English.
 3. **Input**: what it receives from the entry skill: the topic and the exact path of each input file. It reads those, plus only the files the task truly needs.
 4. **Output file**: the single file it writes, at the exact output path the entry skill gives (`<workDir>/<topic>/<output>`). It writes nothing else.
 5. **What it does not do**: boundaries with the other roles (by role title); no files outside its output path; never opening `.env`-family files; it cannot ask the user, so it lists open questions in its report instead; it does not delegate to other agents.
@@ -83,6 +83,7 @@ End with the output path, one line per checklist item (done, or not done with th
 ## Before you finish an agent
 
 - All six parts are present, in the request language.
+- A role that edits existing project files is told to keep each file's existing language and style.
 - No frontmatter, no `## Procedure` section, no copied playbook steps.
 - The output file name matches the role's `flow[].output`.
 - The tools in `roles[].tools` cover what the body asks for, and nothing more (`role-design.md`, section 6).
