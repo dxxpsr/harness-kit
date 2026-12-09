@@ -1,12 +1,14 @@
 # harness-kit
 
+**English** | [Korean](README.ko.md)
+
 A Claude Code plugin that turns a goal stated in plain language into a **harness**: a small, project-scoped AI work team installed in your project's `.claude/` folder.
 
 ```text
 /harness-kit:new Build me a team that helps with blog posts from planning to publishing
 ```
 
-harness-kit analyzes the goal, designs 3-5 roles, asks at most 3 questions, and shows you a preview of every file, settings change and hook command. Nothing is written until you approve that exact preview. After install you run the team with its own command, for example `/blog spring travel packing list`.
+harness-kit analyzes the goal, designs the roles the work needs, asks about anything that would change the design, and shows you a preview of every file, settings change and hook command. Nothing is written until you approve that exact preview. After install you run the team with its own command, for example `/blog spring travel packing list`.
 
 What you get:
 
@@ -49,7 +51,7 @@ You can also just ask, for example "build me an agent team for our newsletter"; 
 The flow:
 
 1. **Status check**: existing agents, skills, harnesses and `.env` files are listed (file names only; contents are never read).
-2. **Design**: Claude derives the roles from the deliverable and asks at most 3 multiple-choice questions, each with a default.
+2. **Design**: Claude derives the roles from the deliverable and asks multiple-choice questions, each with a default, about anything that would change the design.
 3. **Preview**: the exact roles, tools, workflow, hook commands, `settings.json` additions and file list, ending with an approval code.
 4. **Approval**: you choose approve, request changes, or cancel.
 5. **Install**: the script writes the files only if the approved preview still matches; then Claude explains how to use the team.
@@ -120,6 +122,16 @@ harness-kit never commits and never edits your `.gitignore`.
 Note on drafts: in Claude Code's default and accept-edits permission modes, writing the draft under `.claude/` shows a permission prompt, because `.claude/` is a protected folder. Choosing "Yes, and allow Claude to edit files in this project's .claude folder for this session" avoids a new prompt each time the draft is revised.
 
 If a new entry command does not appear in the `/` menu, run `/reload-skills`.
+
+## Plugin folders
+
+| Folder | What it is | When it is used | Copied into your project? |
+|---|---|---|---|
+| `references/` | Guidance documents for Claude: designing roles (`role-design`), choosing hooks (`hook-selection`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`) and explaining the result (`usage-guide`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide | No |
+| `recipes/` | Vetted hook templates. Each recipe fixes the event, the hook type and the parameters it accepts. There are two: `env-guard` (asks before a Bash command that mentions a secret env file) and `output-check` (sends a role back to work when its checklist is not done) | The blueprint only names a recipe and its parameters; the script builds the actual hook from the recipe, so Claude never writes hook commands freely | Partly: the `env-guard` script is copied to `.claude/hooks/harness-kit/`, and `output-check` becomes a hook entry in the agent file |
+| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has four commands (`status`, `plan`, `apply`, `validate`); `lib/` holds validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors) | No |
+
+In short: `references/` guides Claude's judgment, `recipes/` limits what a hook can be, and `scripts/` does every file write and check. The safety rules therefore do not depend on Claude following instructions.
 
 ## Development
 
