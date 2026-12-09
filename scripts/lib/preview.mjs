@@ -1,7 +1,7 @@
 // @ts-check
 // Preview text shown to the user before approval. Everything the install will do must be visible here, because the approval code covers exactly this plan.
-import { agentNameOf } from './blueprint.mjs';
-import { buildHookGroup } from './recipes.mjs';
+import { agentNameOf, conventionsNameOf } from './blueprint.mjs';
+import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { renderSettingsAdditions } from './render.mjs';
 
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
@@ -9,6 +9,7 @@ import { renderSettingsAdditions } from './render.mjs';
 /** @typedef {import('./types.mjs').Recipe} Recipe */
 /** @typedef {import('./types.mjs').HookGroup} HookGroup */
 /** @typedef {import('./types.mjs').PlanResult} PlanResult */
+/** @typedef {import('./types.mjs').Conventions} Conventions */
 
 /**
  * Quotes an argument only when it contains whitespace, so the shown command can be copied as-is.
@@ -46,6 +47,25 @@ function typeLine(recipe, group) {
 }
 
 /**
+ * The code conventions block: which roles get the skill and every rule with its confidence and evidence.
+ * Why every rule, never shortened: these rules become instructions for the linked agents, so the user approves each one.
+ * @param {string} harnessName
+ * @param {Conventions} conventions
+ * @returns {string[]}
+ */
+function conventionsLines(harnessName, conventions) {
+  const out = [`[Code conventions · ${conventionsNameOf(harnessName)} · for: ${conventions.roles.join(', ')}]`];
+  out.push(`Analyzed ${conventions.analyzedAt}${conventions.commit === null ? '' : ` (commit ${conventions.commit})`}`);
+  for (const section of conventions.sections) {
+    out.push(section.title);
+    for (const rule of section.rules) {
+      out.push(`- (${rule.confidence}) ${rule.text}`, `  evidence: ${rule.evidence.join(', ')}`);
+    }
+  }
+  return out;
+}
+
+/**
  * Renders the preview. The last line is always the approval code.
  * @param {Blueprint} bp
  * @param {PlanResult} plan
@@ -67,6 +87,8 @@ export function formatPreview(bp, plan, recipes) {
   const steps = [...bp.flow].sort((a, b) => a.step - b.step).map((s) => `${s.role} (${bp.workDir}/<topic>/${s.output})`);
   out.push(`/${bp.name} → ${steps.join(' → ')} → user review`);
 
+  if (bp.conventions) out.push('', ...conventionsLines(bp.name, bp.conventions));
+
   out.push('', '[Hooks · owned by this harness]');
   if (bp.hooks.length === 0) out.push(' (none)');
   bp.hooks.forEach((h, i) => {
@@ -75,6 +97,10 @@ export function formatPreview(bp, plan, recipes) {
     out.push(`${i + 1}. ${recipe.title} · ${recipe.event} · ${scopeLabel(h.scope)}`);
     out.push(`   What it does: ${recipe.summary}`);
     out.push(`   ${typeLine(recipe, buildHookGroup(recipe, h.params))}`);
+    // The script is a project file shared by harnesses, so the user should know removing this harness does not remove it.
+    if (recipe.type === 'command') {
+      out.push(`   Script: ${hookScriptPath(recipe.id)} (shared: one copy serves every harness that uses this recipe)`);
+    }
   });
 
   out.push('', '[Project protection (shared) · installed once, kept when harnesses are removed]');
@@ -82,7 +108,9 @@ export function formatPreview(bp, plan, recipes) {
     out.push(' already installed in this project; this harness adds nothing, and the existing protection stays as it is');
   } else if (!bp.projectBaseline.envProtection) {
     out.push(' (off)');
-  } else if (!plan.settings && plan.entries.filter((e) => e.owner === 'project' && e.kind === 'hook-script').every((e) => e.status === 'same')) {
+  } else if (!plan.settings && plan.entries.filter((e) => e.path === hookScriptPath('env-guard')).every((e) => e.status === 'same')) {
+    // Only the env-guard script belongs to the protection. Harness hook scripts are project-owned too, but a new one must
+    // not make the existing protection look not installed.
     out.push(' installed');
   } else {
     const additions = renderSettingsAdditions(bp, recipes);

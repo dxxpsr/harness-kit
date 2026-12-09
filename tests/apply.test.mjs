@@ -10,7 +10,7 @@ import { computePlan } from '../scripts/lib/plan.mjs';
 import { validateProject } from '../scripts/lib/validate.mjs';
 import { defaultIo } from '../scripts/lib/fsutil.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
-import { makeTempProject, removeTempProject, readText } from './helpers.mjs';
+import { loadRecipesWithFakes, makeTempProject, removeTempProject, readText } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
@@ -279,5 +279,34 @@ test('M15: a refused plan passes its errors and conflicts on, so the reason is v
   assert.equal(r.issues[0].code, 'APPLY_PLAN_NOT_OK');
   assert.ok(r.issues.some((i) => i.code === 'PLAN_CONFLICT' && i.path === '.claude/agents/feature-planner.md'));
   assert.ok(r.issues.some((i) => i.code === 'SETTINGS_PARSE'));
+  removeTempProject(dir);
+});
+
+// --- Shared harness hook scripts (phase 2) ---
+
+test('apply writes a shared harness hook script with its record, and a failed install removes it again', () => {
+  const fakes = loadRecipesWithFakes();
+  const GUARD = '.claude/hooks/harness-kit/env-guard.mjs';
+  const SCRIPT = '.claude/hooks/harness-kit/fake-format.mjs';
+  const b = { ...bp, hooks: [...bp.hooks, { recipe: 'fake-format', scope: 'role:implementer', params: { formatter: ['prettier'] } }] };
+  const dir = makeTempProject({ '.prettierrc': '{}\n' });
+  const fakeDeps = { ...deps(dir), recipes: fakes };
+  const before = tree(dir);
+  const plan = computePlan(dir, b, fakeDeps);
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
+  // Scripts are written first (kind order), so the third write fails after both scripts exist.
+  const failed = applyPlan(dir, plan, { io: failingIo(3) });
+  assert.equal(failed.rolledBack, true);
+  assert.deepEqual(tree(dir), before);
+  assert.equal(existsSync(join(dir, '.claude/hooks')), false);
+
+  const r = applyPlan(dir, computePlan(dir, b, fakeDeps));
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.deepEqual(r.written.slice(0, 2), [GUARD, SCRIPT]);
+  assert.equal(readText(dir, SCRIPT), fakes.get('fake-format')?.scriptSource);
+  const rec = JSON.parse(readText(dir, '.claude/harness-kit/_project.json'));
+  assert.deepEqual(rec.scriptUsers, { [SCRIPT]: ['feature'] });
+  assert.deepEqual(rec.files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, SCRIPT]);
+  assert.deepEqual(validateProject(dir).filter((i) => i.level === 'error'), []);
   removeTempProject(dir);
 });

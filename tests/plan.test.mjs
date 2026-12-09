@@ -10,7 +10,10 @@ import { renderHarness } from '../scripts/lib/render.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { buildProjectRecord } from '../scripts/lib/records.mjs';
 import { renderSettingsAdditions } from '../scripts/lib/render.mjs';
-import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { applyPlan } from '../scripts/lib/apply.mjs';
+import {
+  CONVENTIONS_PROJECT_FILES, loadConventionsBlueprint, loadRecipesWithFakes, makeTempProject, removeTempProject,
+} from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
@@ -312,5 +315,184 @@ test('M3: protectionInstalled reports whether settings.json already holds the .e
   const off = freshBp();
   off.projectBaseline.envProtection = false;
   assert.equal(computePlan(dir, off, deps()).protectionInstalled, true);
+  removeTempProject(dir);
+});
+
+// --- Shared harness hook scripts and detected tooling (phase 2) ---
+
+const fakes = loadRecipesWithFakes();
+const SCRIPT = '.claude/hooks/harness-kit/fake-format.mjs';
+const PROJECT_RECORD = '.claude/harness-kit/_project.json';
+const UNRECORDED_REASON = 'This hook script already exists but was not installed by harness-kit. Move it away or remove it, then run plan again.';
+/** The fixture plus a fake-format hook on the implementer. @param {string} [name] */
+const formatBp = (name = 'feature') => {
+  const b = freshBp();
+  b.name = name;
+  b.hooks.push({ recipe: 'fake-format', scope: 'role:implementer', params: { formatter: ['prettier'] } });
+  return b;
+};
+/** @param {Record<string, unknown>} [over] */
+const fakeDeps = (over = {}) => deps({ recipes: fakes, ...over });
+/** @param {import('../scripts/lib/types.mjs').PlanResult} p @param {string} rel */
+const entryOf = (p, rel) => p.entries.find((e) => e.path === rel);
+/** The project record a plan would write. @param {import('../scripts/lib/types.mjs').PlanResult} p */
+const plannedProjectRecord = (p) => JSON.parse(entryOf(p, PROJECT_RECORD)?.content ?? '{}');
+/** A project with prettier detected and the `feature` harness (with the fake-format hook) installed. */
+function projectWithFormatHarness() {
+  const dir = makeTempProject({ '.prettierrc': '{}\n' });
+  const r = applyPlan(dir, computePlan(dir, formatBp(), fakeDeps()));
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  return dir;
+}
+
+test('computePlan checks detected tooling: an undetected formatter is HOOK_PARAM_NOT_DETECTED, a .prettierrc makes it pass', () => {
+  const bare = makeTempProject({});
+  const p = computePlan(bare, formatBp(), fakeDeps());
+  assert.equal(p.ok, false);
+  assert.deepEqual(p.entries, []);
+  const hit = p.issues.find((i) => i.code === 'HOOK_PARAM_NOT_DETECTED');
+  assert.equal(hit?.level, 'error');
+  assert.equal(hit?.path, 'hooks[1].params.formatter');
+  assert.match(hit?.message ?? '', /No formatters were detected in this project/);
+
+  const dir = makeTempProject({ '.prettierrc': '{}\n' });
+  const q = computePlan(dir, formatBp(), fakeDeps());
+  assert.equal(q.ok, true, JSON.stringify(q.issues));
+  const script = entryOf(q, SCRIPT);
+  assert.deepEqual([script?.status, script?.owner, script?.kind], ['new', 'project', 'hook-script']);
+  const rec = plannedProjectRecord(q);
+  assert.deepEqual(rec.scriptUsers, { [SCRIPT]: ['feature'] });
+  assert.ok(rec.files.some((/** @type {{ path: string }} */ f) => f.path === SCRIPT));
+  // The shared script belongs to the project record, not to the harness record.
+  const hrec = JSON.parse(entryOf(q, '.claude/harness-kit/feature.json')?.content ?? '{}');
+  assert.ok(!hrec.files.some((/** @type {{ path: string }} */ f) => f.path === SCRIPT));
+  removeTempProject(bare); removeTempProject(dir);
+});
+
+test('a second harness reuses the shared script (same), and the project record lists both harnesses', () => {
+  const dir = projectWithFormatHarness();
+  const second = computePlan(dir, formatBp('feature2'), fakeDeps());
+  assert.equal(second.ok, true, JSON.stringify(second.issues));
+  assert.equal(entryOf(second, SCRIPT)?.status, 'same');
+  assert.equal(entryOf(second, GUARD)?.status, 'same');
+  assert.equal(entryOf(second, PROJECT_RECORD)?.status, 'update');
+  assert.deepEqual(plannedProjectRecord(second).scriptUsers, { [SCRIPT]: ['feature', 'feature2'] });
+  assert.equal(applyPlan(dir, second).ok, true);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, PROJECT_RECORD), 'utf8')).scriptUsers, { [SCRIPT]: ['feature', 'feature2'] });
+  removeTempProject(dir);
+});
+
+test('a user-edited recorded harness script is skip + warning, and the new harness is still recorded as its user', () => {
+  const dir = projectWithFormatHarness();
+  const recordedHash = JSON.parse(readFileSync(join(dir, PROJECT_RECORD), 'utf8')).files
+    .find((/** @type {{ path: string }} */ f) => f.path === SCRIPT).sha256;
+  writeFileSync(join(dir, SCRIPT), '// edited by user\n');
+  const p = computePlan(dir, formatBp('feature2'), fakeDeps());
+  assert.equal(p.ok, true, JSON.stringify(p.issues));
+  assert.equal(entryOf(p, SCRIPT)?.status, 'skip');
+  assert.ok(p.issues.some((i) => i.code === 'BASELINE_MODIFIED_SKIPPED' && i.level === 'warning' && i.path === SCRIPT));
+  const rec = plannedProjectRecord(p);
+  assert.deepEqual(rec.scriptUsers, { [SCRIPT]: ['feature', 'feature2'] });
+  // The skipped file keeps its recorded baseline hash (the user's edit is not adopted as ours).
+  assert.equal(rec.files.find((/** @type {{ path: string }} */ f) => f.path === SCRIPT).sha256, recordedHash);
+  removeTempProject(dir);
+});
+
+test('a recorded harness script still at its old baseline is updated', () => {
+  const old = '// old fake-format script\n';
+  const files = renderHarness(formatBp(), fakes).map((f) => (f.path === SCRIPT ? { ...f, content: old } : f));
+  const rec = buildProjectRecord(null, files, renderSettingsAdditions(bp, fakes), { kitVersion: '0.1.0', harness: 'other', scriptPaths: [SCRIPT] });
+  const dir = makeTempProject({ '.prettierrc': '{}\n', [SCRIPT]: old, [PROJECT_RECORD]: JSON.stringify(rec) });
+  const p = computePlan(dir, formatBp(), fakeDeps());
+  assert.equal(p.ok, true, JSON.stringify(p.issues));
+  assert.equal(entryOf(p, SCRIPT)?.status, 'update');
+  assert.deepEqual(plannedProjectRecord(p).scriptUsers, { [SCRIPT]: ['feature', 'other'] });
+  removeTempProject(dir);
+});
+
+test('an unrecorded different file at a harness script path is a conflict; env-guard keeps its skip rule; identical is same', () => {
+  const dir = makeTempProject({ '.prettierrc': '{}\n', [SCRIPT]: 'console.log("not from harness-kit");\n', [GUARD]: '// mine\n' });
+  const p = computePlan(dir, formatBp(), fakeDeps());
+  const e = entryOf(p, SCRIPT);
+  assert.equal(e?.status, 'conflict');
+  assert.equal(e?.reason, UNRECORDED_REASON);
+  assert.equal(entryOf(p, GUARD)?.status, 'skip');
+  assert.equal(p.ok, false);
+  const same = makeTempProject({ '.prettierrc': '{}\n', [SCRIPT]: fakes.get('fake-format')?.scriptSource ?? '' });
+  const q = computePlan(same, formatBp(), fakeDeps());
+  assert.equal(entryOf(q, SCRIPT)?.status, 'same');
+  assert.equal(q.ok, true, JSON.stringify(q.issues));
+  removeTempProject(dir); removeTempProject(same);
+});
+
+test('a project record with a malformed scriptUsers is treated like any corrupt project record (conflict)', () => {
+  const rec = buildProjectRecord(null, renderHarness(bp, recipes), renderSettingsAdditions(bp, recipes), { kitVersion: '0.1.0' });
+  const dir = makeTempProject({ [PROJECT_RECORD]: JSON.stringify({ ...rec, scriptUsers: { [SCRIPT]: 'feature' } }) });
+  const p = computePlan(dir, bp, deps());
+  assert.equal(entryOf(p, PROJECT_RECORD)?.status, 'conflict');
+  assert.ok(p.issues.some((i) => i.code === 'RECORD_PARSE' && i.path === PROJECT_RECORD));
+  assert.equal(p.ok, false);
+  removeTempProject(dir);
+});
+
+// --- Code conventions (phase 2) ---
+
+const CONVENTIONS_SKILL = '.claude/skills/feature-conventions/SKILL.md';
+
+test('conventions whose evidence files all exist plan cleanly; the skill is new and recorded with the harness', () => {
+  const dir = makeTempProject(CONVENTIONS_PROJECT_FILES);
+  const p = computePlan(dir, loadConventionsBlueprint(), deps());
+  assert.equal(p.ok, true, JSON.stringify(p.issues));
+  assert.ok(!p.issues.some((i) => i.code === 'CONVENTIONS_EVIDENCE_MISSING'));
+  const skill = entryOf(p, CONVENTIONS_SKILL);
+  assert.deepEqual([skill?.status, skill?.kind, skill?.owner], ['new', 'conventions', 'harness']);
+  const hrec = JSON.parse(entryOf(p, '.claude/harness-kit/feature.json')?.content ?? '{}');
+  assert.ok(hrec.files.some((/** @type {{ path: string, kind: string }} */ f) => f.path === CONVENTIONS_SKILL && f.kind === 'conventions'));
+  assert.deepEqual(hrec.blueprint.conventions, loadConventionsBlueprint().conventions);
+  removeTempProject(dir);
+});
+
+test('every missing evidence file is a CONVENTIONS_EVIDENCE_MISSING error at its field path (line suffix stripped)', () => {
+  const files = { ...CONVENTIONS_PROJECT_FILES };
+  delete files['src/users.js'];
+  // A folder at an evidence path is not a file either.
+  delete files['tests/users.test.js'];
+  files['tests/users.test.js/keep.txt'] = 'x\n';
+  const dir = makeTempProject(files);
+  const p = computePlan(dir, loadConventionsBlueprint(), deps());
+  assert.equal(p.ok, false);
+  const missing = p.issues.filter((i) => i.code === 'CONVENTIONS_EVIDENCE_MISSING');
+  assert.deepEqual(missing.map((i) => [i.level, i.path]), [
+    ['error', 'conventions.sections[0].rules[0].evidence[1]'],
+    ['error', 'conventions.sections[0].rules[1].evidence[0]'],
+    ['error', 'conventions.sections[0].rules[2].evidence[1]'],
+    ['error', 'conventions.sections[1].rules[0].evidence[0]'],
+  ]);
+  assert.equal(missing[0].message, 'The evidence file src/users.js does not exist in this project, so this rule cannot be grounded in the code. Fix the path or remove the rule.');
+  // The files are still planned, so the preview can show everything at once.
+  assert.equal(entryOf(p, CONVENTIONS_SKILL)?.status, 'new');
+  removeTempProject(dir);
+});
+
+test('the conventions skill name joins the collision checks', () => {
+  const user = '---\nname: feature-conventions\ndescription: mine\n---\nbody\n';
+  // Another skill folder with that frontmatter name, and a project command of that name.
+  for (const rel of ['.claude/skills/my-rules/SKILL.md', '.claude/commands/feature-conventions.md']) {
+    const dir = makeTempProject({ ...CONVENTIONS_PROJECT_FILES, [rel]: user });
+    const p = computePlan(dir, loadConventionsBlueprint(), deps());
+    const hit = p.issues.find((i) => i.code === 'NAME_COLLISION');
+    assert.equal(hit?.level, 'error', rel);
+    assert.equal(hit?.path, rel);
+    assert.match(hit?.message ?? '', /Change the harness name\.$/, rel);
+    assert.equal(p.ok, false);
+    // Without conventions the same file is no collision.
+    assert.equal(computePlan(dir, bp, deps()).ok, true, rel);
+    removeTempProject(dir);
+  }
+  // A different file at the skill's own path is a conflict.
+  const dir = makeTempProject({ ...CONVENTIONS_PROJECT_FILES, [CONVENTIONS_SKILL]: user });
+  const p = computePlan(dir, loadConventionsBlueprint(), deps());
+  assert.equal(entryOf(p, CONVENTIONS_SKILL)?.status, 'conflict');
+  assert.equal(p.ok, false);
   removeTempProject(dir);
 });

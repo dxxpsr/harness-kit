@@ -33,6 +33,15 @@ function isFileRecordList(files) {
 }
 
 /**
+ * Whether `scriptUsers` has the shape `{ [scriptPath]: string[] }`.
+ * @param {unknown} v
+ * @returns {v is Record<string, string[]>}
+ */
+function isScriptUsers(v) {
+  return isObject(v) && Object.values(v).every((names) => Array.isArray(names) && names.every((n) => typeof n === 'string'));
+}
+
+/**
  * @param {string} relPath
  * @param {string} reason
  * @returns {Issue}
@@ -84,6 +93,8 @@ export function readRecords(projectDir, io = defaultIo) {
     }
     if (file === PROJECT_RECORD_FILE) {
       if (!isObject(data.envProtection)) { issues.push(parseIssue(rel, 'envProtection missing')); continue; }
+      // Optional (records written before shared harness scripts have none), but a malformed one cannot be merged safely.
+      if (data.scriptUsers !== undefined && !isScriptUsers(data.scriptUsers)) { issues.push(parseIssue(rel, 'scriptUsers malformed')); continue; }
       project = /** @type {ProjectRecord} */ (/** @type {unknown} */ (data));
     } else {
       if (typeof data.name !== 'string' || data.name === '') { issues.push(parseIssue(rel, 'name missing')); continue; }
@@ -121,12 +132,42 @@ export function buildHarnessRecord(bp, files, meta) {
 }
 
 /**
+ * Merges the script users: the previous map plus `harness` for each of `scriptPaths`. Paths and names are sorted and
+ * unique so the record text is stable; a path left with no user is dropped.
+ * @param {Record<string, string[]> | undefined} prev
+ * @param {string | undefined} harness
+ * @param {string[]} scriptPaths
+ * @returns {Record<string, string[]>}
+ */
+function mergeScriptUsers(prev, harness, scriptPaths) {
+  /** @type {Map<string, Set<string>>} */
+  const users = new Map();
+  for (const [p, names] of Object.entries(prev ?? {})) users.set(p, new Set(names));
+  if (harness !== undefined && harness !== '') {
+    for (const p of scriptPaths) {
+      const names = users.get(p) ?? new Set();
+      names.add(harness);
+      users.set(p, names);
+    }
+  }
+  /** @type {Record<string, string[]>} */
+  const out = {};
+  for (const p of [...users.keys()].sort()) {
+    const names = [...(users.get(p) ?? [])].sort();
+    if (names.length > 0) out[p] = names;
+  }
+  return out;
+}
+
+/**
  * Builds the project record. It merges with the previous record by path, and the new hash wins.
  * Protection that was previously enabled is kept even if the additions are empty (protection outlives the harness).
+ * `meta.harness` is added as a user of every `meta.scriptPaths` entry, including scripts that are skipped this time
+ * (the harness's hooks still run the file on disk).
  * @param {ProjectRecord | null} prev
  * @param {RenderedFile[]} files
  * @param {SettingsAdditions} additions
- * @param {{ kitVersion: string }} meta
+ * @param {{ kitVersion: string, harness?: string, scriptPaths?: string[] }} meta
  * @returns {ProjectRecord}
  */
 export function buildProjectRecord(prev, files, additions, meta) {
@@ -146,7 +187,12 @@ export function buildProjectRecord(prev, files, additions, meta) {
       ? { ...prev.envProtection }
       : { enabled: false, denyRules: [], hookEvent: null };
 
-  return { schemaVersion: 1, kitVersion: meta.kitVersion, envProtection, files: [...merged.values()] };
+  /** @type {ProjectRecord} */
+  const record = { schemaVersion: 1, kitVersion: meta.kitVersion, envProtection, files: [...merged.values()] };
+  const scriptUsers = mergeScriptUsers(prev?.scriptUsers, meta.harness, meta.scriptPaths ?? []);
+  // Omitted when empty, so a project with protection only keeps the same record text as before.
+  if (Object.keys(scriptUsers).length > 0) record.scriptUsers = scriptUsers;
+  return record;
 }
 
 /**

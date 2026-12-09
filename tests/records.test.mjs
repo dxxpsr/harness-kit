@@ -120,3 +120,44 @@ test('listAgentPaths/listSkillPaths return sorted relative POSIX paths', () => {
     assert.equal(readTextOrNull(dir + '/.claude/agents/a.md'), '');
   } finally { removeTempProject(dir); }
 });
+
+// --- Script users (phase 2) ---
+
+test('buildProjectRecord: scriptUsers merges harness names per script path, sorted and unique, and is omitted when empty', () => {
+  const adds = renderSettingsAdditions(bp, recipes);
+  const A = '.claude/hooks/harness-kit/a.mjs';
+  const B = '.claude/hooks/harness-kit/b.mjs';
+  // No harness scripts: the key is absent, so protection-only records keep their old text.
+  const plain = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', harness: 'feature', scriptPaths: [] });
+  assert.equal('scriptUsers' in plain, false);
+  const first = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', harness: 'zeta', scriptPaths: [B, A] });
+  assert.deepEqual(first.scriptUsers, { [A]: ['zeta'], [B]: ['zeta'] });
+  assert.deepEqual(Object.keys(first.scriptUsers ?? {}), [A, B]);
+  const second = buildProjectRecord(first, [], adds, { kitVersion: '0.1.0', harness: 'alpha', scriptPaths: [A, A] });
+  assert.deepEqual(second.scriptUsers, { [A]: ['alpha', 'zeta'], [B]: ['zeta'] });
+  // The same harness again changes nothing; no harness name keeps the previous map as it is.
+  assert.deepEqual(buildProjectRecord(second, [], adds, { kitVersion: '0.1.0', harness: 'alpha', scriptPaths: [A] }).scriptUsers, second.scriptUsers);
+  assert.deepEqual(buildProjectRecord(second, [], adds, { kitVersion: '0.1.0' }).scriptUsers, second.scriptUsers);
+});
+
+test('readRecords: a project record with a malformed scriptUsers is RECORD_PARSE; a valid or absent one reads fine', () => {
+  const base = buildProjectRecord(null, files, renderSettingsAdditions(bp, recipes), { kitVersion: '0.1.0' });
+  for (const bad of [null, [], 'x', { a: 'feature' }, { a: [1] }, { a: [['feature']] }]) {
+    const dir = makeTempProject({ '.claude/harness-kit/_project.json': JSON.stringify({ ...base, scriptUsers: bad }) });
+    try {
+      const r = readRecords(dir);
+      assert.deepEqual(r.issues.map((i) => [i.code, i.level, i.path]), [['RECORD_PARSE', 'error', '.claude/harness-kit/_project.json']], JSON.stringify(bad));
+      assert.match(r.issues[0].message, /scriptUsers malformed/);
+      assert.equal(r.project, null);
+    } finally { removeTempProject(dir); }
+  }
+  const users = { '.claude/hooks/harness-kit/a.mjs': ['feature'] };
+  for (const good of [{ ...base, scriptUsers: users }, { ...base, scriptUsers: {} }, base]) {
+    const dir = makeTempProject({ '.claude/harness-kit/_project.json': JSON.stringify(good) });
+    try {
+      const r = readRecords(dir);
+      assert.deepEqual(r.issues, []);
+      assert.deepEqual(r.project?.scriptUsers, good.scriptUsers);
+    } finally { removeTempProject(dir); }
+  }
+});

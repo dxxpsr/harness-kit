@@ -1,0 +1,15 @@
+{
+  "id": "bash-confirm",
+  "title": "Dangerous command check",
+  "summary": "Asks before a Bash command that deletes files recursively or by force, discards or rewrites git history, pushes to a remote, publishes a package, deploys, or drops data.",
+  "event": "PreToolUse",
+  "matcher": "Bash",
+  "type": "command",
+  "scopes": ["role", "entry"],
+  "runtime": "node",
+  "script": "script.mjs",
+  "argFlags": { "extra": "--confirm" },
+  "params": {
+    "extra": { "type": "string[]", "required": false, "maxItems": 20, "itemPattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/@+=-]{0,79}$" }
+  }
+}

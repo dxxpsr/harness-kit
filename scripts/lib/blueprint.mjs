@@ -3,13 +3,15 @@
 // Why: so everything can be fixed in one pass, which cuts down on round trips.
 import {
   SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
-  KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES,
+  KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES, CONVENTIONS_CONFIDENCES,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
+import { isSecretPath } from './secrets.mjs';
 
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Recipe} Recipe */
+/** @typedef {import('./types.mjs').Tooling} Tooling */
 
 /**
  * @param {unknown} v
@@ -35,6 +37,11 @@ export function agentNameOf(/** @type {string} */ harnessName, /** @type {string
 /** Playbook skill name: `<agent>-playbook` */
 export function playbookNameOf(/** @type {string} */ agentName) {
   return `${agentName}-playbook`;
+}
+
+/** Code conventions skill name: `<harness>-conventions` */
+export function conventionsNameOf(/** @type {string} */ harnessName) {
+  return `${harnessName}-conventions`;
 }
 
 /**
@@ -64,6 +71,73 @@ export function hasDynamicCommand(text) {
 }
 
 /**
+ * The BP_DYNAMIC_COMMAND issue for a field. Why one builder: the conventions check runs outside validateBlueprint but
+ * must report exactly what the other generated texts report.
+ * @param {string} path
+ * @returns {Issue}
+ */
+function dynamicCommandIssue(path) {
+  return {
+    level: 'error', code: 'BP_DYNAMIC_COMMAND', path,
+    message: `'${path}' contains a Claude Code dynamic-context command (!\`...\` or a code block opened with \`\`\`!). Claude Code would run it as a shell command when the file loads, outside the preview and outside the env-guard check. Remove it and describe the step in words instead.`,
+  };
+}
+
+// Optional line reference at the end of a conventions evidence item: `:12` or `:12-30` (lines are counted from 1).
+const EVIDENCE_LINES = /:([1-9]\d*)(?:-([1-9]\d*))?$/;
+// Control characters (newlines included) would break the single bullet line the evidence is printed on.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * The file part of a conventions evidence item: the item without its optional `:N` or `:N-M` line suffix.
+ * @param {string} evidence e.g. `src/users.js:12-30`
+ * @returns {string} e.g. `src/users.js`
+ */
+export function evidenceFileOf(evidence) {
+  const m = EVIDENCE_LINES.exec(evidence);
+  return m ? evidence.slice(0, m.index) : evidence;
+}
+
+/**
+ * Whether a conventions evidence item is a safe project-relative file path, optionally followed by `:N` or `:N-M`.
+ * A colon still left once the suffix is stripped (`src/a.js:`, `src/a.js:x`) is a malformed line reference, so it is
+ * rejected rather than guessed at; so is a backwards range (`:30-12`) and a folder (trailing `/`).
+ * @param {unknown} evidence
+ * @returns {evidence is string}
+ */
+export function isSafeEvidence(evidence) {
+  if (typeof evidence !== 'string' || CONTROL_CHARS.test(evidence)) return false;
+  const m = EVIDENCE_LINES.exec(evidence);
+  if (m && m[2] !== undefined && Number(m[2]) < Number(m[1])) return false;
+  const file = evidenceFileOf(evidence);
+  return isSafeRelativePath(file) && !file.includes(':') && !file.endsWith('/');
+}
+
+/**
+ * Every well-formed evidence item of a conventions value, with its field path and its file part. Malformed parts and
+ * unsafe items are skipped, never thrown on. Why: validate reads conventions back from install records a user may have
+ * edited, and must neither crash on them nor look up a path outside the project.
+ * @param {unknown} conventions
+ * @returns {Array<{ path: string, evidence: string, file: string }>}
+ */
+export function conventionsEvidence(conventions) {
+  /** @type {Array<{ path: string, evidence: string, file: string }>} */
+  const out = [];
+  if (!isPlainObject(conventions) || !Array.isArray(conventions.sections)) return out;
+  conventions.sections.forEach((section, i) => {
+    if (!isPlainObject(section) || !Array.isArray(section.rules)) return;
+    section.rules.forEach((rule, j) => {
+      if (!isPlainObject(rule) || !Array.isArray(rule.evidence)) return;
+      rule.evidence.forEach((evidence, k) => {
+        if (!isSafeEvidence(evidence)) return;
+        out.push({ path: `conventions.sections[${i}].rules[${j}].evidence[${k}]`, evidence, file: evidenceFileOf(evidence) });
+      });
+    });
+  });
+  return out;
+}
+
+/**
  * Base tool name without a permission pattern ('Write(src/**)' -> 'Write').
  * @param {string} tool
  * @returns {string}
@@ -79,9 +153,164 @@ function isValidName(name) {
 }
 
 /**
+ * Checks the parameters of one hook that are tied to the project's tooling (`detected`): every item must be a tool the
+ * project really uses. Why: a formatter or linter hook for a tool the project lacks would do nothing at best, and at worst
+ * run a different tool found on PATH, so it is stopped before install.
+ * A parameter that already has a shape, pattern or choice issue is skipped, so one wrong value is reported once.
+ * @param {Recipe} recipe
+ * @param {Record<string, unknown>} params
+ * @param {Issue[]} paramIssues the validateHookParams result for the same params
+ * @param {Tooling} tooling
+ * @param {string} base e.g. `hooks[0]`
+ * @returns {Issue[]}
+ */
+function checkDetectedParams(recipe, params, paramIssues, tooling, base) {
+  /** @type {Issue[]} */
+  const issues = [];
+  for (const [name, def] of Object.entries(recipe.params)) {
+    if (def.detected === undefined) continue;
+    const value = params[name];
+    if (!Array.isArray(value)) continue;
+    const own = `params.${name}`;
+    if (paramIssues.some((i) => i.path === own || (i.path ?? '').startsWith(`${own}[`))) continue;
+    const list = Array.isArray(tooling[def.detected]) ? tooling[def.detected] : [];
+    for (const item of value) {
+      if (typeof item !== 'string' || list.includes(item)) continue;
+      const found = list.length > 0
+        ? `Detected ${def.detected}: ${list.join(', ')}. Use one of them.`
+        : `No ${def.detected} were detected in this project, so remove this hook.`;
+      issues.push({
+        level: 'error', code: 'HOOK_PARAM_NOT_DETECTED', path: `${base}.${own}`,
+        message: `The value ${JSON.stringify(item)} in '${name}' of the recipe '${recipe.id}' was not found in this project. ${found}`,
+      });
+    }
+  }
+  return issues;
+}
+
+const ANALYZED_AT_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i;
+
+/**
+ * Whether a value is a YYYY-MM-DD string naming a real calendar date (2026-02-30 is not one).
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+function isIsoDate(v) {
+  if (typeof v !== 'string' || !ANALYZED_AT_PATTERN.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/**
+ * A non-empty string on a single line. Why: a section title becomes one heading line and a rule text one bullet line,
+ * so a line break would split them and could start unrelated markdown.
+ * @param {unknown} v
+ * @returns {v is string}
+ */
+const isSingleLine = (v) => isNonEmptyString(v) && !/[\r\n]/.test(v);
+
+/**
+ * Checks the `conventions` field: its shape, the roles it links, and that every rule rests on safe, non-secret files.
+ * Whether those files exist is checked by plan, which knows the project folder.
+ * @param {unknown} conv
+ * @param {Set<string>} roleIds the valid role ids of the blueprint
+ * @param {string} name the harness name, or '' when it is invalid (the skill name length check is then skipped)
+ * @returns {Issue[]}
+ */
+function checkConventions(conv, roleIds, name) {
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {(code: string, message: string, path: string) => void} */
+  const err = (code, message, path) => { issues.push({ level: 'error', code, message, path }); };
+  /** @type {(path: string, message: string) => void} */
+  const invalid = (path, message) => err('BP_CONVENTIONS_INVALID', message, path);
+
+  if (!isPlainObject(conv)) {
+    invalid('conventions', "'conventions' must be an object with analyzedAt, commit, roles and sections. Remove the field if the code was not analyzed.");
+    return issues;
+  }
+  if (name !== '') {
+    const skill = conventionsNameOf(name);
+    if (skill.length > NAME_MAX_LENGTH) {
+      err('BP_CONVENTIONS_NAME_TOO_LONG', `The conventions skill name '${skill}' (${skill.length} characters) exceeds ${NAME_MAX_LENGTH} characters. Shorten the harness name.`, 'name');
+    }
+  }
+  if (!isIsoDate(conv.analyzedAt)) {
+    invalid('conventions.analyzedAt', `'conventions.analyzedAt' must be the analysis date as YYYY-MM-DD (current value: ${JSON.stringify(conv.analyzedAt)}).`);
+  }
+  if (!(conv.commit === null || (typeof conv.commit === 'string' && COMMIT_PATTERN.test(conv.commit)))) {
+    invalid('conventions.commit', `'conventions.commit' must be the analyzed commit as 7-40 hex characters, or null when the project is not a git repository (current value: ${JSON.stringify(conv.commit)}).`);
+  }
+
+  if (!Array.isArray(conv.roles) || conv.roles.length === 0) {
+    invalid('conventions.roles', "'conventions.roles' must list at least one role id: the roles whose agents follow the conventions.");
+  } else {
+    /** @type {Set<unknown>} */
+    const seen = new Set();
+    conv.roles.forEach((id, i) => {
+      const p = `conventions.roles[${i}]`;
+      if (typeof id !== 'string' || !roleIds.has(id)) {
+        err('BP_CONVENTIONS_ROLE_UNKNOWN', `The role ${JSON.stringify(id)} in conventions.roles is not in roles. Use an id defined in roles.`, p);
+      } else if (seen.has(id)) {
+        invalid(p, `The role '${id}' is listed more than once in conventions.roles. List each role once.`);
+      }
+      seen.add(id);
+    });
+  }
+
+  if (!Array.isArray(conv.sections) || conv.sections.length === 0) {
+    invalid('conventions.sections', "'conventions.sections' must be a non-empty array of sections ({ title, rules }).");
+    return issues;
+  }
+  conv.sections.forEach((section, i) => {
+    const sp = `conventions.sections[${i}]`;
+    if (!isPlainObject(section)) { invalid(sp, `'${sp}' must be an object with title and rules.`); return; }
+    if (!isSingleLine(section.title)) invalid(`${sp}.title`, `'${sp}.title' must be a non-empty title on a single line.`);
+    else if (hasDynamicCommand(section.title)) issues.push(dynamicCommandIssue(`${sp}.title`));
+    if (!Array.isArray(section.rules) || section.rules.length === 0) {
+      invalid(`${sp}.rules`, `'${sp}.rules' must be a non-empty array of rules ({ text, evidence, confidence }). Remove a section without rules.`);
+      return;
+    }
+    section.rules.forEach((rule, j) => {
+      const rp = `${sp}.rules[${j}]`;
+      if (!isPlainObject(rule)) { invalid(rp, `'${rp}' must be an object with text, evidence and confidence.`); return; }
+      if (!isSingleLine(rule.text)) invalid(`${rp}.text`, `'${rp}.text' must be a non-empty rule on a single line.`);
+      else if (hasDynamicCommand(rule.text)) issues.push(dynamicCommandIssue(`${rp}.text`));
+
+      const ep = `${rp}.evidence`;
+      if (rule.evidence === undefined || rule.evidence === null || (Array.isArray(rule.evidence) && rule.evidence.length === 0)) {
+        err('BP_CONVENTIONS_NO_EVIDENCE', `The rule at '${rp}' has no evidence. Every rule must name the project files it is based on; remove a rule that the code does not show.`, ep);
+      } else if (!Array.isArray(rule.evidence)) {
+        invalid(ep, `'${ep}' must be an array of project file paths (e.g. ["src/server.js", "src/users.js:12-30"]).`);
+      } else {
+        rule.evidence.forEach((item, k) => {
+          const ip = `${ep}[${k}]`;
+          if (!isSafeEvidence(item)) {
+            err('BP_CONVENTIONS_EVIDENCE_UNSAFE', `The evidence ${JSON.stringify(item)} is not a safe project file path. Use a relative path inside the project (no absolute paths, '..' or backslashes), optionally followed by :N or :N-M for the lines.`, ip);
+          } else if (isSecretPath(evidenceFileOf(item))) {
+            // The same patterns keep these files out of the scan, so a secret file can never ground a rule.
+            err('BP_CONVENTIONS_EVIDENCE_SECRET', `The evidence '${item}' is a secret file (such as .env or a private key). Secret files are never read, so they cannot ground a rule. Remove it.`, ip);
+          } else if (hasDynamicCommand(item)) {
+            issues.push(dynamicCommandIssue(ip));
+          }
+        });
+      }
+
+      if (typeof rule.confidence !== 'string' || !CONVENTIONS_CONFIDENCES.includes(rule.confidence)) {
+        invalid(`${rp}.confidence`, `'${rp}.confidence' must be ${CONVENTIONS_CONFIDENCES.map((c) => `'${c}'`).join(' or ')} (current value: ${JSON.stringify(rule.confidence)}). Leave out a rule the code does not clearly show.`);
+      }
+    });
+  });
+  return issues;
+}
+
+/**
  * Validates a blueprint and returns the list of problems. An empty array if there are none.
  * @param {unknown} bp The blueprint to validate (the JSON-parsed result)
- * @param {{ recipes: Map<string, Recipe> }} ctx Available hook recipes (the result of loadRecipes)
+ * @param {{ recipes: Map<string, Recipe>, tooling?: Tooling }} ctx Available hook recipes (the result of loadRecipes) and,
+ *   when known, the project's tooling (detectTooling). Without `tooling` the `detected` parameter check is skipped
+ *   (the blueprint alone cannot tell which tools the project has).
  * @returns {Issue[]}
  */
 export function validateBlueprint(bp, ctx) {
@@ -105,9 +334,7 @@ export function validateBlueprint(bp, ctx) {
 
   /** Reports BP_DYNAMIC_COMMAND when text that ends up in a generated body contains a dynamic-context command. */
   const rejectDynamicCommand = (/** @type {unknown} */ value, /** @type {string} */ path) => {
-    if (hasDynamicCommand(value)) {
-      err('BP_DYNAMIC_COMMAND', `'${path}' contains a Claude Code dynamic-context command (!\`...\` or a code block opened with \`\`\`!). Claude Code would run it as a shell command when the file loads, outside the preview and outside the env-guard check. Remove it and describe the step in words instead.`, path);
-    }
+    if (hasDynamicCommand(value)) issues.push(dynamicCommandIssue(path));
   };
 
   if (!isPlainObject(bp)) {
@@ -123,6 +350,10 @@ export function validateBlueprint(bp, ctx) {
   const name = typeof bp.name === 'string' ? bp.name : '';
   if (!isValidName(name)) {
     err('BP_NAME_INVALID', `The harness name '${String(bp.name)}' cannot be used. Use only lowercase letters, digits, and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters long (e.g. feature-team).`, 'name');
+  } else if (/-(?:playbook|conventions)$/.test(name)) {
+    // The entry skill is named after the harness, and skills ending in these suffixes are the hidden per-role and
+    // conventions skills: such an entry would be mistaken for one of them (validate warns that it is not hidden).
+    err('BP_NAME_INVALID', `The harness name '${name}' cannot end with -playbook or -conventions: those endings are reserved for the skills harness-kit generates. Choose another name.`, 'name');
   }
 
   // --- Kind and not-yet-supported fields ---
@@ -131,7 +362,8 @@ export function validateBlueprint(bp, ctx) {
   } else if (bp.kind === 'planning') {
     err('NOT_SUPPORTED_YET', "kind 'planning' is not supported yet. Change it to 'execution'.", 'kind');
   }
-  for (const key of ['conventions', 'links', 'sharedSkills']) {
+  // `conventions` is supported and checked below with the roles it links.
+  for (const key of ['links', 'sharedSkills']) {
     const v = bp[key];
     const isEmpty = v === undefined || v === null
       || (Array.isArray(v) && v.length === 0)
@@ -284,9 +516,11 @@ export function validateBlueprint(bp, ctx) {
       } else {
         // If the recipe's parameter rules (required, count, item format) are violated, no command can be built at install time, so report it here up front.
         const params = isPlainObject(hook.params) ? hook.params : {};
-        for (const issue of validateHookParams(recipe, params)) {
+        const paramIssues = validateHookParams(recipe, params);
+        for (const issue of paramIssues) {
           add(issue.level, issue.code, issue.message, `${base}.${issue.path ?? 'params'}`);
         }
+        if (ctx.tooling !== undefined) issues.push(...checkDetectedParams(recipe, params, paramIssues, ctx.tooling, base));
       }
       const scope = hook.scope;
       const roleScoped = typeof scope === 'string' && scope.startsWith('role:');
@@ -303,6 +537,11 @@ export function validateBlueprint(bp, ctx) {
         }
       }
     });
+  }
+
+  // --- Code conventions (optional; null counts as absent) ---
+  if (bp.conventions !== undefined && bp.conventions !== null) {
+    issues.push(...checkConventions(bp.conventions, roleIds, isValidName(name) ? name : ''));
   }
 
   // --- Project baseline protection ---

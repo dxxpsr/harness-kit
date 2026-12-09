@@ -8,7 +8,12 @@ export const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const NAME_MIN_LENGTH = 2;
 export const NAME_MAX_LENGTH = 40;
 
-// Maximum skill description length and recommended body line limit (exceeding it is a warning)
+// How sure the code analysis is about one conventions rule. There is no 'low': a rule the analysis is unsure of is left
+// out instead of being handed to the agents as a rule.
+export const CONVENTIONS_CONFIDENCES = ['high', 'medium'];
+
+// Maximum skill description length (Claude Code truncates `description` and `when_to_use` together at this length) and
+// recommended body line limit (exceeding either is a warning)
 export const SKILL_DESCRIPTION_MAX = 1536;
 export const SKILL_BODY_WARN_LINES = 500;
 
@@ -27,6 +32,25 @@ export const GENERATED_HOOK_TYPES = ['command', 'prompt'];
 
 // Frontmatter keys that must not appear in generated agent files (prevents permission bypass and external server connections)
 export const FORBIDDEN_AGENT_KEYS = ['permissionMode', 'mcpServers'];
+
+// Documented frontmatter fields, from the Claude Code docs pages code.claude.com/docs/en/sub-agents (agents) and
+// code.claude.com/docs/en/skills (skills), checked on 2026-12-09. A key outside these lists is only a warning
+// (FM_UNKNOWN_KEY), because the format keeps growing: compare the lists with those pages again when a new field appears.
+// The forbidden agent keys above are documented fields, so they are listed here too; AGENT_FORBIDDEN_KEY reports them.
+export const AGENT_FRONTMATTER_KEYS = [
+  'name', 'description', 'tools', 'disallowedTools', 'model', 'permissionMode', 'maxTurns', 'autoCompactWindow',
+  'skills', 'mcpServers', 'hooks', 'memory', 'background', 'omitClaudeMd', 'effort', 'isolation', 'color',
+  'initialPrompt', 'experimental',
+];
+export const SKILL_FRONTMATTER_KEYS = [
+  'name', 'description', 'when_to_use', 'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable',
+  'allowed-tools', 'disallowed-tools', 'model', 'effort', 'context', 'agent', 'background', 'hooks', 'paths', 'shell',
+  'metadata', 'license', 'compatibility',
+];
+
+// Suffixes of the skill folders harness-kit generates for the agents only (role playbooks and code conventions).
+// Such a skill must carry `user-invocable: false`, otherwise it shows up as a slash command the user was never meant to run.
+export const HIDDEN_SKILL_SUFFIXES = ['-playbook', '-conventions'];
 
 // Known tool names. A name not in the list only produces a warning, and tools with the `mcp__` prefix are allowed.
 export const KNOWN_TOOLS = [

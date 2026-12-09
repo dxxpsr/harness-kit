@@ -37,7 +37,26 @@
  */
 
 /**
- * The harness blueprint that Claude writes.
+ * One code convention found by analyzing the project. `evidence` lists the project files the rule is based on, each a
+ * relative path optionally followed by a line (`src/a.js:12`) or a line range (`src/a.js:12-30`).
+ * @typedef {{ text: string, evidence: string[], confidence: 'high' | 'medium' }} ConventionsRule
+ */
+
+/**
+ * A titled group of conventions rules (e.g. Architecture, Testing).
+ * @typedef {{ title: string, rules: ConventionsRule[] }} ConventionsSection
+ */
+
+/**
+ * The project's code conventions, rendered as the `<name>-conventions` skill. `analyzedAt` is the analysis date
+ * (YYYY-MM-DD) and `commit` the short or full HEAD commit it was made at (null outside a git repository).
+ * `roles` lists the role ids whose agents load the skill. Why an explicit list: almost every role has Write for its
+ * output file, so "roles that can write" would give the conventions to every role.
+ * @typedef {{ analyzedAt: string, commit: string | null, roles: string[], sections: ConventionsSection[] }} Conventions
+ */
+
+/**
+ * The harness blueprint that Claude writes. `conventions` is optional; null counts as absent.
  * @typedef {{
  *   schemaVersion: 1,
  *   name: string,
@@ -50,7 +69,7 @@
  *   entry: { description: string, argumentHint?: string, body: string },
  *   hooks: HookSpec[],
  *   projectBaseline: ProjectBaseline,
- *   conventions?: unknown,
+ *   conventions?: Conventions | null,
  *   links?: unknown,
  *   sharedSkills?: unknown
  * }} Blueprint
@@ -58,7 +77,16 @@
 
 /**
  * Hook recipe parameter definition. `itemPattern` is the regex source string applied to each item.
- * @typedef {{ type: 'string[]', required: boolean, maxItems?: number, itemPattern?: string }} RecipeParam
+ * `choices` lists the only values an item may take. `detected` names the Tooling list (`formatters` or `linters`) every
+ * item must also appear in when the project's tooling is known (plan time), so a hook never runs a tool the project lacks.
+ * @typedef {{
+ *   type: 'string[]',
+ *   required: boolean,
+ *   maxItems?: number,
+ *   itemPattern?: string,
+ *   choices?: string[],
+ *   detected?: 'formatters' | 'linters'
+ * }} RecipeParam
  */
 
 /**
@@ -94,13 +122,15 @@
  */
 
 /**
- * Kinds of files the renderer produces. `record` is used by a later task (install records).
- * @typedef {'agent' | 'playbook' | 'entry' | 'hook-script' | 'record'} FileKind
+ * Kinds of files the renderer produces. `record` is used by a later task (install records). `conventions` is the
+ * harness's code conventions skill.
+ * @typedef {'agent' | 'playbook' | 'conventions' | 'entry' | 'hook-script' | 'record'} FileKind
  */
 
 /**
  * One rendered file. `path` is relative to the project root and `owner` is who owns the file.
- * Why: harness-owned files are deleted together with the harness, while project-owned files (the protection script) stay in the project.
+ * Why: harness-owned files are deleted together with the harness, while project-owned files (the protection script and the
+ * hook scripts shared by harnesses) stay in the project.
  * @typedef {{ path: string, kind: FileKind, owner: 'harness' | 'project', content: string }} RenderedFile
  */
 
@@ -144,18 +174,23 @@
  */
 
 /**
- * Project-wide protection record (.claude/harness-kit/_project.json). The protection remains even after a harness is removed.
+ * Project-wide record (.claude/harness-kit/_project.json) of the protection and the shared hook scripts. These remain even
+ * after a harness is removed. `scriptUsers` maps a shared harness hook script path to the names of the harnesses whose
+ * hooks run it (sorted, unique). Why: one script serves every harness that uses its recipe, so removing one harness must
+ * be able to tell whether another one still needs the script. The key is absent when no harness hook script is recorded.
  * @typedef {{
  *   schemaVersion: 1,
  *   kitVersion: string,
  *   envProtection: { enabled: boolean, denyRules: string[], hookEvent: 'PreToolUse' | null },
- *   files: FileRecord[]
+ *   files: FileRecord[],
+ *   scriptUsers?: Record<string, string[]>
  * }} ProjectRecord
  */
 
 /**
- * Decision for one planned file. `new`: absent on disk; `same`: identical content; `update`: shared protection file that is
- * still the unmodified baseline; `skip`: shared file the user edited (left alone); `conflict`: a harness file that would be overwritten.
+ * Decision for one planned file. `new`: absent on disk; `same`: identical content; `update`: shared project file that is
+ * still the unmodified recorded baseline; `skip`: shared file the user edited (left alone); `conflict`: a harness file that
+ * would be overwritten, or a harness hook script path holding a different file harness-kit never installed.
  * @typedef {'new' | 'same' | 'update' | 'skip' | 'conflict'} PlanStatus
  */
 
@@ -188,9 +223,24 @@
  */
 
 /**
+ * Tooling detected from fixed names at the project root (`detectTooling`). Every list is sorted.
+ * `formatters` and `linters` hold tool ids (`prettier`, `biome`, `black`, `ruff`, `gofmt`, `rustfmt`; `eslint`, `biome`, `ruff`);
+ * `packageManager` comes from the lockfiles, taken in a fixed order when there are several (null without one);
+ * `migrationDirs` are existing migration folders.
+ * @typedef {{
+ *   languages: string[],
+ *   packageManager: string | null,
+ *   lockfiles: string[],
+ *   formatters: string[],
+ *   linters: string[],
+ *   migrationDirs: string[]
+ * }} Tooling
+ */
+
+/**
  * Report printed by `kit.mjs status`. It never contains secret file contents: `signals.envFiles` holds relative paths only.
  * `signals.manifests` and `signals.folders` are the known project files and top-level folders that exist;
- * `signals.packageScripts` holds package.json script names only, never their commands.
+ * `signals.packageScripts` holds package.json script names only, never their commands; `signals.tooling` is `detectTooling`.
  * `commands` lists the names of legacy command files (`.claude/commands/**\/*.md`) in the project and in the user's home:
  * a new skill with one of these names would replace or collide with that command.
  * @typedef {{
@@ -204,10 +254,26 @@
  *   protection: { installed: boolean, settingsParseable: boolean },
  *   signals: {
  *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, hasClaudeMd: boolean,
- *     manifests: string[], folders: string[], packageScripts: string[],
+ *     manifests: string[], folders: string[], packageScripts: string[], tooling: Tooling,
  *   },
  *   issues: Issue[]
  * }} StatusReport
+ */
+
+/**
+ * Report printed by `kit.mjs scan`: the facts the code analysis step reads. It holds names only, never file contents.
+ * `tree` lists folders up to depth 2 (`dir/`, `dir/sub/`); `docs` lists known docs; `git.head` is the short HEAD commit
+ * (null outside a repository); `candidates` are the files the analysis agent may read, in priority order, with
+ * `candidatesTruncated` true when more files qualified than the list holds. Secret files and symlinks are never listed.
+ * @typedef {{
+ *   projectDir: string,
+ *   tooling: Tooling,
+ *   tree: string[],
+ *   docs: string[],
+ *   git: { head: string | null, recentSubjects: string[] },
+ *   candidates: string[],
+ *   candidatesTruncated: boolean
+ * }} ScanReport
  */
 
 export {};

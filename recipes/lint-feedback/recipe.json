@@ -1,0 +1,15 @@
+{
+  "id": "lint-feedback",
+  "title": "Lint feedback",
+  "summary": "Right after a file is written or edited, runs the project's linter on it and tells Claude about any problems so it fixes them.",
+  "event": "PostToolUse",
+  "matcher": "Write|Edit|MultiEdit",
+  "type": "command",
+  "scopes": ["role", "entry"],
+  "runtime": "node",
+  "script": "script.mjs",
+  "argFlags": { "linter": "--linter" },
+  "params": {
+    "linter": { "type": "string[]", "required": true, "maxItems": 1, "choices": ["eslint", "biome", "ruff"], "detected": "linters" }
+  }
+}

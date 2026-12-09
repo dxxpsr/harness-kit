@@ -3,7 +3,7 @@
 // Precondition: the blueprint is assumed to have already passed validateBlueprint (names, paths, and recipe existence are not re-checked).
 // Why: staying off the disk lets the plan and install steps compare results in advance and reproduce them safely.
 import { serializeFrontmatter } from './frontmatter.mjs';
-import { agentNameOf, playbookNameOf } from './blueprint.mjs';
+import { agentNameOf, conventionsNameOf, playbookNameOf } from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { ENV_DENY_RULES, envExceptionRule, PATHS } from './constants.mjs';
 
@@ -12,6 +12,7 @@ import { ENV_DENY_RULES, envExceptionRule, PATHS } from './constants.mjs';
 /** @typedef {import('./types.mjs').RenderedFile} RenderedFile */
 /** @typedef {import('./types.mjs').SettingsAdditions} SettingsAdditions */
 /** @typedef {import('./types.mjs').HookGroup} HookGroup */
+/** @typedef {import('./types.mjs').Conventions} Conventions */
 
 /**
  * Collects the hooks of the given scope into arrays per event. Hooks of the same event are appended in declaration order.
@@ -58,7 +59,50 @@ export function renderFlowSection(bp) {
 }
 
 /**
- * Turns a blueprint into the list of files to install. Order: hook-script, playbook, agent, entry (role order within the same kind).
+ * The distinct command-type recipes used by the blueprint's hooks (any scope), in first-use order.
+ * Why: each of them needs its script installed once, however many hooks use it, and the plan records which harness uses which script.
+ * @param {Blueprint} bp
+ * @param {Map<string, Recipe>} recipes
+ * @returns {Recipe[]}
+ */
+export function commandRecipesOf(bp, recipes) {
+  /** @type {Map<string, Recipe>} */
+  const used = new Map();
+  for (const spec of bp.hooks) {
+    if (used.has(spec.recipe)) continue;
+    const recipe = recipes.get(spec.recipe);
+    if (!recipe) throw new Error(`The recipe '${spec.recipe}' was not found (the blueprint must pass validation first)`);
+    if (recipe.type === 'command') used.set(spec.recipe, recipe);
+  }
+  return [...used.values()];
+}
+
+/**
+ * Builds the body of the code conventions skill. Rule texts and section titles are copied as written; only the framing
+ * lines are renderer text. The CLAUDE.md line keeps the user's own instructions above anything the analysis inferred.
+ * @param {string} harnessName
+ * @param {Conventions} conventions
+ * @returns {string}
+ */
+export function renderConventionsBody(harnessName, conventions) {
+  const commit = conventions.commit === null ? '' : ` (commit ${conventions.commit})`;
+  const lines = [
+    `# Code conventions: ${harnessName}`,
+    '',
+    `Found by analyzing this project on ${conventions.analyzedAt}${commit}. If CLAUDE.md says otherwise, CLAUDE.md takes precedence.`,
+  ];
+  for (const section of conventions.sections) {
+    lines.push('', `## ${section.title}`);
+    for (const rule of section.rules) {
+      lines.push(`- ${rule.text} (confidence: ${rule.confidence}; evidence: ${rule.evidence.join(', ')})`);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Turns a blueprint into the list of files to install. Order: env-guard script, harness hook scripts (first-use order),
+ * playbook, conventions skill, agent, entry (role order within the same kind).
  * @param {Blueprint} bp
  * @param {Map<string, Recipe>} recipes
  * @returns {RenderedFile[]}
@@ -74,6 +118,16 @@ export function renderHarness(bp, recipes) {
     files.push({ path: hookScriptPath('env-guard'), kind: 'hook-script', owner: 'project', content: envGuard.scriptSource });
   }
 
+  // Scripts of harness hooks: one shared copy per recipe (owner=project), so a second harness using the same recipe reuses
+  // the file instead of colliding with it. The script is the vetted recipe source as-is; parameters only travel as arguments.
+  for (const recipe of commandRecipesOf(bp, recipes)) {
+    const scriptPath = hookScriptPath(recipe.id);
+    // Defensive: validation keeps env-guard out of hooks[], but a second entry for one path must never be produced.
+    if (files.some((f) => f.path === scriptPath)) continue;
+    if (typeof recipe.scriptSource !== 'string') throw new Error(`The script of the recipe '${recipe.id}' was not found`);
+    files.push({ path: scriptPath, kind: 'hook-script', owner: 'project', content: recipe.scriptSource });
+  }
+
   for (const role of bp.roles) {
     const agentName = agentNameOf(bp.name, role.id);
     const playbookName = playbookNameOf(agentName);
@@ -86,14 +140,36 @@ export function renderHarness(bp, recipes) {
     files.push({ path: `${PATHS.skills}/${playbookName}/SKILL.md`, kind: 'playbook', owner: 'harness', content: serializeFrontmatter(data, role.playbook.body) });
   }
 
+  // Code conventions: one hidden skill per harness, loaded only by the roles the blueprint links to it.
+  const conventions = bp.conventions ?? null;
+  const conventionsName = conventionsNameOf(bp.name);
+  if (conventions !== null) {
+    const data = {
+      name: conventionsName,
+      // Same only-for marker as the playbooks: a hidden skill can still be invoked from the main conversation.
+      description: `Code conventions for the ${bp.name} harness only. Rules found in this project's code, each with the files it is based on.`,
+      'user-invocable': false,
+    };
+    files.push({
+      path: `${PATHS.skills}/${conventionsName}/SKILL.md`, kind: 'conventions', owner: 'harness',
+      content: serializeFrontmatter(data, renderConventionsBody(bp.name, conventions)),
+    });
+  }
+  const linkedRoles = new Set(conventions?.roles ?? []);
+
   for (const role of bp.roles) {
     const agentName = agentNameOf(bp.name, role.id);
     const playbookName = playbookNameOf(agentName);
+    const linked = linkedRoles.has(role.id);
     /** @type {Record<string, unknown>} */
-    const data = { name: agentName, description: role.description, tools: role.tools.join(', '), skills: [playbookName] };
+    const data = {
+      name: agentName, description: role.description, tools: role.tools.join(', '),
+      skills: linked ? [playbookName, conventionsName] : [playbookName],
+    };
     const hooks = collectScopedHooks(bp, recipes, `role:${role.id}`);
     if (hooks) data.hooks = hooks;
-    const body = `${role.body}\n\n## Procedure\nBefore you start, follow the procedure and checklist in the \`${playbookName}\` skill, and in your final report state for each checklist item whether it is done.\n`;
+    const conventionsStep = linked ? ` Also follow the code conventions in the \`${conventionsName}\` skill whenever you write or review code.` : '';
+    const body = `${role.body}\n\n## Procedure\nBefore you start, follow the procedure and checklist in the \`${playbookName}\` skill, and in your final report state for each checklist item whether it is done.${conventionsStep}\n`;
     files.push({ path: `${PATHS.agents}/${agentName}.md`, kind: 'agent', owner: 'harness', content: serializeFrontmatter(data, body) });
   }
 

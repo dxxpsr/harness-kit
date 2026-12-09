@@ -1,9 +1,15 @@
 // @ts-check
-// Shared test helpers: create and delete temporary project folders.
+// Shared test helpers: create and delete temporary project folders, load stand-in command recipes, and write stand-in
+// formatter and linter programs for the hook script tests.
 // Why: each test must run independently on the real file system so tests do not interfere with each other.
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadRecipes } from '../scripts/lib/recipes.mjs';
+
+/** @typedef {import('../scripts/lib/types.mjs').Recipe} Recipe */
+/** @typedef {import('../scripts/lib/types.mjs').Tooling} Tooling */
 
 /**
  * Creates files in a temporary folder and returns its absolute path.
@@ -38,4 +44,136 @@ export function removeTempProject(dir) {
  */
 export function readText(dir, rel) {
   return readFileSync(join(dir, rel), 'utf8');
+}
+
+/**
+ * Reads `fixtures/feature-conventions.blueprint.json` (the feature fixture plus conventions) fresh each time, so tests
+ * do not share objects.
+ * @returns {import('../scripts/lib/types.mjs').Blueprint}
+ */
+export function loadConventionsBlueprint() {
+  return JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature-conventions.blueprint.json', import.meta.url)), 'utf8'));
+}
+
+/**
+ * The project files the conventions fixture cites as evidence. A temporary project made from them plans cleanly;
+ * without one of them the evidence of a rule is missing.
+ * @type {Record<string, string>}
+ */
+export const CONVENTIONS_PROJECT_FILES = {
+  'src/server.js': "import { listUsers } from './users.js';\n\nexport const routes = { 'GET /users': listUsers };\n",
+  'src/users.js': "import { ok } from './lib/http.js';\n\nexport function listUsers() {\n  return ok([]);\n}\n",
+  'src/lib/http.js': 'export const ok = (body) => ({ status: 200, body });\n',
+  'tests/users.test.js': "import { test } from 'node:test';\n\ntest('lists users', () => {});\n",
+};
+
+/**
+ * Tooling with nothing detected. Tests spread it and fill in the lists they need.
+ * @type {Tooling}
+ */
+export const NO_TOOLING = { languages: [], packageManager: null, lockfiles: [], formatters: [], linters: [], migrationDirs: [] };
+
+/**
+ * A fake command recipe whose single parameter must be one of `choices` and a detected tool of the given kind.
+ * @param {string} id
+ * @param {string} param
+ * @param {string[]} choices
+ * @param {'formatters' | 'linters'} detected
+ * @returns {Record<string, unknown>}
+ */
+const fakeCommandRecipe = (id, param, choices, detected) => ({
+  id,
+  title: `Fake ${param}`,
+  summary: `Runs the project's ${param} on written files (test stand-in).`,
+  event: 'PostToolUse',
+  matcher: 'Write|Edit',
+  type: 'command',
+  scopes: ['role', 'entry'],
+  runtime: 'node',
+  script: 'script.mjs',
+  argFlags: { [param]: `--${param}` },
+  params: { [param]: { type: 'string[]', required: true, maxItems: 1, choices, detected } },
+});
+
+/**
+ * The real recipes plus two fake command recipes: `fake-format` (param `formatter`, detected formatters) and `fake-lint`
+ * (param `linter`, detected linters).
+ * Why: the harness hook recipes arrive in a later task, so the shared-script machinery is tested with stand-ins built the
+ * same way. The temporary recipes folder is removed right after loading (each script source is kept in memory).
+ * @returns {Map<string, Recipe>}
+ */
+export function loadRecipesWithFakes() {
+  const real = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
+  const dir = makeTempProject({
+    'fake-format/recipe.json': JSON.stringify(fakeCommandRecipe('fake-format', 'formatter', ['prettier', 'biome', 'black'], 'formatters')),
+    'fake-format/script.mjs': '// Fake format hook script (test stand-in).\nprocess.exit(0);\n',
+    'fake-lint/recipe.json': JSON.stringify(fakeCommandRecipe('fake-lint', 'linter', ['eslint', 'biome', 'ruff'], 'linters')),
+    'fake-lint/script.mjs': '// Fake lint hook script (test stand-in).\nprocess.exit(0);\n',
+  });
+  try {
+    return new Map([...real, ...loadRecipes(dir)]);
+  } finally {
+    removeTempProject(dir);
+  }
+}
+
+/**
+ * Writes an executable stand-in for a formatter or linter program at `file` (absolute). Every run appends one JSON line
+ * `{ tool, args, cwd }` to `logFile`. The file it works on is its last argument. As a formatter it rewrites that file to
+ * `formatted by <tool>\n`, or exits 2 with an error on stderr when the file contains FORMAT_CRASH. As a linter
+ * (`lint: true`) it exits 1 with a one-line report on stdout when the file contains LINT_ERROR, and 2 with an error on
+ * stderr when it contains LINT_CRASH; otherwise it exits 0 with no output.
+ * Why: the hook scripts must be tested against real child processes, but the real tools are not installed everywhere.
+ * @param {string} file
+ * @param {string} tool Name written to the log
+ * @param {string} logFile Absolute path of the log
+ * @param {{ lint?: boolean }} [options]
+ * @returns {void}
+ */
+export function writeFakeTool(file, tool, logFile, { lint = false } = {}) {
+  const source = `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ tool: ${JSON.stringify(tool)}, args, cwd: process.cwd() }) + '\\n');
+const target = args[args.length - 1];
+const text = fs.readFileSync(target, 'utf8');
+if (${lint}) {
+  if (text.includes('LINT_ERROR')) { process.stdout.write(target + ':1:1: error fake-rule LINT_ERROR found\\n'); process.exit(1); }
+  if (text.includes('LINT_CRASH')) { process.stderr.write('fake config error\\n'); process.exit(2); }
+} else {
+  if (text.includes('FORMAT_CRASH')) { process.stderr.write('fake syntax error\\n'); process.exit(2); }
+  fs.writeFileSync(target, 'formatted by ${tool}\\n');
+}
+`;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, source, 'utf8');
+  chmodSync(file, 0o755);
+}
+
+/**
+ * Creates a temporary folder whose only entry is a `node` link to the running Node binary, for a PATH that finds Node
+ * and nothing else. Why: the stand-ins start with `#!/usr/bin/env node`, and the machine's real PATH may hold real
+ * formatters (for example `gofmt` next to `node` in /usr/bin) that would hide a "missing program" case.
+ * Remove it with removeTempProject.
+ * @returns {string}
+ */
+export function makeNodeOnlyPathDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-kit-node-'));
+  symlinkSync(process.execPath, join(dir, 'node'));
+  return dir;
+}
+
+/**
+ * Reads the stand-in log written by writeFakeTool: one entry per run, or [] when nothing ran.
+ * @param {string} logFile
+ * @returns {Array<{ tool: string, args: string[], cwd: string }>}
+ */
+export function readFakeToolLog(logFile) {
+  let text;
+  try {
+    text = readFileSync(logFile, 'utf8');
+  } catch {
+    return [];
+  }
+  return text.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
 }

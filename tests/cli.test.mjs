@@ -51,6 +51,44 @@ test('a different approval code writes nothing and exits 1', async () => {
 
 test('apply without an approval code exits 2', async () => assert.equal((await run(['apply', bpPath], process.cwd())).code, 2));
 test('status prints JSON', async () => { const dir = makeTempProject({}); JSON.parse((await run(['status', '--project', dir], dir)).out); removeTempProject(dir); });
+
+test('scan prints the scan report as JSON and exits 0', async () => {
+  const dir = makeTempProject({
+    'package.json': JSON.stringify({ devDependencies: { prettier: '3' } }), 'src/index.js': '', 'README.md': '# app\n',
+    '.env': 'SECRET=fake-cli-secret', 'id_rsa': 'fake-cli-key',
+  });
+  try {
+    const r = await run(['scan', '--project', dir], dir);
+    assert.equal(r.code, 0, r.err);
+    const report = JSON.parse(r.out);
+    assert.deepEqual(Object.keys(report), ['projectDir', 'tooling', 'tree', 'docs', 'git', 'candidates', 'candidatesTruncated']);
+    assert.equal(report.projectDir, dir);
+    assert.deepEqual(report.tooling.formatters, ['prettier']);
+    assert.deepEqual(report.tree, ['src/']);
+    assert.deepEqual(report.docs, ['README.md']);
+    assert.deepEqual(report.candidates, ['package.json', 'src/index.js', 'README.md']);
+    assert.equal(report.candidatesTruncated, false);
+    // The real git runs here; the temp folder may or may not sit inside a repository, so only the shape is checked.
+    assert.ok(report.git.head === null || typeof report.git.head === 'string');
+    assert.ok(Array.isArray(report.git.recentSubjects));
+    for (const secret of ['fake-cli-secret', 'fake-cli-key', '".env"', 'id_rsa']) assert.ok(!r.out.includes(secret), secret);
+  } finally {
+    removeTempProject(dir);
+  }
+});
+
+test('scan with a positional argument is a usage error (exit 2)', async () => {
+  const dir = makeTempProject({});
+  try {
+    const r = await run(['scan', 'extra', '--project', dir], dir);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /scan takes no positional arguments\./);
+    assert.match(r.err, /kit\.mjs scan \[--project <dir>\]/);
+    assert.equal(r.out, '');
+  } finally {
+    removeTempProject(dir);
+  }
+});
 test('an unknown command exits 2', async () => assert.equal((await run(['oops'], process.cwd())).code, 2));
 
 test('a missing or non-JSON blueprint exits 2', async () => {
@@ -94,6 +132,21 @@ test('validate --json parses and contains a FILE_MISSING issue', async () => {
   assert.equal(r.code, 1);
   const issues = JSON.parse(r.out);
   assert.ok(issues.some((/** @type {{ code: string }} */ i) => i.code === 'FILE_MISSING'));
+  removeTempProject(dir);
+});
+
+test('validate checks hooks against the recipes: a hand-changed hook prompt is a warning, so the exit code stays 0', async () => {
+  const dir = makeTempProject({});
+  const p = await run(['plan', bpPath], dir);
+  assert.equal((await run(['apply', bpPath, '--approved', digestOf(p.out)], dir)).code, 0);
+  const rel = '.claude/agents/feature-reviewer.md';
+  const text = readFileSync(join(dir, rel), 'utf8');
+  assert.ok(text.includes('one rework round only'));
+  writeFileSync(join(dir, rel), text.replace('one rework round only', 'no rework limit'), 'utf8');
+  const r = await run(['validate', '--json'], dir);
+  assert.equal(r.code, 0);
+  const found = JSON.parse(r.out).filter((/** @type {{ code: string }} */ i) => i.code === 'HOOK_NOT_FROM_RECIPE');
+  assert.deepEqual(found.map((/** @type {{ level: string, path: string }} */ i) => [i.level, i.path]), [['warning', rel]]);
   removeTempProject(dir);
 });
 
@@ -151,7 +204,7 @@ test('I2: kit.mjs run through a symlinked plugin folder still runs (no silent ex
 test('M14: a --project folder that does not exist exits 2 for every command, and apply creates nothing', async () => {
   const base = makeTempProject({});
   const missing = join(base, 'no-such-project');
-  for (const args of [['status'], ['validate'], ['plan', bpPath], ['apply', bpPath, '--approved', 'abc']]) {
+  for (const args of [['status'], ['scan'], ['validate'], ['plan', bpPath], ['apply', bpPath, '--approved', 'abc']]) {
     const r = await run([...args, '--project', missing], base);
     assert.equal(r.code, 2, args[0]);
     assert.match(r.err, /The project directory does not exist or is not a directory/, args[0]);

@@ -4,10 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderHarness, renderSettingsAdditions, renderFlowSection } from '../scripts/lib/render.mjs';
+import { renderHarness, renderSettingsAdditions, renderFlowSection, renderConventionsBody } from '../scripts/lib/render.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { parseFrontmatter } from '../scripts/lib/frontmatter.mjs';
 import { ENV_DENY_RULES } from '../scripts/lib/constants.mjs';
+import { loadConventionsBlueprint, loadRecipesWithFakes } from './helpers.mjs';
 
 /** @typedef {import('../scripts/lib/types.mjs').Blueprint} Blueprint */
 
@@ -91,4 +92,112 @@ test('entry-scoped hooks go into the entry skill frontmatter, and hooks of the s
   const entry = parseFrontmatter(f['.claude/skills/feature/SKILL.md'].content).data;
   assert.equal(entry.hooks.Stop.length, 1);
   assert.equal(parseFrontmatter(f['.claude/agents/feature-reviewer.md'].content).data.hooks.Stop.length, 2);
+});
+
+// --- Shared harness hook scripts (phase 2) ---
+
+test('each command recipe used by hooks renders its script once, after env-guard and before the playbooks, in first-use order', () => {
+  const fakes = loadRecipesWithFakes();
+  const b = loadBp();
+  b.hooks = [
+    { recipe: 'fake-lint', scope: 'role:reviewer', params: { linter: ['eslint'] } },
+    { recipe: 'output-check', scope: 'entry', params: { checklist: ['item'] } },
+    { recipe: 'fake-format', scope: 'entry', params: { formatter: ['prettier'] } },
+    { recipe: 'fake-lint', scope: 'entry', params: { linter: ['eslint'] } },
+    { recipe: 'fake-format', scope: 'role:implementer', params: { formatter: ['prettier'] } },
+  ];
+  const out = renderHarness(b, fakes);
+  const scripts = out.filter((f) => f.kind === 'hook-script');
+  assert.deepEqual(scripts.map((f) => f.path), [
+    '.claude/hooks/harness-kit/env-guard.mjs', '.claude/hooks/harness-kit/fake-lint.mjs', '.claude/hooks/harness-kit/fake-format.mjs',
+  ]);
+  assert.ok(scripts.every((f) => f.owner === 'project'));
+  assert.equal(scripts[1].content, fakes.get('fake-lint')?.scriptSource);
+  assert.equal(scripts[2].content, fakes.get('fake-format')?.scriptSource);
+  assert.deepEqual(out.slice(0, 4).map((f) => f.kind), ['hook-script', 'hook-script', 'hook-script', 'playbook']);
+  // Both hooks of one recipe point at the one shared script.
+  const entryHooks = /** @type {{ PostToolUse: Array<{ hooks: Array<{ args: string[] }> }> }} */ (
+    parseFrontmatter(out.find((f) => f.kind === 'entry')?.content ?? '').data.hooks);
+  assert.deepEqual(entryHooks.PostToolUse.map((g) => g.hooks[0].args[0]), [
+    '${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/fake-format.mjs', '${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/fake-lint.mjs',
+  ]);
+  // Without protection the harness scripts still render, and only they do.
+  b.projectBaseline.envProtection = false;
+  assert.deepEqual(renderHarness(b, fakes).filter((f) => f.kind === 'hook-script').map((f) => f.path), [
+    '.claude/hooks/harness-kit/fake-lint.mjs', '.claude/hooks/harness-kit/fake-format.mjs',
+  ]);
+});
+
+test('a command recipe without its script source makes rendering throw', () => {
+  const fakes = loadRecipesWithFakes();
+  const broken = new Map(fakes);
+  broken.set('fake-format', { ...(/** @type {import('../scripts/lib/types.mjs').Recipe} */ (fakes.get('fake-format'))), scriptSource: undefined });
+  const b = loadBp();
+  b.hooks = [{ recipe: 'fake-format', scope: 'entry', params: { formatter: ['prettier'] } }];
+  assert.throws(() => renderHarness(b, broken), /The script of the recipe 'fake-format' was not found/);
+});
+
+// --- Code conventions (phase 2) ---
+
+const CONVENTIONS_SKILL = '.claude/skills/feature-conventions/SKILL.md';
+
+test('conventions render one hidden skill after the playbooks and before the agents, owned by the harness', () => {
+  const out = renderHarness(loadConventionsBlueprint(), recipes);
+  assert.deepEqual(out.map((f) => f.kind), [
+    'hook-script', 'playbook', 'playbook', 'playbook', 'playbook', 'conventions', 'agent', 'agent', 'agent', 'agent', 'entry',
+  ]);
+  const skill = out.find((f) => f.kind === 'conventions');
+  assert.equal(skill?.path, CONVENTIONS_SKILL);
+  assert.equal(skill?.owner, 'harness');
+  // Without conventions (absent or null) nothing changes.
+  assert.ok(!renderHarness(bp, recipes).some((f) => f.kind === 'conventions'));
+  assert.ok(!renderHarness({ ...loadBp(), conventions: null }, recipes).some((f) => f.kind === 'conventions'));
+});
+
+test('the conventions skill text is exact: hidden, only-for description, CLAUDE.md precedence, rules as written', () => {
+  const skill = renderHarness(loadConventionsBlueprint(), recipes).find((f) => f.path === CONVENTIONS_SKILL);
+  assert.equal(skill?.content, [
+    '---',
+    'name: feature-conventions',
+    'description: "Code conventions for the feature harness only. Rules found in this project\'s code, each with the files it is based on."',
+    'user-invocable: false',
+    '---',
+    '',
+    '# Code conventions: feature',
+    '',
+    'Found by analyzing this project on 2026-12-09 (commit a1b2c3d). If CLAUDE.md says otherwise, CLAUDE.md takes precedence.',
+    '',
+    '## Architecture',
+    '- Routes are registered in src/server.js, and each route calls a handler from the module of its resource. (confidence: high; evidence: src/server.js, src/users.js:12-30)',
+    '- Handlers return plain objects; only src/server.js turns them into HTTP responses. (confidence: medium; evidence: src/users.js:3)',
+    '- Shared helpers live in src/lib/ and never import a resource module. (confidence: medium; evidence: src/lib/http.js, src/users.js:1)',
+    '',
+    '## Testing',
+    '- Each module has a node:test file with the same base name under tests/. (confidence: high; evidence: tests/users.test.js)',
+    '',
+  ].join('\n'));
+  const { data } = parseFrontmatter(skill?.content ?? '');
+  assert.equal(data['user-invocable'], false);
+});
+
+test('without a commit the analyzed line leaves the commit out', () => {
+  const conventions = /** @type {import('../scripts/lib/types.mjs').Conventions} */ ({ ...loadConventionsBlueprint().conventions, commit: null });
+  const body = renderConventionsBody('feature', conventions);
+  assert.ok(body.includes('\nFound by analyzing this project on 2026-12-09. If CLAUDE.md says otherwise, CLAUDE.md takes precedence.\n'), body);
+  assert.ok(!body.includes('commit'));
+});
+
+test('linked roles load the conventions skill after their playbook and are told to follow it; unlinked roles are unchanged', () => {
+  const out = Object.fromEntries(renderHarness(loadConventionsBlueprint(), recipes).map((f) => [f.path, f]));
+  for (const id of ['implementer', 'tester', 'reviewer']) {
+    const { data, body } = parseFrontmatter(out[`.claude/agents/feature-${id}.md`].content);
+    assert.deepEqual(data.skills, [`feature-${id}-playbook`, 'feature-conventions'], id);
+    assert.ok(body.endsWith(`## Procedure\nBefore you start, follow the procedure and checklist in the \`feature-${id}-playbook\` skill, and in your final report state for each checklist item whether it is done. Also follow the code conventions in the \`feature-conventions\` skill whenever you write or review code.\n`), id);
+  }
+  // The planner is not linked: its file is byte-identical to the one rendered without conventions.
+  const planner = '.claude/agents/feature-planner.md';
+  assert.equal(out[planner].content, byPath[planner].content);
+  assert.deepEqual(parseFrontmatter(out[planner].content).data.skills, ['feature-planner-playbook']);
+  // The reviewer keeps its Stop hook next to the extra skill.
+  assert.ok(parseFrontmatter(out['.claude/agents/feature-reviewer.md'].content).data.hooks.Stop);
 });

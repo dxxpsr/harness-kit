@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "name": "feature",
+  "kind": "execution",
+  "language": "en",
+  "goal": {
+    "request": "I want a team that takes a feature request from planning through implementation, tests and code review, instead of doing every step myself",
+    "summary": "A feature development harness that takes a feature request and performs planning, implementation, testing, and review in order"
+  },
+  "workDir": "work/feature",
+  "roles": [
+    {
+      "id": "planner",
+      "title": "Planner",
+      "description": "Reads the feature request and the related code and writes an implementation plan. Use it when a new feature needs a plan before coding.",
+      "responsibility": "Writing the implementation plan (plan.md)",
+      "tools": ["Read", "Grep", "Glob", "Write"],
+      "body": "# Planner\n\nRead the request and the code it touches, and write a plan that covers the affected files, the approach, the acceptance criteria, and the test plan.\n\n## Principles\n- Do not change any code.\n- Leave the result as a single file, plan.md.\n",
+      "playbook": {
+        "description": "Procedure for planning a feature. Follow it when the planner receives a feature request and writes the plan.",
+        "body": "# Planning Procedure\n\n1. Restate the request as one goal sentence.\n2. Find the files and functions the feature touches.\n3. Write the approach, the acceptance criteria, and the test plan in plan.md.\n"
+      }
+    },
+    {
+      "id": "implementer",
+      "title": "Implementer",
+      "description": "Implements the feature in the codebase following the plan. Use it to write the code once the plan is ready.",
+      "responsibility": "Implementing the plan and summarizing the changes (changes.md)",
+      "tools": ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+      "body": "# Implementer\n\nRead the plan, change the code to meet every acceptance criterion, and list what changed and why.\n\n## Principles\n- Follow the existing code style of each file you change.\n- Leave the summary as a single file, changes.md.\n",
+      "playbook": {
+        "description": "Procedure for implementing a planned feature. Follow it when the implementer receives the plan and changes the code.",
+        "body": "# Implementation Procedure\n\n1. Read plan.md.\n2. Make the code changes step by step and run the build or quick checks.\n3. List the changed files and the reason for each in changes.md.\n"
+      }
+    },
+    {
+      "id": "tester",
+      "title": "Tester",
+      "description": "Writes tests for the acceptance criteria and runs the test suite. Use it after the implementation to confirm the feature works.",
+      "responsibility": "Adding tests and reporting the test results (test-report.md)",
+      "tools": ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+      "body": "# Tester\n\nWrite tests that prove each acceptance criterion, run the test suite, and report the results.\n\n## Principles\n- Change only test files.\n- Leave the result as a single file, test-report.md.\n",
+      "playbook": {
+        "description": "Procedure for testing a feature. Follow it when the tester receives the plan and the changes.",
+        "body": "# Testing Procedure\n\n1. Read plan.md and changes.md.\n2. Add a test for each acceptance criterion.\n3. Run the full test suite and record the results in test-report.md.\n"
+      }
+    },
+    {
+      "id": "reviewer",
+      "title": "Reviewer",
+      "description": "Reviews the code changes against the plan and the test results. Use it for an independent review before merging.",
+      "responsibility": "Reviewing the changes and writing the review report (review.md)",
+      "tools": ["Read", "Grep", "Glob", "Write"],
+      "body": "# Reviewer\n\nRead the plan, the changes, and the test report, review every changed file, and write the findings.\n\n## Principles\n- Do not change the code you review.\n- Leave the result as a single file, review.md.\n",
+      "playbook": {
+        "description": "Procedure for reviewing a feature change. Follow it when the reviewer receives the plan, the changes, and the test report.",
+        "body": "# Review Procedure\n\n1. Read plan.md, changes.md, and test-report.md.\n2. Review every changed file for correctness, edge cases, and security.\n3. Write the findings, ranked by severity, in review.md.\n"
+      }
+    }
+  ],
+  "flow": [
+    { "step": 1, "role": "planner", "input": "the feature request the user gave", "output": "plan.md" },
+    { "step": 2, "role": "implementer", "input": "plan.md", "output": "changes.md" },
+    { "step": 3, "role": "tester", "input": "plan.md and changes.md", "output": "test-report.md" },
+    { "step": 4, "role": "reviewer", "input": "plan.md, changes.md, and test-report.md", "output": "review.md" }
+  ],
+  "entry": {
+    "description": "Starts feature development. Given a feature request, it proceeds through planning, implementation, testing, and review in order.",
+    "argumentHint": "[feature request]",
+    "body": "# Feature Development\n\nCall the planner, implementer, tester, and reviewer in order with the given feature request.\n\n1. Pass the request to the planner to produce plan.md.\n2. Pass plan.md to the implementer to produce changes.md.\n3. Pass plan.md and changes.md to the tester to produce test-report.md.\n4. Pass all three files to the reviewer to produce review.md.\n"
+  },
+  "hooks": [
+    {
+      "recipe": "output-check",
+      "scope": "role:reviewer",
+      "params": { "checklist": ["Every changed file reviewed", "Acceptance criteria checked", "Findings ranked by severity"] }
+    }
+  ],
+  "conventions": {
+    "analyzedAt": "2026-12-09",
+    "commit": "a1b2c3d",
+    "roles": ["implementer", "tester", "reviewer"],
+    "sections": [
+      {
+        "title": "Architecture",
+        "rules": [
+          { "text": "Routes are registered in src/server.js, and each route calls a handler from the module of its resource.", "evidence": ["src/server.js", "src/users.js:12-30"], "confidence": "high" },
+          { "text": "Handlers return plain objects; only src/server.js turns them into HTTP responses.", "evidence": ["src/users.js:3"], "confidence": "medium" },
+          { "text": "Shared helpers live in src/lib/ and never import a resource module.", "evidence": ["src/lib/http.js", "src/users.js:1"], "confidence": "medium" }
+        ]
+      },
+      {
+        "title": "Testing",
+        "rules": [
+          { "text": "Each module has a node:test file with the same base name under tests/.", "evidence": ["tests/users.test.js"], "confidence": "high" }
+        ]
+      }
+    ]
+  },
+  "projectBaseline": { "envProtection": true, "envExceptions": [".env.example"] }
+}

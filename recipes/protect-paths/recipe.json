@@ -1,0 +1,15 @@
+{
+  "id": "protect-paths",
+  "title": "Protected paths",
+  "summary": "Asks before Claude writes or edits a protected path, such as a lockfile or a migration.",
+  "event": "PreToolUse",
+  "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+  "type": "command",
+  "scopes": ["role", "entry"],
+  "runtime": "node",
+  "script": "script.mjs",
+  "argFlags": { "paths": "--path" },
+  "params": {
+    "paths": { "type": "string[]", "required": true, "maxItems": 30, "itemPattern": "^(?!.*\\.\\.)(?!.*//)(?!(?:.*/)?\\.(?:/|$))[A-Za-z0-9._@+*-][A-Za-z0-9._@+*/-]{0,199}$" }
+  }
+}

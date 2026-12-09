@@ -4,9 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { validateBlueprint, agentNameOf, playbookNameOf, isSafeRelativePath } from '../scripts/lib/blueprint.mjs';
+import {
+  validateBlueprint, agentNameOf, playbookNameOf, conventionsNameOf, isSafeRelativePath, isSafeEvidence, evidenceFileOf,
+  conventionsEvidence,
+} from '../scripts/lib/blueprint.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { ENV_DENY_RULES, envExceptionRule, HOOK_EVENTS, PATHS } from '../scripts/lib/constants.mjs';
+import { loadConventionsBlueprint, loadRecipesWithFakes, NO_TOOLING } from './helpers.mjs';
 
 /** Reads the fixture fresh each time so tests do not share objects. */
 const load = () =>
@@ -31,6 +35,10 @@ test('name rules', () => {
   assert.ok(codes(validateBlueprint({ ...load(), name: 'a' }, ctx)).includes('BP_NAME_INVALID'));
   assert.ok(codes(validateBlueprint({ ...load(), name: 'a'.repeat(41) }, ctx)).includes('BP_NAME_INVALID'));
   assert.ok(codes(validateBlueprint({ ...load(), name: 'feature--x' }, ctx)).includes('BP_NAME_INVALID'));
+  // Reserved endings of generated skills: an entry skill with one would look like a hidden playbook or conventions skill.
+  assert.ok(codes(validateBlueprint({ ...load(), name: 'team-playbook' }, ctx)).includes('BP_NAME_INVALID'));
+  assert.ok(codes(validateBlueprint({ ...load(), name: 'team-conventions' }, ctx)).includes('BP_NAME_INVALID'));
+  assert.ok(!codes(validateBlueprint({ ...load(), name: 'playbook-team' }, ctx)).includes('BP_NAME_INVALID'));
 });
 
 test('kind and language value checks', () => {
@@ -73,9 +81,9 @@ test('role id format and duplicates', () => {
   assert.ok(codes(validateBlueprint(dup, ctx)).includes('BP_ROLE_ID_DUPLICATE'));
 });
 
-test('the planning kind and conventions are not supported yet', () => {
+test('the planning kind, links and sharedSkills are not supported yet (conventions are)', () => {
   assert.ok(codes(validateBlueprint({ ...load(), kind: 'planning' }, ctx)).includes('NOT_SUPPORTED_YET'));
-  assert.ok(codes(validateBlueprint({ ...load(), conventions: { rules: [] } }, ctx)).includes('NOT_SUPPORTED_YET'));
+  assert.ok(!codes(validateBlueprint({ ...load(), conventions: { rules: [] } }, ctx)).includes('NOT_SUPPORTED_YET'));
   assert.ok(codes(validateBlueprint({ ...load(), links: ['a'] }, ctx)).includes('NOT_SUPPORTED_YET'));
   assert.ok(codes(validateBlueprint({ ...load(), sharedSkills: [{}] }, ctx)).includes('NOT_SUPPORTED_YET'));
   // Empty values are allowed.
@@ -309,4 +317,196 @@ test('M8: a role that owns a flow output without Write gets BP_ROLE_CANNOT_WRITE
   const scoped = load();
   scoped.roles[3].tools = ['Read', 'Write(work/**)'];
   assert.ok(!codes(validateBlueprint(scoped, ctx)).includes('BP_ROLE_CANNOT_WRITE'));
+});
+
+// --- Detected tooling (phase 2) ---
+
+test('HOOK_PARAM_NOT_DETECTED: checked only when the tooling is given, and names what was detected', () => {
+  const fakes = { recipes: loadRecipesWithFakes() };
+  const bp = load();
+  bp.hooks.push({ recipe: 'fake-format', scope: 'role:implementer', params: { formatter: ['prettier'] } });
+  // Without tooling (e.g. a blueprint checked on its own) the check is skipped.
+  assert.deepEqual(validateBlueprint(bp, fakes).filter((i) => i.level === 'error'), []);
+  // Detected, so allowed.
+  assert.deepEqual(validateBlueprint(bp, { ...fakes, tooling: { ...NO_TOOLING, formatters: ['prettier'] } }).filter((i) => i.level === 'error'), []);
+  // Other formatters detected: the message lists them.
+  const other = validateBlueprint(bp, { ...fakes, tooling: { ...NO_TOOLING, formatters: ['biome', 'ruff'] } });
+  const hit = other.find((i) => i.code === 'HOOK_PARAM_NOT_DETECTED');
+  assert.equal(hit?.level, 'error');
+  assert.equal(hit?.path, 'hooks[1].params.formatter');
+  assert.match(hit?.message ?? '', /"prettier"/);
+  assert.match(hit?.message ?? '', /was not found in this project/);
+  assert.match(hit?.message ?? '', /Detected formatters: biome, ruff\./);
+  // Nothing detected: the message says so and suggests removing the hook.
+  const none = validateBlueprint(bp, { ...fakes, tooling: NO_TOOLING }).find((i) => i.code === 'HOOK_PARAM_NOT_DETECTED');
+  assert.match(none?.message ?? '', /No formatters were detected in this project, so remove this hook\./);
+  // Linters are looked up in their own list.
+  const lint = load();
+  lint.hooks.push({ recipe: 'fake-lint', scope: 'entry', params: { linter: ['eslint'] } });
+  assert.deepEqual(codes(validateBlueprint(lint, { ...fakes, tooling: { ...NO_TOOLING, formatters: ['eslint'] } })).filter((c) => c === 'HOOK_PARAM_NOT_DETECTED'), ['HOOK_PARAM_NOT_DETECTED']);
+  assert.ok(!codes(validateBlueprint(lint, { ...fakes, tooling: { ...NO_TOOLING, linters: ['eslint'] } })).includes('HOOK_PARAM_NOT_DETECTED'));
+});
+
+test('a value outside choices is reported once (HOOK_PARAM_CHOICE), not also as not detected', () => {
+  const ctxWithTooling = { recipes: loadRecipesWithFakes(), tooling: NO_TOOLING };
+  const bp = load();
+  bp.hooks.push({ recipe: 'fake-format', scope: 'entry', params: { formatter: ['gofmt'] } });
+  const issues = validateBlueprint(bp, ctxWithTooling).filter((i) => i.level === 'error');
+  assert.deepEqual(issues.map((i) => [i.code, i.path]), [['HOOK_PARAM_CHOICE', 'hooks[1].params.formatter[0]']]);
+  // A wrong shape is reported once too.
+  bp.hooks[1].params = { formatter: 'prettier' };
+  assert.deepEqual(codes(validateBlueprint(bp, ctxWithTooling).filter((i) => i.level === 'error')), ['HOOK_PARAM_TYPE']);
+});
+
+// --- Code conventions (phase 2) ---
+
+/** The conventions fixture as plain JSON, so a case can break any field. */
+const loadConv = () => JSON.parse(JSON.stringify(loadConventionsBlueprint()));
+/** Errors of the conventions fixture after `mutate`, as [code, path] pairs. @param {(bp: ReturnType<typeof loadConv>) => void} mutate */
+const conventionsErrors = (mutate) => {
+  const bp = loadConv();
+  mutate(bp);
+  return validateBlueprint(bp, ctx).filter((i) => i.level === 'error').map((i) => [i.code, i.path]);
+};
+const S0 = 'conventions.sections[0]';
+const R0 = `${S0}.rules[0]`;
+
+test('the conventions fixture validates with no issues at all, and null conventions count as absent', () => {
+  assert.deepEqual(validateBlueprint(loadConventionsBlueprint(), ctx), []);
+  assert.deepEqual(validateBlueprint({ ...load(), conventions: null }, ctx).filter((i) => i.level === 'error'), []);
+});
+
+test('conventions: every shape problem is BP_CONVENTIONS_INVALID with its field path', () => {
+  /** @type {Array<[string, (bp: ReturnType<typeof loadConv>) => void, string]>} */
+  const cases = [
+    ['a string', (bp) => { bp.conventions = 'yes'; }, 'conventions'],
+    ['an array', (bp) => { bp.conventions = []; }, 'conventions'],
+    ['an unpadded date', (bp) => { bp.conventions.analyzedAt = '2026-1-9'; }, 'conventions.analyzedAt'],
+    ['a date that does not exist', (bp) => { bp.conventions.analyzedAt = '2026-02-30'; }, 'conventions.analyzedAt'],
+    ['a date with a time', (bp) => { bp.conventions.analyzedAt = '2026-12-09T10:00:00Z'; }, 'conventions.analyzedAt'],
+    ['no date', (bp) => { delete bp.conventions.analyzedAt; }, 'conventions.analyzedAt'],
+    ['a commit that is not hex', (bp) => { bp.conventions.commit = 'xyz1234'; }, 'conventions.commit'],
+    ['a commit of 6 characters', (bp) => { bp.conventions.commit = 'abc123'; }, 'conventions.commit'],
+    ['a commit of 41 characters', (bp) => { bp.conventions.commit = 'a'.repeat(41); }, 'conventions.commit'],
+    ['no commit (null is required outside git)', (bp) => { delete bp.conventions.commit; }, 'conventions.commit'],
+    ['empty roles', (bp) => { bp.conventions.roles = []; }, 'conventions.roles'],
+    ['roles as a string', (bp) => { bp.conventions.roles = 'implementer'; }, 'conventions.roles'],
+    ['a duplicated role', (bp) => { bp.conventions.roles = ['tester', 'tester']; }, 'conventions.roles[1]'],
+    ['empty sections', (bp) => { bp.conventions.sections = []; }, 'conventions.sections'],
+    ['no sections', (bp) => { delete bp.conventions.sections; }, 'conventions.sections'],
+    ['a section that is not an object', (bp) => { bp.conventions.sections[1] = 'Testing'; }, 'conventions.sections[1]'],
+    ['an empty title', (bp) => { bp.conventions.sections[0].title = ' '; }, `${S0}.title`],
+    ['a multi-line title', (bp) => { bp.conventions.sections[0].title = 'Architecture\n## Injected'; }, `${S0}.title`],
+    ['empty rules', (bp) => { bp.conventions.sections[1].rules = []; }, 'conventions.sections[1].rules'],
+    ['a rule that is not an object', (bp) => { bp.conventions.sections[0].rules[1] = 'x'; }, `${S0}.rules[1]`],
+    ['an empty rule text', (bp) => { bp.conventions.sections[0].rules[0].text = ''; }, `${R0}.text`],
+    ['a multi-line rule text', (bp) => { bp.conventions.sections[0].rules[0].text = 'one\r\ntwo'; }, `${R0}.text`],
+    ['evidence as a string', (bp) => { bp.conventions.sections[0].rules[0].evidence = 'src/server.js'; }, `${R0}.evidence`],
+    ['a low confidence', (bp) => { bp.conventions.sections[0].rules[2].confidence = 'low'; }, `${S0}.rules[2].confidence`],
+    ['no confidence', (bp) => { delete bp.conventions.sections[0].rules[0].confidence; }, `${R0}.confidence`],
+  ];
+  for (const [label, mutate, path] of cases) {
+    assert.deepEqual(conventionsErrors(mutate), [['BP_CONVENTIONS_INVALID', path]], label);
+  }
+  // Both cases of hex and a full 40-character hash are fine.
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.commit = 'ABCDEF1'; }), []);
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.commit = 'f'.repeat(40); }), []);
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.commit = null; }), []);
+});
+
+test('conventions: a role id that is not in roles is BP_CONVENTIONS_ROLE_UNKNOWN', () => {
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.roles = ['implementer', 'ghost', 7]; }), [
+    ['BP_CONVENTIONS_ROLE_UNKNOWN', 'conventions.roles[1]'], ['BP_CONVENTIONS_ROLE_UNKNOWN', 'conventions.roles[2]'],
+  ]);
+  const hit = validateBlueprint({ ...loadConv(), conventions: { ...loadConv().conventions, roles: ['ghost'] } }, ctx)
+    .find((i) => i.code === 'BP_CONVENTIONS_ROLE_UNKNOWN');
+  assert.match(hit?.message ?? '', /"ghost" in conventions\.roles is not in roles/);
+});
+
+test('conventions: a rule without evidence is BP_CONVENTIONS_NO_EVIDENCE', () => {
+  for (const evidence of [[], undefined, null]) {
+    const errors = conventionsErrors((bp) => { bp.conventions.sections[0].rules[1].evidence = evidence; });
+    assert.deepEqual(errors, [['BP_CONVENTIONS_NO_EVIDENCE', `${S0}.rules[1].evidence`]], JSON.stringify(evidence));
+  }
+  const bp = loadConv();
+  bp.conventions.sections[0].rules[0].evidence = [];
+  const hit = validateBlueprint(bp, ctx).find((i) => i.code === 'BP_CONVENTIONS_NO_EVIDENCE');
+  assert.match(hit?.message ?? '', /must name the project files it is based on/);
+});
+
+test('conventions evidence: line suffixes are allowed, unsafe paths are BP_CONVENTIONS_EVIDENCE_UNSAFE', () => {
+  for (const ok of ['src/a.js', 'src/a.js:12', 'src/a.js:12-30', 'src/a.js:7-7', 'Makefile', 'docs/a b.md:3']) {
+    assert.deepEqual(conventionsErrors((bp) => { bp.conventions.sections[0].rules[0].evidence = ['src/server.js', ok]; }), [], ok);
+  }
+  for (const bad of ['src/a.js:', '../a.js', 'src/../../a.js', '/etc/hosts', 'C:/a.js', 'src\\a.js', 'src/a.js:30-12',
+    'src/a.js:0', 'src/a.js:x', 'src/a.js:1:2', 'src/', '', 'src/a.js\nb', 12]) {
+    const errors = conventionsErrors((bp) => { bp.conventions.sections[0].rules[0].evidence = ['src/server.js', bad]; });
+    assert.deepEqual(errors, [['BP_CONVENTIONS_EVIDENCE_UNSAFE', `${R0}.evidence[1]`]], JSON.stringify(bad));
+  }
+});
+
+test('conventions evidence: a secret file (same patterns as the scan) is BP_CONVENTIONS_EVIDENCE_SECRET', () => {
+  for (const secret of ['.env', 'config/.env.local', 'keys/server.pem', '.env:3', 'config/secrets/token.txt', 'id_rsa']) {
+    const errors = conventionsErrors((bp) => { bp.conventions.sections[0].rules[2].evidence = [secret]; });
+    assert.deepEqual(errors, [['BP_CONVENTIONS_EVIDENCE_SECRET', `${S0}.rules[2].evidence[0]`]], secret);
+  }
+  const bp = loadConv();
+  bp.conventions.sections[0].rules[0].evidence = ['.env'];
+  const hit = validateBlueprint(bp, ctx).find((i) => i.code === 'BP_CONVENTIONS_EVIDENCE_SECRET');
+  assert.match(hit?.message ?? '', /'\.env' is a secret file/);
+  // The scan never lists .env.example either, so it cannot ground a rule; a file merely named like env stays allowed.
+  assert.deepEqual(conventionsErrors((b) => { b.conventions.sections[0].rules[0].evidence = ['.env.example']; }), [
+    ['BP_CONVENTIONS_EVIDENCE_SECRET', `${R0}.evidence[0]`],
+  ]);
+  assert.deepEqual(conventionsErrors((b) => { b.conventions.sections[0].rules[0].evidence = ['src/env.js', 'docs/keys.md']; }), []);
+});
+
+test('conventions: dynamic-context commands in a title, a rule text or evidence are BP_DYNAMIC_COMMAND', () => {
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.sections[0].title = 'Run !`date` first'; }), [['BP_DYNAMIC_COMMAND', `${S0}.title`]]);
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.sections[1].rules[0].text = 'Tests: ```! npm test'; }), [
+    ['BP_DYNAMIC_COMMAND', 'conventions.sections[1].rules[0].text'],
+  ]);
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.sections[0].rules[0].evidence = ['src/a!`id`.js']; }), [
+    ['BP_DYNAMIC_COMMAND', `${R0}.evidence[0]`],
+  ]);
+  // Plain code spans in a rule stay allowed.
+  assert.deepEqual(conventionsErrors((bp) => { bp.conventions.sections[0].rules[0].text = 'Use `async` handlers!'; }), []);
+});
+
+test('conventions: <name>-conventions over 40 characters is BP_CONVENTIONS_NAME_TOO_LONG', () => {
+  const long = loadConv();
+  long.name = 'a'.repeat(29);
+  const hit = validateBlueprint(long, ctx).find((i) => i.code === 'BP_CONVENTIONS_NAME_TOO_LONG');
+  assert.equal(hit?.level, 'error');
+  assert.equal(hit?.path, 'name');
+  assert.match(hit?.message ?? '', /\(41 characters\) exceeds 40 characters/);
+  // Exactly 40 characters passes; without conventions the length does not matter.
+  const edge = loadConv();
+  edge.name = 'a'.repeat(28);
+  assert.ok(!codes(validateBlueprint(edge, ctx)).includes('BP_CONVENTIONS_NAME_TOO_LONG'));
+  const none = { ...long, conventions: undefined };
+  assert.ok(!codes(validateBlueprint(none, ctx)).includes('BP_CONVENTIONS_NAME_TOO_LONG'));
+});
+
+test('conventions helpers: skill name, evidence file part, and evidence listing that never throws', () => {
+  assert.equal(conventionsNameOf('feature'), 'feature-conventions');
+  assert.equal(evidenceFileOf('src/users.js:12-30'), 'src/users.js');
+  assert.equal(evidenceFileOf('src/users.js:12'), 'src/users.js');
+  assert.equal(evidenceFileOf('src/users.js'), 'src/users.js');
+  assert.equal(evidenceFileOf('src/a.js:'), 'src/a.js:');
+  assert.equal(isSafeEvidence('src/a.js:12-30'), true);
+  assert.equal(isSafeEvidence('src/a.js:'), false);
+  assert.deepEqual(conventionsEvidence(loadConventionsBlueprint().conventions).map((e) => [e.path, e.file]), [
+    ['conventions.sections[0].rules[0].evidence[0]', 'src/server.js'],
+    ['conventions.sections[0].rules[0].evidence[1]', 'src/users.js'],
+    ['conventions.sections[0].rules[1].evidence[0]', 'src/users.js'],
+    ['conventions.sections[0].rules[2].evidence[0]', 'src/lib/http.js'],
+    ['conventions.sections[0].rules[2].evidence[1]', 'src/users.js'],
+    ['conventions.sections[1].rules[0].evidence[0]', 'tests/users.test.js'],
+  ]);
+  // Malformed data (as an edited install record might hold) is skipped, and unsafe items are dropped.
+  for (const junk of [undefined, null, 'x', [], {}, { sections: 'x' }, { sections: [null, { rules: 'x' }, { rules: [null, { evidence: 'a' }] }] }]) {
+    assert.deepEqual(conventionsEvidence(junk), [], JSON.stringify(junk));
+  }
+  assert.deepEqual(conventionsEvidence({ sections: [{ rules: [{ evidence: ['../x', 'ok.js', 3] }] }] }).map((e) => e.file), ['ok.js']);
 });

@@ -1,5 +1,5 @@
 // @ts-check
-// harness-kit CLI: status / plan / apply / validate.
+// harness-kit CLI: status / scan / plan / apply / validate.
 // Why: the /harness-kit:new skill drives these commands from Bash. `apply` recomputes the plan and compares the approval
 // code, which is what guarantees the user approved exactly what gets written.
 import { readFileSync, realpathSync, statSync } from 'node:fs';
@@ -8,11 +8,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { collectStatus } from './lib/status.mjs';
+import { collectScan } from './lib/scan.mjs';
 import { computePlan } from './lib/plan.mjs';
 import { formatPreview, formatIssues } from './lib/preview.mjs';
 import { applyPlan } from './lib/apply.mjs';
 import { validateProject } from './lib/validate.mjs';
 import { loadRecipes } from './lib/recipes.mjs';
+import { defaultIo } from './lib/fsutil.mjs';
 
 /** @typedef {import('./lib/types.mjs').Issue} Issue */
 /** @typedef {import('./lib/types.mjs').ApplyResult} ApplyResult */
@@ -23,12 +25,13 @@ const PLUGIN_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const USAGE = [
   'Usage:',
   '  kit.mjs status [--project <dir>]',
+  '  kit.mjs scan [--project <dir>]',
   '  kit.mjs plan <blueprint.json> [--project <dir>] [--json]',
   '  kit.mjs apply <blueprint.json> --approved <approval-code> [--project <dir>]',
   '  kit.mjs validate [--project <dir>] [--json]',
 ].join('\n');
 
-const COMMANDS = ['status', 'plan', 'apply', 'validate'];
+const COMMANDS = ['status', 'scan', 'plan', 'apply', 'validate'];
 
 // Printed when a rollback could not restore everything. SKILL.md tells Claude to relay it verbatim and stop.
 export const ROLLBACK_INCOMPLETE = 'WARNING: Rollback incomplete. Some files may not have been restored to their state before the install. Check these by hand:';
@@ -158,9 +161,17 @@ async function run(argv, env) {
     return 0;
   }
 
+  if (command === 'scan') {
+    if (blueprintArg) throw new UsageError('scan takes no positional arguments.');
+    env.out(JSON.stringify(collectScan(projectDir), null, 2));
+    return 0;
+  }
+
   if (command === 'validate') {
     if (blueprintArg) throw new UsageError('validate takes no positional arguments.');
-    const issues = validateProject(projectDir);
+    // With the recipes, hooks in harness files that match no vetted recipe are reported too.
+    const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
+    const issues = validateProject(projectDir, defaultIo, { recipes });
     if (json) env.out(JSON.stringify(issues, null, 2));
     else env.out(issues.length === 0 ? 'No problems found.' : formatIssues(issues));
     return issues.some((i) => i.level === 'error') ? 1 : 0;

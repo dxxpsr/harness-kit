@@ -4,11 +4,14 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { PATHS } from './constants.mjs';
-import { agentNameOf, playbookNameOf, validateBlueprint } from './blueprint.mjs';
-import { renderHarness, renderSettingsAdditions } from './render.mjs';
+import { agentNameOf, conventionsEvidence, conventionsNameOf, playbookNameOf, validateBlueprint } from './blueprint.mjs';
+import { commandRecipesOf, renderHarness, renderSettingsAdditions } from './render.mjs';
 import { buildHarnessRecord, buildProjectRecord, harnessRecordPath, ownedPaths, readRecords } from './records.mjs';
+import { hookScriptPath } from './recipes.mjs';
+import { detectTooling } from './tooling.mjs';
 import {
-  commandNameOf, defaultIo, hashContent, listAgentPaths, listCommandFiles, listSkillPaths, normalizeEol, readTextOrNull,
+  commandNameOf, defaultIo, hashContent, isProjectFile, listAgentPaths, listCommandFiles, listSkillPaths, normalizeEol,
+  readTextOrNull,
 } from './fsutil.mjs';
 import { validateFiles } from './validate.mjs';
 import { mergeSettings, readEnvProtection, SettingsParseError } from './settings.mjs';
@@ -25,6 +28,8 @@ import { parseFrontmatter } from './frontmatter.mjs';
 const SKILL_PATH = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/;
 const DIGEST_LENGTH = 12;
 const COMMANDS_DIR = '.claude/commands';
+const ENV_GUARD_SCRIPT = hookScriptPath('env-guard');
+const UNRECORDED_SCRIPT_REASON = 'This hook script already exists but was not installed by harness-kit. Move it away or remove it, then run plan again.';
 
 /**
  * The frontmatter `name` of a file, or null when it has none or cannot be parsed (malformed user files get their own warnings).
@@ -88,13 +93,24 @@ export function computePlan(projectDir, bpInput, deps) {
   const { recipes } = deps;
 
   // 1. A broken blueprint is not rendered at all (rendering unvalidated data could throw or produce unsafe paths).
-  const bpIssues = validateBlueprint(bpInput, { recipes });
+  // The tooling lets the check reject a formatter or linter hook for a tool this project does not use.
+  const bpIssues = validateBlueprint(bpInput, { recipes, tooling: detectTooling(projectDir, io) });
   if (bpIssues.some((i) => i.level === 'error')) {
     return { ok: false, entries: [], settings: null, issues: bpIssues, digest: '', protectionInstalled: false };
   }
   const bp = /** @type {Blueprint} */ (bpInput);
   /** @type {Issue[]} */
   const issues = [...bpIssues];
+
+  // 1b. Every conventions rule must rest on files that really exist: evidence the project does not have means the
+  // analysis could not ground that rule in the code, so it must not reach the agents as a rule.
+  for (const ev of conventionsEvidence(bp.conventions)) {
+    if (isProjectFile(projectDir, ev.file, io)) continue;
+    issues.push({
+      level: 'error', code: 'CONVENTIONS_EVIDENCE_MISSING', path: ev.path,
+      message: `The evidence file ${ev.file} does not exist in this project, so this rule cannot be grounded in the code. Fix the path or remove the rule.`,
+    });
+  }
 
   const rendered = renderHarness(bp, recipes);
   const additions = renderSettingsAdditions(bp, recipes);
@@ -119,10 +135,14 @@ export function computePlan(projectDir, bpInput, deps) {
       entries.push({ ...f, status: 'conflict', reason: 'This file already exists. Change the harness name or role id.' });
       continue;
     }
-    // Shared protection file: only overwrite when the user never edited it (disk hash equals the recorded baseline).
+    // Shared project file: only overwrite when the user never edited it (disk hash equals the recorded baseline).
     const recorded = recs.project?.files.find((r) => r.path === f.path);
     if (recorded && hashContent(disk) === recorded.sha256) {
       entries.push({ ...f, status: 'update' });
+    } else if (!recorded && f.kind === 'hook-script' && f.path !== ENV_GUARD_SCRIPT) {
+      // A harness hook script path holding a file harness-kit never installed: skipping it would make the new hooks run
+      // that unknown file without the user ever seeing it in the preview, so the install stops until the user moves it.
+      entries.push({ ...f, status: 'conflict', reason: UNRECORDED_SCRIPT_REASON });
     } else {
       entries.push({ ...f, status: 'skip' });
       issues.push({
@@ -135,7 +155,11 @@ export function computePlan(projectDir, bpInput, deps) {
   // 2. Record files. A skipped shared file must not get a new hash in the project record.
   const writtenRendered = entries.filter((e) => e.status !== 'skip' && e.status !== 'conflict');
   const harnessRecordFile = buildHarnessRecord(bp, rendered, { now: deps.now, kitVersion: deps.kitVersion });
-  const projectRecordFile = buildProjectRecord(recs.project, writtenRendered, additions, { kitVersion: deps.kitVersion });
+  // Every harness hook script counts as used by this harness, even a skipped one: its hooks still run the file on disk.
+  const scriptPaths = commandRecipesOf(bp, recipes).map((r) => hookScriptPath(r.id));
+  const projectRecordFile = buildProjectRecord(recs.project, writtenRendered, additions, {
+    kitVersion: deps.kitVersion, harness: bp.name, scriptPaths,
+  });
   /** @type {Array<[RenderedFile, 'harness' | 'project']>} */
   const recordFiles = [
     [{ path: harnessRecordPath(bp.name), kind: 'record', owner: 'harness', content: recordText(harnessRecordFile) }, 'harness'],
@@ -167,7 +191,10 @@ export function computePlan(projectDir, bpInput, deps) {
   // Claude Code finds agents and skills by their frontmatter `name`, so a file under a different file name still collides.
   const renderedPaths = new Set(rendered.map((f) => f.path));
   const agentNames = new Set(bp.roles.map((r) => agentNameOf(bp.name, r.id)));
-  const generatedSkillNames = new Set([bp.name, ...[...agentNames].map(playbookNameOf)]);
+  const conventionsName = bp.conventions ? conventionsNameOf(bp.name) : null;
+  const generatedSkillNames = new Set([bp.name, ...[...agentNames].map(playbookNameOf), ...(conventionsName ? [conventionsName] : [])]);
+  // Only agent and playbook names change with the role id; the entry and the conventions skill take the harness name.
+  const renameHint = (/** @type {string} */ name) => (name === bp.name || name === conventionsName ? 'the harness name' : 'the harness name or the role id');
   /** @type {Array<{ dir: string, display: (rel: string) => string, where: string }>} */
   const commandDirs = [
     { dir: path.join(projectDir, COMMANDS_DIR), display: (rel) => `${COMMANDS_DIR}/${rel}`, where: 'project' },
@@ -179,7 +206,7 @@ export function computePlan(projectDir, bpInput, deps) {
       if (!generatedSkillNames.has(name)) continue;
       issues.push({
         level: 'error', code: 'NAME_COLLISION', path: display(rel),
-        message: `The ${where} command ${display(rel)} defines /${name}, and this harness would install a skill with the same name, which replaces that command. Change the harness name${name === bp.name ? '' : ' or the role id'}.`,
+        message: `The ${where} command ${display(rel)} defines /${name}, and this harness would install a skill with the same name, which replaces that command. Change ${renameHint(name)}.`,
       });
     }
   }
@@ -195,7 +222,7 @@ export function computePlan(projectDir, bpInput, deps) {
       if (name === null || !names.has(name)) continue;
       issues.push({
         level: 'error', code: 'NAME_COLLISION', path: rel,
-        message: `The ${kind} file ${rel} is already named '${name}', the same name as a ${kind} this harness would install. Change the harness name or the role id.`,
+        message: `The ${kind} file ${rel} is already named '${name}', the same name as a ${kind} this harness would install. Change ${renameHint(name)}.`,
       });
     }
   }
@@ -206,7 +233,8 @@ export function computePlan(projectDir, bpInput, deps) {
     if (renderedPaths.has(rel)) return true;
     try { return io.existsSync(path.join(projectDir, rel)); } catch { return false; }
   };
-  const ctx = { skillNames: /** @type {Set<string>} */ (skillNames), fileExists };
+  // The recipes let the check reject a rendered hook that was not built from one (onDisk is unset: here that is an error).
+  const ctx = { skillNames: /** @type {Set<string>} */ (skillNames), fileExists, recipes };
   issues.push(...validateFiles(rendered.map((f) => ({ path: f.path, content: f.content, owned: true })), ctx));
 
   /** @type {Array<{ path: string, content: string, owned: boolean }>} */

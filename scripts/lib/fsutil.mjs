@@ -79,6 +79,20 @@ function isFile(abs, io) {
 }
 
 /**
+ * Whether a project-relative path names an existing file. A path that escapes the project, a folder, or any failure
+ * gives false. It only looks the path up; the file is never opened.
+ * @param {string} projectDir
+ * @param {string} rel
+ * @param {Io} [io]
+ * @returns {boolean}
+ */
+export function isProjectFile(projectDir, rel, io = defaultIo) {
+  let abs;
+  try { abs = resolveInProject(projectDir, rel); } catch { return false; }
+  return isFile(abs, io);
+}
+
+/**
  * Lists `.claude/agents/*.md` as relative POSIX paths (sorted).
  * @param {string} projectDir
  * @param {Io} [io]

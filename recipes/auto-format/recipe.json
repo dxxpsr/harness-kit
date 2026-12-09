@@ -1,0 +1,15 @@
+{
+  "id": "auto-format",
+  "title": "Auto-format",
+  "summary": "Right after a file is written or edited, formats it with the project's own formatter.",
+  "event": "PostToolUse",
+  "matcher": "Write|Edit|MultiEdit",
+  "type": "command",
+  "scopes": ["role", "entry"],
+  "runtime": "node",
+  "script": "script.mjs",
+  "argFlags": { "formatter": "--formatter" },
+  "params": {
+    "formatter": { "type": "string[]", "required": true, "maxItems": 1, "choices": ["prettier", "biome", "black", "ruff", "gofmt", "rustfmt"], "detected": "formatters" }
+  }
+}

@@ -19,6 +19,9 @@ const PROJECT_DIR_PLACEHOLDER = '${CLAUDE_PROJECT_DIR}';
 
 const RECIPE_TYPES = ['command', 'prompt'];
 const RECIPE_SCOPES = ['project', 'entry', 'role'];
+// Tooling lists a parameter can be tied to with `detected` (keys of the Tooling object from detectTooling).
+// Why: a formatter or linter hook may only run a tool the project really uses, so the blueprint check needs to know which list to look in.
+export const DETECTED_KINDS = ['formatters', 'linters'];
 
 /**
  * @param {unknown} v
@@ -58,6 +61,14 @@ function parseRecipe(id, raw) {
     }
     if (p.itemPattern !== undefined) {
       try { new RegExp(String(p.itemPattern)); } catch { return fail(`itemPattern of the parameter '${name}' is not a valid regular expression`); }
+    }
+    // An empty or malformed choice list would make every value invalid (or let anything through), so it is a recipe bug.
+    if (p.choices !== undefined
+      && (!Array.isArray(p.choices) || p.choices.length === 0 || !p.choices.every((c) => typeof c === 'string' && c !== ''))) {
+      return fail(`choices of the parameter '${name}' must be a non-empty array of non-empty strings`);
+    }
+    if (p.detected !== undefined && (typeof p.detected !== 'string' || !DETECTED_KINDS.includes(p.detected))) {
+      return fail(`detected of the parameter '${name}' must be one of ${DETECTED_KINDS.join(', ')}`);
     }
   }
   if (raw.type === 'prompt' && (typeof raw.prompt !== 'string' || raw.prompt === '')) return fail('a prompt-type recipe requires prompt');
@@ -103,7 +114,9 @@ export function loadRecipes(recipesDir) {
 }
 
 /**
- * Validates recipe parameters. Collects missing required values, type errors (not a string array, too many items), and item-format errors.
+ * Validates recipe parameters. Collects missing required values, type errors (not a string array, too many items),
+ * item-format errors, and items outside the allowed choices.
+ * Whether a `detected` value exists in the project is not checked here: that needs the project's tooling (see validateBlueprint).
  * @param {Recipe} recipe
  * @param {Record<string, unknown>} params
  * @returns {Issue[]}
@@ -138,6 +151,14 @@ export function validateHookParams(recipe, params) {
       value.forEach((item, i) => {
         if (!re.test(item)) {
           issues.push({ level: 'error', code: 'HOOK_PARAM_PATTERN', message: `The item ${JSON.stringify(item)} in '${name}' has a disallowed format (rule: ${def.itemPattern})`, path: `${path}[${i}]` });
+        }
+      });
+    }
+    const choices = def.choices;
+    if (choices !== undefined) {
+      value.forEach((item, i) => {
+        if (!choices.includes(item)) {
+          issues.push({ level: 'error', code: 'HOOK_PARAM_CHOICE', message: `The item ${JSON.stringify(item)} in '${name}' is not one of the allowed values: ${choices.join(', ')}`, path: `${path}[${i}]` });
         }
       });
     }

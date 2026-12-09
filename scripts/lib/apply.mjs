@@ -12,9 +12,9 @@ import { validateProject } from './validate.mjs';
 /** @typedef {import('./types.mjs').PlanResult} PlanResult */
 /** @typedef {import('./types.mjs').ApplyResult} ApplyResult */
 
-// Write order. Why: scripts and playbooks come first and records/settings last, so a half-finished install never
-// has a record or hook registration that points at a file that was not written yet.
-const KIND_ORDER = ['hook-script', 'playbook', 'agent', 'entry', 'record'];
+// Write order. Why: scripts and the skills agents load (playbooks, conventions) come first and records/settings last,
+// so a half-finished install never has a record, agent or hook registration that points at a file not written yet.
+const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'agent', 'entry', 'record'];
 
 
 /**
