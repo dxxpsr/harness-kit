@@ -47,7 +47,8 @@ test('a broken record becomes a RECORD_PARSE error issue and does not throw', ()
 test('malformed records (missing name, schemaVersion mismatch) also give RECORD_PARSE', () => {
   const dir = makeTempProject({
     '.claude/harness-kit/a.json': JSON.stringify({ schemaVersion: 1, files: [] }),
-    '.claude/harness-kit/b.json': JSON.stringify({ schemaVersion: 2, name: 'b', files: [] }),
+    // A version this kit does not know and that is not newer (a newer one is RECORD_TOO_NEW, tested below).
+    '.claude/harness-kit/b.json': JSON.stringify({ schemaVersion: 0, name: 'b', files: [] }),
     '.claude/harness-kit/_project.json': '[]',
   });
   try {
@@ -173,6 +174,95 @@ test('readRecords: a project record with a malformed scriptUsers is RECORD_PARSE
       const r = readRecords(dir);
       assert.deepEqual(r.issues, []);
       assert.deepEqual(r.project?.scriptUsers, good.scriptUsers);
+    } finally { removeTempProject(dir); }
+  }
+});
+
+// --- Phase 4: record versions and edits ---
+
+test('a record newer than this kit is RECORD_TOO_NEW (update the plugin), not a format mismatch; migrateRecord is the identity for version 1', async () => {
+  const { migrateRecord } = await import('../scripts/lib/records.mjs');
+  const rec = buildHarnessRecord(bp, files, meta);
+  const dir = makeTempProject({
+    [harnessRecordPath('feature')]: JSON.stringify({ ...rec, schemaVersion: 2 }),
+    '.claude/harness-kit/_project.json': JSON.stringify({ schemaVersion: 5, kitVersion: '9.0.0', envProtection: {}, files: [] }),
+  });
+  try {
+    const r = readRecords(dir);
+    assert.deepEqual(r.issues.map((i) => [i.code, i.level, i.path]), [
+      ['RECORD_TOO_NEW', 'error', '.claude/harness-kit/_project.json'],
+      ['RECORD_TOO_NEW', 'error', harnessRecordPath('feature')],
+    ]);
+    assert.match(r.issues[0].message, /written by a newer harness-kit; update the plugin/);
+    assert.deepEqual([r.harnesses.size, r.project], [0, null]);
+  } finally { removeTempProject(dir); }
+  const data = { schemaVersion: 1, name: 'x', files: [] };
+  assert.equal(migrateRecord(data), data);
+});
+
+test('renderedSha256 is read when it is a string; any other value makes the record unreadable', () => {
+  const rec = buildHarnessRecord(bp, files, meta);
+  const ok = { ...rec, files: rec.files.map((f, i) => (i === 0 ? { ...f, renderedSha256: 'a'.repeat(64) } : f)) };
+  const bad = { ...rec, name: 'bad', files: rec.files.map((f, i) => (i === 0 ? { ...f, renderedSha256: 1 } : f)) };
+  const dir = makeTempProject({ [harnessRecordPath('feature')]: JSON.stringify(ok), [harnessRecordPath('bad')]: JSON.stringify(bad) });
+  try {
+    const r = readRecords(dir);
+    assert.equal(r.harnesses.get('feature')?.files[0].renderedSha256, 'a'.repeat(64));
+    assert.deepEqual(r.issues.map((i) => [i.code, i.path]), [['RECORD_PARSE', harnessRecordPath('bad')]]);
+  } finally { removeTempProject(dir); }
+});
+
+test('buildHarnessRecord for an edit keeps createdAt and request, uses the given file entries, and never stores overrides', () => {
+  const prev = buildHarnessRecord(bp, files, meta);
+  const next = { ...bp, goal: { ...bp.goal, request: 'reworded' }, overrides: [{ path: 'p', baseHash: 'h', content: 'c' }] };
+  const fileRecords = [{ path: '.claude/agents/feature-planner.md', kind: /** @type {const} */ ('agent'), sha256: 'b', renderedSha256: 'c' }];
+  const rec = buildHarnessRecord(next, files, { now: '2027-01-01T00:00:00Z', kitVersion: '0.2.0', prev, fileRecords });
+  assert.deepEqual([rec.createdAt, rec.updatedAt, rec.request, rec.kitVersion], [meta.now, '2027-01-01T00:00:00Z', bp.goal.request, '0.2.0']);
+  assert.deepEqual(rec.files, fileRecords);
+  assert.notEqual(rec.files[0], fileRecords[0]);
+  assert.equal('overrides' in rec.blueprint, false);
+  assert.equal(rec.blueprint.goal.request, 'reworded');
+  // A malformed previous value is not kept.
+  const odd = buildHarnessRecord(bp, files, { ...meta, prev: /** @type {import('../scripts/lib/types.mjs').HarnessRecord} */ (/** @type {unknown} */ ({ ...prev, createdAt: 5, request: null })) });
+  assert.deepEqual([odd.createdAt, odd.request], [meta.now, bp.goal.request]);
+});
+
+test('buildProjectRecord for an edit: rebuilt harnesses list only their current scripts, and dropped files leave the record', () => {
+  const A = '.claude/hooks/harness-kit/a.mjs';
+  const B = '.claude/hooks/harness-kit/b.mjs';
+  const adds = renderSettingsAdditions(bp, recipes);
+  const prev = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', users: [{ harness: 'feature', scriptPaths: [A, B] }, { harness: 'other', scriptPaths: [B] }] });
+  prev.files.push({ path: A, kind: 'hook-script', sha256: 'x' });
+  const rec = buildProjectRecord(prev, [], adds, { kitVersion: '0.1.0', users: [{ harness: 'feature', scriptPaths: [] }], rebuiltUsers: ['feature'], dropFiles: [A] });
+  assert.deepEqual(rec.scriptUsers, { [B]: ['other'] });
+  assert.equal(rec.files.some((f) => f.path === A), false);
+  // Without rebuiltUsers the previous users stay (an install only adds).
+  assert.deepEqual(buildProjectRecord(prev, [], adds, { kitVersion: '0.1.0', users: [] }).scriptUsers, prev.scriptUsers);
+});
+
+test('the protection choice: a known level is read and kept by every later project record; an unknown one is RECORD_PARSE', () => {
+  const prev = buildProjectRecord(null, [], renderSettingsAdditions(bp, recipes), { kitVersion: '0.1.0' });
+  for (const choice of ['full', 'deny-only', 'off']) {
+    const withChoice = { ...prev, envProtection: { ...prev.envProtection, choice } };
+    const dir = makeTempProject({ '.claude/harness-kit/_project.json': JSON.stringify(withChoice) });
+    try {
+      const r = readRecords(dir);
+      assert.deepEqual(r.issues, []);
+      assert.equal(r.project?.envProtection.choice, choice);
+    } finally { removeTempProject(dir); }
+    // An install with protection additions, and one without, keep the choice (only a protection plan changes it).
+    const typed = /** @type {import('../scripts/lib/types.mjs').ProjectRecord} */ (withChoice);
+    assert.equal(buildProjectRecord(typed, [], renderSettingsAdditions(bp, recipes), { kitVersion: '0.1.0' }).envProtection.choice, choice);
+    assert.equal(buildProjectRecord(typed, [], { denyRules: [], hooks: [] }, { kitVersion: '0.1.0' }).envProtection.choice, choice);
+  }
+  // Without a choice the record keeps its shape (no key).
+  assert.equal('choice' in buildProjectRecord(prev, [], { denyRules: [], hooks: [] }, { kitVersion: '0.1.0' }).envProtection, false);
+  for (const choice of ['on', 3, null]) {
+    const dir = makeTempProject({ '.claude/harness-kit/_project.json': JSON.stringify({ ...prev, envProtection: { ...prev.envProtection, choice } }) });
+    try {
+      const r = readRecords(dir);
+      assert.equal(r.project, null);
+      assert.deepEqual(r.issues.map((i) => [i.code, i.message]), [['RECORD_PARSE', 'The install record could not be parsed (envProtection.choice malformed): .claude/harness-kit/_project.json']]);
     } finally { removeTempProject(dir); }
   }
 });

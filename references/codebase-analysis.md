@@ -1,6 +1,6 @@
 # Codebase analysis
 
-How `/harness-kit:new` learns how a code project is built before it designs the team, so the agents work the way that project works. Read this in Step 2b of `/harness-kit:new`.
+How `/harness-kit:new` learns how a code project is built before it designs the team, so the agents work the way that project works. Read this in Step 2b of `/harness-kit:new`, and in Step 4b of `/harness-kit:edit` when the user asks to analyze the code of an installed harness again (see "Analyzing again" below).
 
 The analysis reads part of the project's code with a read-only agent and turns what it finds into **code conventions**: short rules, each with the project files it is based on. The script installs them as one hidden skill, `<name>-conventions`, that the roles working on code load when they start. The user sees every rule in the preview and can remove any of them before anything is installed.
 
@@ -63,6 +63,16 @@ If `scan` fails, the agent fails or stops, its reply has no valid `json` block, 
 | `BP_CONVENTIONS_NAME_TOO_LONG` | Shorten the harness name: `<name>-conventions` must fit in 40 characters |
 
 Never invent evidence, and never point a rule at a file nobody read to make an error go away. A rule without real evidence is removed.
+
+## Analyzing again
+
+`/harness-kit:edit` analyzes the code of an installed harness again when the user asks for it, for example after the code changed or when `/harness-kit:check` reports `CONVENTIONS_EVIDENCE_MISSING`. Follow "Steps" above with these differences:
+
+- The goal summary for the analyst is the harness's `goal.summary`, and the language for the rule texts is the harness's `language`, both from the blueprint that `show` printed.
+- In step 5, replace `conventions` in the edit draft: `analyzedAt` today, `commit` from this scan, and the new `sections`. Keep `roles` unless the roles that read or change code changed. A harness without `conventions` gets them now, with `roles` chosen as in step 5.
+- When the analysis gives nothing (see "When the analysis gives nothing"), keep `conventions` as they are and tell the user in one line. If the analysis was the whole request, nothing changes: stop.
+- The preview shows `~ code conventions: <n> rules ⇒ <m> (analyzed <date>)` under `[Changes · <name>]`, then every rule in the `[Code conventions · ...]` block. Explain it as in "In the preview" above.
+- When the user edited `.claude/skills/<name>-conventions/SKILL.md` by hand (for example to remove a wrong rule), `plan` stops with a conflict for it. Ask the user whether their edits stay on top of the new rules (a rule they removed stays removed) or the new analysis replaces them, then write the override for that file (Step 6 of `/harness-kit:edit`).
 
 ## Why the analyst reads only listed files
 

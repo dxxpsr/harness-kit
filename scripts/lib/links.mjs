@@ -45,7 +45,7 @@ export function withPairLabel(issue, label) {
  * @param {Blueprint} bp
  * @returns {Array<{ path: string, target: string }>}
  */
-function linkTargetsOf(bp) {
+export function linkTargetsOf(bp) {
   /** @type {Array<{ path: string, target: string }>} */
   const out = [];
   const links = bp.links ?? null;
@@ -81,12 +81,13 @@ const folderSegments = (dir) => dir.split('/').filter((s) => s !== '' && s !== '
 
 /**
  * Whether two output folders are the same folder or one lies inside the other (compared by path segments, so
- * `docs/blog` and `docs/blog-plan` do not overlap).
+ * `docs/blog` and `docs/blog-plan` do not overlap). Exported for the link checks of an edit plan, which compare the
+ * folders of linked harnesses the same way as a pair.
  * @param {string} a
  * @param {string} b
  * @returns {boolean}
  */
-function foldersOverlap(a, b) {
+export function foldersOverlap(a, b) {
   const sa = folderSegments(a);
   const sb = folderSegments(b);
   const [short, long] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
@@ -179,22 +180,35 @@ export function checkPlanBlueprints(bps) {
 
   // Names the two harnesses would both install. Skipped for equal harness names: that is already PAIR_INVALID, and
   // every generated name would clash.
-  if (!sameName) {
-    const na = generatedNamesOf(a);
-    const nb = generatedNamesOf(b);
-    /** @type {Set<string>} */
-    const clashedPlaybooks = new Set();
-    for (const [agent, roleA] of na.agents) {
-      const roleB = nb.agents.get(agent);
-      if (roleB === undefined) continue;
-      // The playbook name comes from the agent name, so it clashes too: one issue covers both.
-      clashedPlaybooks.add(playbookNameOf(agent));
-      err('NAME_COLLISION', `Both harnesses of this pair would install an agent named '${agent}' (role '${roleA}' of '${a.name}' and role '${roleB}' of '${b.name}'). Change one of the role ids or a harness name.`, `${PATHS.agents}/${agent}.md`);
-    }
-    for (const skill of na.skills) {
-      if (!nb.skills.has(skill) || clashedPlaybooks.has(skill)) continue;
-      err('NAME_COLLISION', `Both harnesses of this pair would install a skill named '${skill}'. Change a harness name or a role id.`, `${PATHS.skills}/${skill}/SKILL.md`);
-    }
+  if (!sameName) issues.push(...checkGeneratedNameClashes(a, b));
+  return issues;
+}
+
+/**
+ * NAME_COLLISION for every agent or skill name two blueprints of different names would both install, reported once at
+ * its file (a clashing agent covers its playbook too). Why exported: an edit plan does not run the pair rules, but two
+ * of its blueprints must still never render the same harness file.
+ * @param {Blueprint} a
+ * @param {Blueprint} b
+ * @returns {Issue[]}
+ */
+export function checkGeneratedNameClashes(a, b) {
+  /** @type {Issue[]} */
+  const issues = [];
+  const na = generatedNamesOf(a);
+  const nb = generatedNamesOf(b);
+  /** @type {Set<string>} */
+  const clashedPlaybooks = new Set();
+  for (const [agent, roleA] of na.agents) {
+    const roleB = nb.agents.get(agent);
+    if (roleB === undefined) continue;
+    // The playbook name comes from the agent name, so it clashes too: one issue covers both.
+    clashedPlaybooks.add(playbookNameOf(agent));
+    issues.push({ level: 'error', code: 'NAME_COLLISION', message: `Both harnesses of this pair would install an agent named '${agent}' (role '${roleA}' of '${a.name}' and role '${roleB}' of '${b.name}'). Change one of the role ids or a harness name.`, path: `${PATHS.agents}/${agent}.md` });
+  }
+  for (const skill of na.skills) {
+    if (!nb.skills.has(skill) || clashedPlaybooks.has(skill)) continue;
+    issues.push({ level: 'error', code: 'NAME_COLLISION', message: `Both harnesses of this pair would install a skill named '${skill}'. Change a harness name or a role id.`, path: `${PATHS.skills}/${skill}/SKILL.md` });
   }
   return issues;
 }

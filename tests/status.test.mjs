@@ -3,13 +3,14 @@
 // and malformed user files never make collectStatus throw.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdirSync, symlinkSync } from 'node:fs';
+import { readFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { collectStatus } from '../scripts/lib/status.mjs';
 import { detectTooling } from '../scripts/lib/tooling.mjs';
 import { applyPlan } from '../scripts/lib/apply.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
+import { computeProtectionPlan } from '../scripts/lib/protection.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { loadBlogPair, makeTempProject, removeTempProject } from './helpers.mjs';
 
@@ -60,7 +61,8 @@ test('project signals and empty project defaults', () => {
   assert.equal(s.projectDir, dir);
   assert.deepEqual(s.personalSkills, []);
   assert.deepEqual(s.harnesses, []);
-  assert.deepEqual(s.protection, { installed: false, settingsParseable: true });
+  // No project record: harness-kit installed no protection, and the user never set a level.
+  assert.deepEqual(s.protection, { installed: false, settingsParseable: true, level: 'off', choice: null });
   removeTempProject(dir);
 });
 
@@ -124,7 +126,7 @@ test('personal skill names and the harness list', () => {
   assert.equal(agent.harness, 'feature');
   assert.equal(agent.name, 'feature-planner');
   assert.ok(s.skills.some((k) => k.owner === 'harness' && k.harness === 'feature'));
-  assert.deepEqual(s.protection, { installed: true, settingsParseable: true });
+  assert.deepEqual(s.protection, { installed: true, settingsParseable: true, level: 'full', choice: null });
   removeTempProject(dir); removeTempProject(home);
 });
 
@@ -143,7 +145,7 @@ test('does not throw even when a broken user agent exists', () => {
   assert.equal(s.agents.find((a) => a.path.endsWith('mine.md'))?.name, 'mine');
   assert.ok(s.issues.some((i) => i.level === 'warning' && i.path?.endsWith('broken.md')));
   assert.ok(s.issues.some((i) => i.code === 'RECORD_PARSE'));
-  assert.deepEqual(s.protection, { installed: false, settingsParseable: false });
+  assert.deepEqual(s.protection, { installed: false, settingsParseable: false, level: 'off', choice: null });
   removeTempProject(dir);
 });
 
@@ -227,4 +229,33 @@ test('malformed links in a harness record give null, never a crash', () => {
   const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
   assert.deepEqual(s.harnesses.map((h) => h.links), cases.map(([, expected]) => expected));
   removeTempProject(dir);
+});
+
+test('protection.level is the level the project record says harness-kit installed, and choice the level the user set', () => {
+  const dir = makeTempProject({});
+  const home = makeTempProject({});
+  try {
+    installFeature(dir);
+    const fresh = collectStatus(dir, home, { kitVersion: '0.1.0' }).protection;
+    assert.deepEqual(fresh, { installed: true, settingsParseable: true, level: 'full', choice: null });
+    /** @param {'full' | 'deny-only' | 'off'} level */
+    const setLevel = (level) => {
+      const plan = computeProtectionPlan(dir, { level }, { recipes, kitVersion: '0.1.0' });
+      assert.equal(applyPlan(dir, plan, { now: '2026-12-10T00:00:00Z' }).ok, true, JSON.stringify(plan.issues));
+      return collectStatus(dir, home, { kitVersion: '0.1.0' }).protection;
+    };
+    assert.deepEqual(setLevel('deny-only'), { installed: true, settingsParseable: true, level: 'deny-only', choice: 'deny-only' });
+    assert.deepEqual(setLevel('off'), { installed: false, settingsParseable: true, level: 'off', choice: 'off' });
+    assert.deepEqual(setLevel('full'), { installed: true, settingsParseable: true, level: 'full', choice: 'full' });
+    // Deny rules the user added by hand, with no project record: installed, but harness-kit installed nothing.
+    const byHand = makeTempProject({ '.claude/settings.json': JSON.stringify({ permissions: { deny: ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/.envrc)'] } }) });
+    assert.deepEqual(collectStatus(byHand, home, { kitVersion: '0.1.0' }).protection, { installed: true, settingsParseable: true, level: 'off', choice: null });
+    // A broken settings.json does not change what the record says.
+    writeFileSync(join(dir, '.claude/settings.json'), '{ broken');
+    assert.deepEqual(collectStatus(dir, home, { kitVersion: '0.1.0' }).protection, { installed: false, settingsParseable: false, level: 'full', choice: 'full' });
+    removeTempProject(byHand);
+  } finally {
+    removeTempProject(dir);
+    removeTempProject(home);
+  }
 });

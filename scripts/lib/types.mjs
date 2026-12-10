@@ -59,8 +59,8 @@
 /**
  * Links between a planning harness and an execution harness. An execution blueprint may name the planning harness it
  * builds from (`planFrom`); a planning blueprint may name the execution harnesses that build from its handoff (`feeds`).
- * In this version a link may only name the other blueprint of the same plan, and both sides must name each other (a
- * linked pair is planned and installed together); see `checkPlanBlueprints`.
+ * Both sides must name each other. An install plan links only the two blueprints of a pair planned together (see
+ * `checkPlanBlueprints`); an edit plan may also link installed harnesses (see `checkEditLinks`).
  * @typedef {{ planFrom?: string, feeds?: string[] }} BlueprintLinks
  */
 
@@ -85,8 +85,17 @@
  *   projectBaseline: ProjectBaseline,
  *   conventions?: Conventions | null,
  *   links?: BlueprintLinks | null,
+ *   overrides?: Override[] | null,
  *   sharedSkills?: unknown
  * }} Blueprint
+ */
+
+/**
+ * The full new content of a harness file the user edited by hand (or that an earlier override wrote), given in an edit
+ * blueprint's `overrides`. `baseHash` is the hash (`hashContent`) of the file on disk the content was written from.
+ * Why: a file the user changed is never regenerated from the blueprint; Claude writes its new content from the current
+ * file instead, and apply writes it only while the file still has that hash. Only valid in an edit plan.
+ * @typedef {{ path: string, baseHash: string, content: string }} Override
  */
 
 /**
@@ -168,8 +177,10 @@
  */
 
 /**
- * One file entry in a record. `sha256` is the hash of the content with line endings normalized to LF.
- * @typedef {{ path: string, kind: FileKind, sha256: string }} FileRecord
+ * One file entry in a record. `sha256` is the hash of the content written, with line endings normalized to LF.
+ * `renderedSha256` is set only when an override wrote the file and its content differs from the render: it is then the
+ * hash of the render, so a later edit can tell whether the blueprint change touches the file.
+ * @typedef {{ path: string, kind: FileKind, sha256: string, renderedSha256?: string }} FileRecord
  */
 
 /**
@@ -194,34 +205,52 @@
  */
 
 /**
+ * A level of the project's .env protection, as `plan --protection` sets it: `full` (the deny rules and the Bash check,
+ * env-guard), `deny-only` (the deny rules only) or `off` (neither).
+ * @typedef {'full' | 'deny-only' | 'off'} ProtectionLevel
+ */
+
+/**
  * Project-wide record (.claude/harness-kit/_project.json) of the protection and the shared hook scripts. These remain even
  * after a harness is removed. `scriptUsers` maps a shared harness hook script path to the names of the harnesses whose
  * hooks run it (sorted, unique). Why: one script serves every harness that uses its recipe, so removing one harness must
  * be able to tell whether another one still needs the script. The key is absent when no harness hook script is recorded.
+ * `envProtection` is what harness-kit installed: the deny rules it added (`denyRules`, the exception rules included),
+ * whether it added the env-guard hook (`hookEvent`), and `choice`, the level the user set with `plan --protection`
+ * (absent until then). Why `choice`: later installs and edits follow it instead of the blueprint's
+ * `projectBaseline.envProtection` (whatever the level, `full` included, they keep the protection exactly as the user set
+ * it and add none of their own), so a harness install never brings back what the user turned off, nor adds a second
+ * env-guard hook that a later protection change could not find.
  * @typedef {{
  *   schemaVersion: 1,
  *   kitVersion: string,
- *   envProtection: { enabled: boolean, denyRules: string[], hookEvent: 'PreToolUse' | null },
+ *   envProtection: { enabled: boolean, denyRules: string[], hookEvent: 'PreToolUse' | null, choice?: ProtectionLevel },
  *   files: FileRecord[],
  *   scriptUsers?: Record<string, string[]>
  * }} ProjectRecord
  */
 
 /**
- * Decision for one planned file. `new`: absent on disk; `same`: identical content; `update`: shared project file that is
- * still the unmodified recorded baseline; `skip`: shared file the user edited (left alone); `conflict`: a harness file that
- * would be overwritten, or a harness hook script path holding a different file harness-kit never installed.
- * @typedef {'new' | 'same' | 'update' | 'skip' | 'conflict'} PlanStatus
+ * Decision for one planned file. `new`: absent on disk; `same`: nothing to write; `update`: replaced (a shared project
+ * file that is still the unmodified recorded baseline, or in an edit plan a harness file the change touches or an
+ * override); `skip`: a file the user edited, left alone; `conflict`: a file that would be overwritten without
+ * permission; `delete` (edit plans only): a file of the harness that is no longer rendered, or a shared hook script no
+ * harness uses any more, moved to the backup.
+ * @typedef {'new' | 'same' | 'update' | 'skip' | 'conflict' | 'delete'} PlanStatus
  */
 
 /**
- * A rendered file together with its plan decision. `reason` is set for conflicts.
- * @typedef {RenderedFile & { status: PlanStatus, reason?: string }} PlanEntry
+ * A rendered file together with its plan decision. `reason` is set for conflicts and, in an edit plan, for other
+ * decisions worth explaining (deleted, skipped and restored files). `diskSha256` is set on `update` and `delete` entries
+ * of an edit plan: the hash of the file on disk the plan was made from, part of the approval code so a file that changes
+ * between plan and apply refuses the apply. A `delete` entry has empty `content` (nothing is written).
+ * @typedef {RenderedFile & { status: PlanStatus, reason?: string, diskSha256?: string }} PlanEntry
  */
 
 /**
  * The planned change to settings.json. `before` is null when the file does not exist yet; `after` is the full new text.
- * @typedef {{ path: string, before: string | null, after: string, added: SettingsAdditions }} SettingsChange
+ * `added` lists the entries the plan adds; `removed`, set by a protection plan only, the recorded entries it removes.
+ * @typedef {{ path: string, before: string | null, after: string, added: SettingsAdditions, removed?: SettingsAdditions }} SettingsChange
  */
 
 /**
@@ -230,13 +259,76 @@
  * pair failed its checks, so nothing was rendered).
  * `protectionInstalled` is true when `.claude/settings.json` already holds the .env deny rules (not part of the digest:
  * it only changes how the preview words a blueprint that does not ask for protection).
- * @typedef {{ ok: boolean, entries: PlanEntry[], settings: SettingsChange | null, issues: Issue[], digest: string, protectionInstalled: boolean }} PlanResult
+ * `edit` is true for an edit plan (`computePlan` with `deps.edit` or `deps.remove`) and for a protection plan, and
+ * absent otherwise; apply makes backups only for it.
+ * `editContext` is set with it for an edit plan (see EditContext); `protection` instead for a protection plan
+ * (`computeProtectionPlan`, see ProtectionContext).
+ * `protectionChoice` is set on an install or edit plan when the project record holds the user's protection choice
+ * (`full`, `deny-only` or `off`): the plan then adds nothing to the protection (no settings entries, no env-guard
+ * script), and the preview says it is kept as the user set it. Absent otherwise, so other plans keep their shape.
+ * `rendered` is set only when computePlan was asked for it (`deps.withRendered`, used by `kit.mjs render`) and the plan
+ * got as far as rendering: every file the plan renders, with its content as rendered (never an override's content).
+ * @typedef {{
+ *   ok: boolean, entries: PlanEntry[], settings: SettingsChange | null, issues: Issue[], digest: string,
+ *   protectionInstalled: boolean, edit?: boolean, editContext?: EditContext, protection?: ProtectionContext,
+ *   protectionChoice?: ProtectionLevel, rendered?: RenderedFile[]
+ * }} PlanResult
+ */
+
+/**
+ * What a protection plan (`plan --protection`) changes, for its preview and `plan --json`: the level and the .env
+ * exceptions before (`current`, read from the project record) and after (`target`).
+ * @typedef {{
+ *   current: ProtectionLevel,
+ *   target: ProtectionLevel,
+ *   currentExceptions: string[],
+ *   targetExceptions: string[]
+ * }} ProtectionContext
+ */
+
+/**
+ * What the preview of an edit plan shows beyond its entries. Not part of the approval code (the entries are), and left
+ * out of `plan --json` (it holds whole blueprints and file contents).
+ * `previous`: the recorded blueprint of each installed harness the plan updates, by name, for the change summary (null
+ * when the record does not hold a valid blueprint); a blueprint of the plan not named here installs a new harness.
+ * `linked`: the recorded blueprints of the installed harnesses outside the plan that the plan's blueprints link to, by
+ * name (their link sections were rendered with them, so the preview shows them the same way).
+ * `overridden`: the content on disk now of each file an accepted override writes, by path (the entry's content is the
+ * proposed content), for the line diff.
+ * `removed`: each installed harness the plan removes (`--remove`), in the order given: its name, its kind as its record
+ * has it (`unknown` when that is not a string) and the number of its files the plan moves to the backup (its install
+ * record not counted).
+ * @typedef {{
+ *   previous: Record<string, Blueprint | null>,
+ *   linked: Record<string, Blueprint>,
+ *   overridden: Record<string, string>,
+ *   removed: Array<{ name: string, kind: string, files: number }>
+ * }} EditContext
  */
 
 /**
  * Result of applyPlan. `written` lists project-relative paths written (empty after a rollback). `rolledBack` is true when
  * a failure made applyPlan restore the project to its previous state. `issues` carries failures and rollback problems.
- * @typedef {{ ok: boolean, written: string[], rolledBack: boolean, issues: Issue[] }} ApplyResult
+ * Only for an edit plan: `deleted` lists the paths removed (empty after a rollback) and `backupDir` the project-relative
+ * backup folder of this apply (null when nothing was replaced or deleted, or after a rollback).
+ * @typedef {{ ok: boolean, written: string[], rolledBack: boolean, issues: Issue[], deleted?: string[], backupDir?: string | null }} ApplyResult
+ */
+
+/**
+ * Report printed by `kit.mjs show <name>`: an installed harness as its record has it, and the state of each of its files.
+ * `blueprint` is the recorded blueprint (the starting point of an edit blueprint). For each harness file, `state` is
+ * `unchanged` (the disk content is what harness-kit wrote), `edited` (it changed since) or `missing`; `currentSha256` is
+ * the hash of the file on disk now (null when missing), the `baseHash` an override needs; `custom` is true when an
+ * override wrote the file. `links` are read like status does (null when absent or malformed).
+ * @typedef {{
+ *   name: string,
+ *   kind: 'execution' | 'planning',
+ *   createdAt: string,
+ *   updatedAt: string,
+ *   links: BlueprintLinks | null,
+ *   blueprint: Blueprint,
+ *   files: Array<{ path: string, kind: FileKind, state: 'unchanged' | 'edited' | 'missing', currentSha256: string | null, custom: boolean }>
+ * }} ShowReport
  */
 
 /**
@@ -266,6 +358,10 @@
  * `commands` lists the names of legacy command files (`.claude/commands/**\/*.md`) in the project and in the user's home:
  * a new skill with one of these names would replace or collide with that command.
  * `harnesses[].links` are the links stored in the harness's install record (null when it has none or they are malformed).
+ * `protection.installed` is true when `.claude/settings.json` holds the .env deny rules (whoever added them);
+ * `protection.level` is the level harness-kit installed according to the project record, read like a protection plan
+ * reads its current level (`off` without a record or when the record says it is not enabled; `full` with the env-guard
+ * hook, else `deny-only`); `protection.choice` is the level the user set with `plan --protection` (null until then).
  * @typedef {{
  *   kitVersion: string,
  *   projectDir: string,
@@ -274,7 +370,7 @@
  *   commands: { project: string[], personal: string[] },
  *   personalSkills: string[],
  *   harnesses: Array<{ name: string, kind: 'execution' | 'planning', roles: string[], hooks: string[], links: BlueprintLinks | null }>,
- *   protection: { installed: boolean, settingsParseable: boolean },
+ *   protection: { installed: boolean, settingsParseable: boolean, level: ProtectionLevel, choice: ProtectionLevel | null },
  *   signals: {
  *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, hasClaudeMd: boolean,
  *     manifests: string[], folders: string[], packageScripts: string[], tooling: Tooling,

@@ -64,6 +64,10 @@ export const KNOWN_TOOLS = [
   'NotebookEdit', 'Agent', 'Skill', 'TodoWrite', 'AskUserQuestion',
 ];
 
+// The levels of the project's .env protection that `plan --protection` sets (see ProtectionLevel in types.mjs): the deny
+// rules and the Bash check, the deny rules only, or neither.
+export const PROTECTION_LEVELS = ['full', 'deny-only', 'off'];
+
 // Default .env deny rules (three vetted rules). Exception rules are built separately with envExceptionRule().
 export const ENV_DENY_RULES = ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/.envrc)'];
 export const DEFAULT_ENV_EXCEPTIONS = ['.env.example'];

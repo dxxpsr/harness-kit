@@ -2,7 +2,7 @@
 // Tests for the settings.json merge (settings). Merging must be additive and must never touch a file it cannot parse.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeSettings, SettingsParseError, detectIndent, settingsSnippet, readEnvProtection } from '../scripts/lib/settings.mjs';
+import { mergeSettings, editSettings, SettingsParseError, detectIndent, settingsSnippet, readEnvProtection } from '../scripts/lib/settings.mjs';
 
 /** @type {import('../scripts/lib/types.mjs').SettingsAdditions} */
 const add = { denyRules: ['Read(**/.env)', 'Read(!**/.env.example)'], hooks: [{ event: 'PreToolUse', group: { matcher: 'Bash', hooks: [{ type: 'command', command: 'node x' }] } }] };
@@ -111,4 +111,100 @@ test('readEnvProtection: missing, broken, partial and complete settings', () => 
   const full = JSON.stringify({ permissions: { deny: ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/.envrc)'] } });
   assert.deepEqual(readEnvProtection(full), { installed: true, settingsParseable: true });
   assert.deepEqual(readEnvProtection('{"permissions": 3}'), { installed: false, settingsParseable: true });
+});
+
+// --- editSettings: removals of recorded entries, then additions (protection plans) ---
+
+/** @type {import('../scripts/lib/types.mjs').SettingsAdditions} */
+const none = { denyRules: [], hooks: [] };
+const guard = { matcher: 'Bash', hooks: [{ type: 'command', command: 'node', args: ['g.mjs', '--allow', '.env.example'] }] };
+const guardEntry = { event: 'PreToolUse', group: guard };
+const userHook = { matcher: 'Edit', hooks: [{ type: 'command', command: 'node mine.mjs' }] };
+
+test('editSettings removes exact deny rules and identical hook groups (key order ignored), keeping everything else in place', () => {
+  const before = `${JSON.stringify({
+    model: 'x',
+    permissions: { allow: ['Bash(npm test)'], deny: ['Read(./secrets/**)', 'Read(**/.env)', 'Read(!**/.env.example)'] },
+    hooks: { PreToolUse: [userHook, { hooks: [{ args: guard.hooks[0].args, command: 'node', type: 'command' }], matcher: 'Bash' }] },
+    env: { A: '1' },
+  }, null, 2)}\n`;
+  const r = editSettings(before, { add: none, remove: { denyRules: ['Read(**/.env)', 'Read(!**/.env.example)'], hooks: [guardEntry] } });
+  assert.equal(r.changed, true);
+  assert.deepEqual(JSON.parse(r.text), {
+    model: 'x', permissions: { allow: ['Bash(npm test)'], deny: ['Read(./secrets/**)'] }, hooks: { PreToolUse: [userHook] }, env: { A: '1' },
+  });
+  assert.deepEqual(Object.keys(JSON.parse(r.text)), ['model', 'permissions', 'hooks', 'env']);
+  assert.deepEqual(r.removed, { denyRules: ['Read(**/.env)', 'Read(!**/.env.example)'], hooks: [guardEntry] });
+  assert.deepEqual(r.notFound, none);
+  assert.deepEqual(r.added, none);
+});
+
+test('editSettings: a removal that empties a list removes the key, and the parent when that empties it too', () => {
+  const only = JSON.stringify({ permissions: { deny: ['Read(**/.env)'] }, hooks: { PreToolUse: [guard] } }, null, 2);
+  const r = editSettings(only, { add: none, remove: { denyRules: ['Read(**/.env)'], hooks: [guardEntry] } });
+  assert.equal(r.text, '{}');
+  // Other keys of permissions and other hook events stay; so does a list that was empty before.
+  const mixed = JSON.stringify({ permissions: { deny: ['Read(**/.env)'], allow: [] }, hooks: { Stop: [], PreToolUse: [guard] } });
+  const m = editSettings(mixed, { add: none, remove: { denyRules: ['Read(**/.env)'], hooks: [guardEntry] } });
+  assert.deepEqual(JSON.parse(m.text), { permissions: { allow: [] }, hooks: { Stop: [] } });
+  // An event emptied by the removal and filled again by an addition keeps its key and position.
+  const next = { matcher: 'Bash', hooks: [{ type: 'command', command: 'node', args: ['g.mjs'] }] };
+  const swap = editSettings(JSON.stringify({ hooks: { PreToolUse: [guard], Stop: [userHook] } }), {
+    add: { denyRules: [], hooks: [{ event: 'PreToolUse', group: next }] }, remove: { denyRules: [], hooks: [guardEntry] },
+  });
+  assert.deepEqual(JSON.parse(swap.text), { hooks: { PreToolUse: [next], Stop: [userHook] } });
+});
+
+test('editSettings removes every occurrence of a rule, then appends only the additions that are missing', () => {
+  const r = editSettings('{"permissions":{"deny":["A","B","A","C"]}}', {
+    add: { denyRules: ['C', 'D'], hooks: [] }, remove: { denyRules: ['A'], hooks: [] },
+  });
+  assert.deepEqual(JSON.parse(r.text).permissions.deny, ['B', 'C', 'D']);
+  assert.deepEqual(r.removed.denyRules, ['A']);
+  assert.deepEqual(r.added.denyRules, ['D']);
+});
+
+test('editSettings reports entries it cannot find as written and leaves them alone', () => {
+  const changedHook = { ...guard, hooks: [{ ...guard.hooks[0], args: [...guard.hooks[0].args, '--verbose'] }] };
+  const before = JSON.stringify({ permissions: { deny: ['Read(**/.env.*)'] }, hooks: { PreToolUse: [changedHook] } }, null, 2);
+  const r = editSettings(before, { add: none, remove: { denyRules: ['Read(**/.env)'], hooks: [guardEntry, { event: 'Stop', group: guard }] } });
+  assert.equal(r.changed, false);
+  assert.equal(r.text, before);
+  assert.deepEqual(r.notFound, { denyRules: ['Read(**/.env)'], hooks: [guardEntry, { event: 'Stop', group: guard }] });
+  assert.deepEqual(r.removed, none);
+  // A missing file has nothing to remove and is not created for that.
+  const missing = editSettings(null, { add: none, remove: { denyRules: ['Read(**/.env)'], hooks: [] } });
+  assert.deepEqual([missing.changed, missing.text, missing.notFound.denyRules], [false, '', ['Read(**/.env)']]);
+});
+
+test('editSettings creates a missing file for additions, like mergeSettings', () => {
+  const r = editSettings(null, { add, remove: none });
+  assert.equal(r.text, mergeSettings(null, add).text);
+  assert.deepEqual(r.added, add);
+});
+
+test('editSettings keeps the indentation, the missing final newline and CRLF of the original', () => {
+  const tabs = editSettings('{\n\t"a": 1,\n\t"permissions": {\n\t\t"deny": ["X", "Read(**/.env)"]\n\t}\n}', { add: none, remove: { denyRules: ['Read(**/.env)'], hooks: [] } });
+  assert.equal(tabs.text, '{\n\t"a": 1,\n\t"permissions": {\n\t\t"deny": [\n\t\t\t"X"\n\t\t]\n\t}\n}');
+  const crlf = editSettings('{\r\n  "permissions": {"deny": ["X", "Read(**/.env)"]}\r\n}\r\n', { add: none, remove: { denyRules: ['Read(**/.env)'], hooks: [] } });
+  assert.ok(crlf.text.endsWith('}\r\n'));
+  assert.ok(!/(?<!\r)\n/.test(crlf.text));
+});
+
+test('editSettings refuses what mergeSettings refuses; a lossy rewrite names what to remove and add by hand', () => {
+  /** @param {string} text @param {{ add: typeof add, remove: typeof add }} change */
+  const failure = (text, change) => {
+    try { editSettings(text, change); } catch (e) { if (e instanceof SettingsParseError) return e; throw e; }
+    throw new Error('no SettingsParseError');
+  };
+  const remove = { denyRules: ['Read(**/.env)'], hooks: [] };
+  assert.equal(failure('{\n // c\n}', { add: none, remove }).kind, 'syntax');
+  assert.equal(failure('{"permissions": {"deny": "x"}}', { add: none, remove }).kind, 'shape');
+  assert.equal(failure('{"hooks": {"PreToolUse": {}}}', { add: none, remove: { denyRules: [], hooks: [guardEntry] } }).kind, 'shape');
+  const lossy = failure('{"a": 1.0, "permissions": {"deny": ["Read(**/.env)"]}}', { add: { denyRules: ['Read(**/.envrc)'], hooks: [] }, remove });
+  assert.equal(lossy.kind, 'lossy');
+  assert.match(lossy.message, /Change \.claude\/settings\.json by hand instead, then run again\. Remove: \{"permissions":\{"deny":\["Read\(\*\*\/\.env\)"\]\}\} Add: \{"permissions":\{"deny":\["Read\(\*\*\/\.envrc\)"\]\}\}$/);
+  // Nothing to change: no refusal, the text is returned as is.
+  const quiet = editSettings('{"a": 1.0}', { add: none, remove });
+  assert.deepEqual([quiet.changed, quiet.text], [false, '{"a": 1.0}']);
 });

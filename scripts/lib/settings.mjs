@@ -109,12 +109,12 @@ function stripJsonWhitespace(text) {
 }
 
 /**
- * Merge additions into settings.json text. Existing entries are never reordered, dropped, or rewritten.
- * @param {string | null} originalText null when the file does not exist
- * @param {SettingsAdditions} additions
- * @returns {{ text: string, changed: boolean, added: SettingsAdditions }}
+ * Parses settings.json text into its top-level object. A missing or blank file is `{}`.
+ * `canonicalOriginal` is the parsed tree serialized before any change, for the lossless-rewrite check.
+ * @param {string | null} originalText
+ * @returns {{ blank: boolean, root: Record<string, unknown>, canonicalOriginal: string }}
  */
-export function mergeSettings(originalText, additions) {
+function parseSettingsRoot(originalText) {
   const blank = originalText === null || originalText.trim() === '';
   /** @type {unknown} */
   let parsed = {};
@@ -127,18 +127,91 @@ export function mergeSettings(originalText, additions) {
     }
   }
   if (!isObject(parsed)) throw new SettingsParseError('The top level of settings.json must be a JSON object.', 'shape');
-  const root = parsed;
-  // Snapshot before the in-place merge below mutates the parsed tree (used by the lossless-rewrite check).
-  const canonicalOriginal = JSON.stringify(parsed);
+  // Snapshot before the caller changes the parsed tree (used by the lossless-rewrite check).
+  return { blank, root: parsed, canonicalOriginal: JSON.stringify(parsed) };
+}
+
+/**
+ * The `permissions` object and its `deny` array as they are (undefined when absent), after checking their types.
+ * @param {Record<string, unknown>} root
+ * @returns {{ permissionsRaw: Record<string, unknown> | undefined, denyRaw: unknown[] | undefined }}
+ */
+function denyOf(root) {
+  const permissionsRaw = root.permissions;
+  if (permissionsRaw !== undefined && !isObject(permissionsRaw)) throw new SettingsParseError('"permissions" in settings.json must be an object.', 'shape');
+  const denyRaw = permissionsRaw?.deny;
+  if (denyRaw !== undefined && !Array.isArray(denyRaw)) throw new SettingsParseError('"permissions.deny" in settings.json must be an array.', 'shape');
+  return { permissionsRaw, denyRaw };
+}
+
+/**
+ * The `hooks` object as it is (undefined when absent), after checking its type.
+ * @param {Record<string, unknown>} root
+ * @returns {Record<string, unknown> | undefined}
+ */
+function hooksOf(root) {
+  const hooksRaw = root.hooks;
+  if (hooksRaw !== undefined && !isObject(hooksRaw)) throw new SettingsParseError('"hooks" in settings.json must be an object.', 'shape');
+  return hooksRaw;
+}
+
+/**
+ * The groups of one hook event as they are, after checking the type (an empty list when absent).
+ * @param {Record<string, unknown>} hooksRoot
+ * @param {string} event
+ * @returns {unknown[]}
+ */
+function groupsOf(hooksRoot, event) {
+  const existing = hooksRoot[event];
+  if (existing !== undefined && !Array.isArray(existing)) throw new SettingsParseError(`"hooks.${event}" in settings.json must be an array.`, 'shape');
+  return existing ?? [];
+}
+
+/**
+ * Serializes the changed tree the way the original was written: its indentation, its final-newline habit (a new file
+ * always gets one) and its CRLF line breaks.
+ * @param {Record<string, unknown>} root
+ * @param {string | null} originalText
+ * @param {boolean} blank
+ * @returns {string}
+ */
+function serializeLike(root, originalText, blank) {
+  const body = JSON.stringify(root, null, detectIndent(blank ? '' : /** @type {string} */ (originalText)));
+  const keepsNewline = blank || /** @type {string} */ (originalText).endsWith('\n');
+  const text = keepsNewline ? `${body}\n` : body;
+  // Keep CRLF files CRLF; raw newlines never occur inside JSON strings, so this only touches line breaks.
+  const crlf = !blank && /** @type {string} */ (originalText).includes('\r\n');
+  return crlf ? text.replace(/\n/g, '\r\n') : text;
+}
+
+// Why a rewrite is refused (both mergeSettings and editSettings): re-serializing is only safe when it changes whitespace alone.
+const LOSSY_CAUSE = 'settings.json contains values that cannot be re-written without changing them (large integers, numbers like 1.0 or 1e2, duplicate keys, or escaped characters).';
+
+/**
+ * Whether re-serializing the original changes more than whitespace. Big integers (precision loss), 1.0 / 1e2
+ * (rewritten as 1 / 100), duplicate keys (collapsed) and non-canonical string escapes would be silently altered.
+ * Whitespace-only changes (e.g. inline arrays expanded) are accepted.
+ * @param {string | null} originalText
+ * @param {boolean} blank
+ * @param {string} canonicalOriginal
+ * @returns {boolean}
+ */
+const isLossy = (originalText, blank, canonicalOriginal) => !blank && stripJsonWhitespace(/** @type {string} */ (originalText)) !== canonicalOriginal;
+
+/**
+ * Merge additions into settings.json text. Existing entries are never reordered, dropped, or rewritten.
+ * @param {string | null} originalText null when the file does not exist
+ * @param {SettingsAdditions} additions
+ * @returns {{ text: string, changed: boolean, added: SettingsAdditions }}
+ */
+export function mergeSettings(originalText, additions) {
+  const { blank, root, canonicalOriginal } = parseSettingsRoot(originalText);
 
   /** @type {SettingsAdditions} */
   const added = { denyRules: [], hooks: [] };
 
   // permissions.deny: append only missing rules, so the order of existing rules (and exception rules after them) holds.
-  const permissionsRaw = root.permissions;
-  if (permissionsRaw !== undefined && !isObject(permissionsRaw)) throw new SettingsParseError('"permissions" in settings.json must be an object.', 'shape');
-  const denyRaw = permissionsRaw?.deny;
-  if (denyRaw !== undefined && !Array.isArray(denyRaw)) throw new SettingsParseError('"permissions.deny" in settings.json must be an array.', 'shape');
+  const { permissionsRaw, denyRaw } = denyOf(root);
   /** @type {unknown[]} */
   const deny = denyRaw ? denyRaw : [];
   for (const rule of additions.denyRules) {
@@ -148,15 +221,11 @@ export function mergeSettings(originalText, additions) {
   }
 
   // hooks: append a group only when no structurally identical group exists for that event.
-  const hooksRaw = root.hooks;
-  if (hooksRaw !== undefined && !isObject(hooksRaw)) throw new SettingsParseError('"hooks" in settings.json must be an object.', 'shape');
-  const hooksRoot = hooksRaw ?? {};
+  const hooksRoot = hooksOf(root) ?? {};
   /** @type {Map<string, unknown[]>} */
   const touched = new Map();
   for (const { event, group } of additions.hooks) {
-    const existing = hooksRoot[event];
-    if (existing !== undefined && !Array.isArray(existing)) throw new SettingsParseError(`"hooks.${event}" in settings.json must be an array.`, 'shape');
-    const groups = touched.get(event) ?? existing ?? [];
+    const groups = touched.get(event) ?? groupsOf(hooksRoot, event);
     touched.set(event, groups);
     // isDeepStrictEqual ignores object key order, which is what "same group" means here.
     if (groups.some((g) => isDeepStrictEqual(g, group))) continue;
@@ -172,13 +241,11 @@ export function mergeSettings(originalText, additions) {
     return { text: originalText ?? '', changed: false, added };
   }
 
-  // Re-serializing is only safe when it changes whitespace alone. Big integers (precision loss), 1.0 / 1e2 (rewritten
-  // as 1 / 100), duplicate keys (collapsed) and non-canonical string escapes would be silently altered, so refuse
-  // and let the user apply the additions by hand. Whitespace-only changes (e.g. inline arrays expanded) are accepted.
-  if (!blank && stripJsonWhitespace(/** @type {string} */ (originalText)) !== canonicalOriginal) {
+  // Refuse a lossy rewrite and let the user apply the additions by hand.
+  if (isLossy(originalText, blank, canonicalOriginal)) {
     const snippet = settingsSnippet(added);
     throw new SettingsParseError(
-      'settings.json contains values that cannot be re-written without changing them (large integers, numbers like 1.0 or 1e2, duplicate keys, or escaped characters). '
+      `${LOSSY_CAUSE} `
       + `Add these entries by hand instead, merging them into the existing keys of .claude/settings.json, then run again: ${snippet}`,
       'lossy',
       snippet,
@@ -195,11 +262,110 @@ export function mergeSettings(originalText, additions) {
     root.hooks = nextHooks;
   }
 
-  const body = JSON.stringify(root, null, detectIndent(blank ? '' : /** @type {string} */ (originalText)));
-  // Keep the original's final-newline habit; a new file always gets one.
-  const keepsNewline = blank || /** @type {string} */ (originalText).endsWith('\n');
-  const text = keepsNewline ? `${body}\n` : body;
-  // Keep CRLF files CRLF; raw newlines never occur inside JSON strings, so this only touches line breaks.
-  const crlf = !blank && /** @type {string} */ (originalText).includes('\r\n');
-  return { text: crlf ? text.replace(/\n/g, '\r\n') : text, changed: true, added };
+  return { text: serializeLike(root, originalText, blank), changed: true, added };
+}
+
+/** @returns {SettingsAdditions} */
+const noEntries = () => ({ denyRules: [], hooks: [] });
+
+/**
+ * Removes entries from settings.json text, then adds entries like mergeSettings (only those not already there).
+ * `remove` holds the entries harness-kit recorded and no longer wants: a deny rule is removed where `permissions.deny`
+ * holds exactly that string (every occurrence), a hook group where `hooks.<event>` holds a structurally identical group
+ * (key order ignored). An entry that is not there as written is reported in `notFound` and nothing else is touched for
+ * it (the user changed or removed it by hand; it is theirs now).
+ * When a removal empties `permissions.deny` or `hooks.<event>`, that key goes, and when that empties `permissions` or
+ * `hooks`, that key goes too; a list or object that was already empty stays as it was. Everything else keeps its value
+ * and position, and the same rules as mergeSettings apply: the original's indentation, final newline and CRLF are kept,
+ * text that is not valid JSON or has an unexpected shape is refused, and so is a rewrite that would change more than
+ * whitespace ('lossy', with what to change by hand in the message).
+ * @param {string | null} originalText null when the file does not exist
+ * @param {{ add: SettingsAdditions, remove: SettingsAdditions }} change
+ * @returns {{ text: string, changed: boolean, added: SettingsAdditions, removed: SettingsAdditions, notFound: SettingsAdditions }}
+ */
+export function editSettings(originalText, { add, remove }) {
+  const { blank, root, canonicalOriginal } = parseSettingsRoot(originalText);
+  const added = noEntries();
+  const removed = noEntries();
+  const notFound = noEntries();
+
+  // permissions.deny, on a copy: the parsed tree is only changed once the rewrite is known to be safe.
+  const { permissionsRaw, denyRaw } = denyOf(root);
+  /** @type {unknown[]} */
+  let deny = denyRaw ? [...denyRaw] : [];
+  for (const rule of remove.denyRules) {
+    if (!deny.includes(rule)) { notFound.denyRules.push(rule); continue; }
+    deny = deny.filter((r) => r !== rule);
+    removed.denyRules.push(rule);
+  }
+  for (const rule of add.denyRules) {
+    if (deny.includes(rule)) continue;
+    deny.push(rule);
+    added.denyRules.push(rule);
+  }
+
+  // hooks, per event on a copy: removals first, then additions skip a group that is already there.
+  const hooksRaw = hooksOf(root);
+  const hooksRoot = hooksRaw ?? {};
+  /** @type {Map<string, unknown[]>} */
+  const touched = new Map();
+  /** @type {Set<string>} the events a removal took a group from */
+  const removedFrom = new Set();
+  const groupsCopy = (/** @type {string} */ event) => touched.get(event) ?? [...groupsOf(hooksRoot, event)];
+  for (const { event, group } of remove.hooks) {
+    const groups = groupsCopy(event);
+    const kept = groups.filter((g) => !isDeepStrictEqual(g, group));
+    touched.set(event, kept);
+    if (kept.length === groups.length) { notFound.hooks.push({ event, group }); continue; }
+    removed.hooks.push({ event, group });
+    removedFrom.add(event);
+  }
+  for (const { event, group } of add.hooks) {
+    const groups = groupsCopy(event);
+    touched.set(event, groups);
+    if (groups.some((g) => isDeepStrictEqual(g, group))) continue;
+    groups.push(group);
+    added.hooks.push({ event, group });
+  }
+
+  const denyChanged = removed.denyRules.length > 0 || added.denyRules.length > 0;
+  const hooksChanged = removed.hooks.length > 0 || added.hooks.length > 0;
+  if (!denyChanged && !hooksChanged) {
+    // Nothing to change: the text stays as it is, and a missing file is not created.
+    return { text: originalText ?? '', changed: false, added, removed, notFound };
+  }
+
+  if (isLossy(originalText, blank, canonicalOriginal)) {
+    const removeSnippet = removed.denyRules.length > 0 || removed.hooks.length > 0 ? ` Remove: ${settingsSnippet(removed)}` : '';
+    const addSnippet = added.denyRules.length > 0 || added.hooks.length > 0 ? ` Add: ${settingsSnippet(added)}` : '';
+    throw new SettingsParseError(
+      `${LOSSY_CAUSE} Change .claude/settings.json by hand instead, then run again.${removeSnippet}${addSnippet}`,
+      'lossy',
+      settingsSnippet(added),
+    );
+  }
+
+  // Assign in place, so existing keys keep their position and new keys land after them.
+  if (denyChanged) {
+    if (deny.length === 0 && removed.denyRules.length > 0) {
+      // The removal emptied the list: the key goes, and so does `permissions` when nothing else is in it.
+      const { deny: _deny, ...rest } = permissionsRaw ?? {};
+      if (Object.keys(rest).length > 0) root.permissions = rest;
+      else delete root.permissions;
+    } else {
+      root.permissions = { ...(permissionsRaw ?? {}), deny };
+    }
+  }
+  if (hooksChanged) {
+    /** @type {Record<string, unknown>} */
+    const nextHooks = { ...hooksRoot };
+    for (const [event, groups] of touched) {
+      if (groups.length === 0 && removedFrom.has(event)) delete nextHooks[event];
+      else if (groups.length > 0 || Object.hasOwn(hooksRoot, event)) nextHooks[event] = groups;
+    }
+    if (Object.keys(nextHooks).length === 0 && removedFrom.size > 0) delete root.hooks;
+    else root.hooks = nextHooks;
+  }
+
+  return { text: serializeLike(root, originalText, blank), changed: true, added, removed, notFound };
 }

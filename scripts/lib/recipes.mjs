@@ -176,6 +176,13 @@ export function hookScriptPath(recipeId) {
 }
 
 /**
+ * Plain-language description of a hook's scope, as the preview shows it (the hooks block and the change summary).
+ * @param {string} scope `entry`, `role:<id>` or `project`
+ * @returns {string} e.g. `entry skill scope`, `reviewer scope`, `whole project`
+ */
+export const scopeLabel = (scope) => (scope === 'entry' ? 'entry skill scope' : scope.startsWith('role:') ? `${scope.slice(5)} scope` : 'whole project');
+
+/**
  * Builds a hook group from a recipe and parameters. Throws if validation fails (so unvalidated values never get mixed into a command).
  * @param {Recipe} recipe
  * @param {Record<string, unknown>} params

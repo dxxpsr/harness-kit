@@ -27,6 +27,7 @@ Each command recipe's script is copied once into `.claude/hooks/harness-kit/` an
 - If `status` shows `protection.installed: true`, keep `envProtection: true`; the preview shows it as `installed`.
 - `envExceptions`: keep `.env.example`. Add another name only when the user says that file is a template with no real values (for example `.env.sample` or `.env.template`). The script accepts only names that end with `.example`, `.sample`, `.template` or `.dist`; anything else, such as `.env`, `.envrc` or `.env.local`, is rejected (`BP_ENV_EXCEPTION_INVALID`), because an exception switches the protection off for that file. `[]` (no exceptions) is allowed; at most 10 names.
 - Set `envProtection: false` only when the user explicitly asks to turn protection off after you have explained what it protects.
+- A blueprint never removes protection that is already installed, and once the user set a protection level with `/harness-kit:edit`, installs and edits keep that level whatever `projectBaseline` says. Turning a layer off, or on again, is done with `/harness-kit:edit` (`editing.md`, "Changing the protection"). In an edit draft, keep `projectBaseline` as recorded.
 
 ## `output-check` goes on roles that produce file outputs
 

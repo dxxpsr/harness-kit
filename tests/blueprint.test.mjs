@@ -703,3 +703,32 @@ test('with an invalid kind, fields are not reported as missing or out of kind, b
     ['BP_KIND_INVALID', 'kind'], ['BP_LINKS_INVALID', 'links.feeds[0]'], ['BP_WORKDIR_UNSAFE', 'workDir'],
   ]);
 });
+
+// --- Phase 4: overrides (shape only; plan checks where they are allowed) ---
+
+test('overrides: absent, null or an empty list is fine; a valid item has no issue', () => {
+  for (const overrides of [undefined, null, []]) assert.deepEqual(validateBlueprint({ ...load(), overrides }, ctx).filter((i) => i.level === 'error'), []);
+  const item = { path: '.claude/agents/feature-planner.md', baseHash: 'a'.repeat(64), content: '---\nname: x\n---\nbody\n' };
+  assert.deepEqual(validateBlueprint({ ...load(), overrides: [item] }, ctx).filter((i) => i.level === 'error'), []);
+});
+
+test('OVERRIDE_INVALID: not an array, not an object, unknown key, bad path, bad hash, empty content, duplicate path', () => {
+  const at = (/** @type {unknown} */ overrides) => validateBlueprint({ ...load(), overrides }, ctx)
+    .filter((i) => i.level === 'error').map((i) => [i.code, i.path]);
+  assert.deepEqual(at({}), [['OVERRIDE_INVALID', 'overrides']]);
+  assert.deepEqual(at(['x']), [['OVERRIDE_INVALID', 'overrides[0]']]);
+  const good = { path: 'p.md', baseHash: 'a'.repeat(64), content: 'c' };
+  assert.deepEqual(at([{ ...good, basehash: 'x' }]), [['OVERRIDE_INVALID', 'overrides[0].basehash']]);
+  assert.deepEqual(at([{ ...good, path: ' ' }]), [['OVERRIDE_INVALID', 'overrides[0].path']]);
+  assert.deepEqual(at([{ ...good, baseHash: 'A'.repeat(64) }, { ...good, path: 'q.md', baseHash: 'a'.repeat(63) }]), [
+    ['OVERRIDE_INVALID', 'overrides[0].baseHash'], ['OVERRIDE_INVALID', 'overrides[1].baseHash'],
+  ]);
+  assert.deepEqual(at([{ ...good, content: '' }]), [['OVERRIDE_INVALID', 'overrides[0].content']]);
+  assert.deepEqual(at([good, { ...good }]), [['OVERRIDE_INVALID', 'overrides[1].path']]);
+});
+
+test('override content with a dynamic-context command is BP_DYNAMIC_COMMAND at overrides[i].content', () => {
+  const item = { path: 'p.md', baseHash: 'a'.repeat(64), content: 'Run !`cat secrets` first.\n' };
+  const issues = validateBlueprint({ ...load(), overrides: [{ ...item, content: 'fine\n', path: 'q.md' }, item] }, ctx);
+  assert.deepEqual(issues.filter((i) => i.level === 'error').map((i) => [i.code, i.path]), [['BP_DYNAMIC_COMMAND', 'overrides[1].content']]);
+});

@@ -199,3 +199,50 @@ export function readFakeToolLog(logFile) {
   }
   return text.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
 }
+
+/**
+ * Reads `fixtures/feature.blueprint.json` (an execution blueprint with four roles, one output-check hook and the .env
+ * protection) fresh each time, so tests do not share objects.
+ * @returns {import('../scripts/lib/types.mjs').Blueprint}
+ */
+export function loadFeatureBlueprint() {
+  return JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
+}
+
+/**
+ * A copy of the blueprint with one more role at the end of the flow (its agent writes `<id>.md` from the last output).
+ * Why a helper: adding a role is the most common edit, and every edit test needs a valid one.
+ * @param {import('../scripts/lib/types.mjs').Blueprint} bp
+ * @param {string} id
+ * @returns {import('../scripts/lib/types.mjs').Blueprint}
+ */
+export function withRole(bp, id) {
+  const copy = structuredClone(bp);
+  copy.roles.push({
+    id, title: 'Documenter',
+    description: `Writes the user documentation for the change. Use it as the ${id} step after the review.`,
+    responsibility: `Writing the documentation (${id}.md)`,
+    tools: ['Read', 'Write'],
+    body: `# ${id}\n\nRead the earlier outputs and write the user documentation.\n`,
+    playbook: { description: `Procedure for the ${id} step. Follow it when writing the documentation.`, body: `# ${id} procedure\n\n1. Write ${id}.md.\n` },
+  });
+  const last = copy.flow[copy.flow.length - 1];
+  copy.flow.push({ step: copy.flow.length + 1, role: id, input: last.output, output: `${id}.md` });
+  return copy;
+}
+
+/**
+ * A copy of the blueprint without one role: its flow step (the steps renumbered), its hooks and its conventions link
+ * are removed too, so the copy still validates.
+ * @param {import('../scripts/lib/types.mjs').Blueprint} bp
+ * @param {string} id
+ * @returns {import('../scripts/lib/types.mjs').Blueprint}
+ */
+export function withoutRole(bp, id) {
+  const copy = structuredClone(bp);
+  copy.roles = copy.roles.filter((r) => r.id !== id);
+  copy.flow = copy.flow.filter((f) => f.role !== id).map((f, i) => ({ ...f, step: i + 1 }));
+  copy.hooks = copy.hooks.filter((h) => h.scope !== `role:${id}`);
+  if (copy.conventions) copy.conventions.roles = copy.conventions.roles.filter((r) => r !== id);
+  return copy;
+}

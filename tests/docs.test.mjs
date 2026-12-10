@@ -4,9 +4,9 @@
 // a dangling reference path or mismatched manifests would silently degrade every generated harness.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { parseFrontmatter } from '../scripts/lib/frontmatter.mjs';
 import { validateBlueprint } from '../scripts/lib/blueprint.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
@@ -15,6 +15,8 @@ import {
   renderFlowSection, renderInterviewSection, renderHandoffFormatSection, renderPlanHandoffSection, renderAfterHandoffSection,
 } from '../scripts/lib/render.mjs';
 import { SKILL_DESCRIPTION_MAX, SKILL_BODY_WARN_LINES } from '../scripts/lib/constants.mjs';
+import { backupPathOf, BACKUPS_DIR } from '../scripts/lib/apply.mjs';
+import { main } from '../scripts/kit.mjs';
 import { makeTempProject, removeTempProject, loadBlogPair } from './helpers.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -29,7 +31,10 @@ const REFERENCE_DOCS = [
   'role-design', 'blueprint-schema', 'writing-agents', 'writing-skills', 'hook-selection', 'usage-guide', 'codebase-analysis', 'templates',
   'planning-harness',
 ];
+// Every reference doc, including the ones only /harness-kit:edit reads (editing.md). The language and limit checks cover all.
+const ALL_REFERENCE_DOCS = readdirSync(join(ROOT, 'references')).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, '')).sort();
 const ANALYST_AGENT = 'agents/codebase-analyst.md';
+const EDIT_SKILL = 'skills/edit/SKILL.md';
 // Hangul syllables and jamo. Docs are English; Korean is allowed only for trigger phrases in the skill description.
 const HANGUL = /[ᄀ-ᇿ㄰-㆏가-힯]/;
 
@@ -224,12 +229,19 @@ const PLANNING_BLUEPRINT_CODES = [
   'BP_HANDOFF_UNCHECKED', 'BP_LINKS_INVALID',
 ];
 const PLAN_LEVEL_CODES = ['LINK_TARGET_NOT_IN_PLAN', 'PAIR_INVALID', 'NAME_COLLISION'];
+// The codes phase 4 added for edit and protection plans (guards the collectors below against missing a module).
+const EDIT_PLAN_CODES = [
+  'OVERRIDE_NOT_IN_EDIT', 'OVERRIDE_PATH_UNKNOWN', 'OVERRIDE_NOT_NEEDED', 'OVERRIDE_STALE', 'OVERRIDE_HOOKS_CHANGED', 'EDIT_DUPLICATE',
+  'HARNESS_NOT_FOUND', 'LINK_TARGET_UNKNOWN', 'LINK_NOT_MUTUAL', 'LINKED_PEER_NOT_IN_PLAN', 'LINK_FOLDERS_OVERLAP',
+  'PROJECT_BASELINE_MISMATCH', 'HOOK_SCRIPT_KEPT', 'PROTECTION_ENTRY_NOT_FOUND',
+];
 
 test('blueprint-schema.md names every blueprint and plan-level code the code emits', () => {
   // Why: Claude looks each [error] code up in this file to fix the draft. blueprint.mjs holds the per-blueprint checks,
-  // links.mjs the checks of a plan as a whole (links and pairs).
-  const emitted = codesIn(['scripts/lib/blueprint.mjs', 'scripts/lib/links.mjs']);
-  for (const code of [...PLANNING_BLUEPRINT_CODES, ...PLAN_LEVEL_CODES, 'BP_NOT_OBJECT']) {
+  // links.mjs the checks of a plan as a whole (links and pairs), edit.mjs those of an edit plan (overrides, removals,
+  // links between installed harnesses) and protection.mjs those of a protection plan.
+  const emitted = codesIn(['scripts/lib/blueprint.mjs', 'scripts/lib/links.mjs', 'scripts/lib/edit.mjs', 'scripts/lib/protection.mjs']);
+  for (const code of [...PLANNING_BLUEPRINT_CODES, ...PLAN_LEVEL_CODES, ...EDIT_PLAN_CODES, 'BP_NOT_OBJECT', 'OVERRIDE_INVALID']) {
     assert.ok(emitted.has(code), `the code collector missed ${code}`);
   }
   const schema = read('references/blueprint-schema.md');
@@ -289,7 +301,7 @@ test('the planning checklist items the docs prescribe are the ones the domain-pl
 });
 
 test('every template file a reference doc points to exists', () => {
-  const docs = REFERENCE_DOCS.map((name) => read(`references/${name}.md`)).join('\n');
+  const docs = ALL_REFERENCE_DOCS.map((name) => read(`references/${name}.md`)).join('\n');
   const paths = [...docs.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/templates\/([a-z0-9-]+\.json)/g)].map((m) => m[1]);
   assert.ok(paths.includes('domain-planning.json'), 'the schema points to the planning template as the complete planning example');
   for (const file of paths) assert.ok(existsSync(join(ROOT, 'templates', file)), `templates/${file} is referenced but missing`);
@@ -396,7 +408,9 @@ test('the check skill runs only the read-only validate command and changes no fi
   assert.ok(body.includes('Never run `apply`'), 'the skill must forbid apply');
   assert.ok(body.includes('Do not create, edit or delete any file'), 'the skill must forbid changing files');
   assert.ok(body.includes('Do not read `.env`-family files'), 'the skill must forbid reading .env files');
-  assert.ok(body.includes('/harness-kit:new'), 'the skill must point to rebuilding under a new name');
+  // Fixes that regenerate or change harness files go through /harness-kit:edit (no longer "planned").
+  assert.ok(body.includes('/harness-kit:edit'), 'the skill must point to /harness-kit:edit for fixes that rebuild files');
+  assert.doesNotMatch(body, /guided edit command|planned for a later version|cannot be rebuilt under the same name/);
   // Same Node.js check as the new skill, and no dynamic-context commands (they abort the skill when not allowed).
   assert.ok(body.includes('Run `node --version` with the Bash tool.') && body.includes('v18.3.0'));
   assert.doesNotMatch(body, /!`/);
@@ -413,6 +427,283 @@ test('the check skill explains every issue code validate can emit, and only thos
   const documented = new Set([...body.matchAll(/^\| `([A-Z0-9_]+)` \|/gm)].map((m) => m[1]));
   assert.deepEqual([...emitted].filter((c) => !documented.has(c)).sort(), [], 'codes missing from the check skill table');
   assert.deepEqual([...documented].filter((c) => !emitted.has(c)).sort(), [], 'table rows for codes validate no longer emits');
+});
+
+// --- /harness-kit:edit ---
+
+// The references the edit skill must wire in: editing.md for the edit rules, plus every guide a change may need.
+const EDIT_REFERENCE_DOCS = [
+  'editing', 'blueprint-schema', 'role-design', 'writing-agents', 'writing-skills', 'hook-selection', 'planning-harness',
+  'codebase-analysis', 'templates', 'usage-guide',
+];
+
+test('edit SKILL.md frontmatter and trigger phrases', () => {
+  const { hasFrontmatter, data, body } = parseFrontmatter(read(EDIT_SKILL));
+  assert.equal(hasFrontmatter, true);
+  assert.equal(data.name, 'edit');
+  assert.equal(data['argument-hint'], '[what to change]');
+  assert.ok(typeof data.description === 'string' && data.description.trim() !== '');
+  // Claude Code cuts description + when_to_use together at the limit; validate warns past it.
+  const listed = `${String(data.description)}${typeof data.when_to_use === 'string' ? data.when_to_use : ''}`;
+  assert.ok(listed.length <= SKILL_DESCRIPTION_MAX, `description and when_to_use are ${listed.length} characters`);
+  // A plain-language request ("add a role to my harness") must be able to trigger it, so model invocation stays allowed.
+  assert.equal('disable-model-invocation' in data, false);
+  for (const phrase of [
+    'change my harness', 'add a role to my harness', 'remove a hook', 'delete my harness', 'analyze the code again', 'change the .env protection',
+    '하네스 수정해줘', '역할 추가해줘', '훅 빼줘', '하네스 삭제해줘', '규칙 다시 분석해줘', '보호 설정 바꿔줘',
+  ]) {
+    assert.ok(listed.includes(phrase), `description must list the trigger phrase: ${phrase}`);
+  }
+  assert.ok(body.split('\n').length <= SKILL_BODY_WARN_LINES, 'edit SKILL.md body must stay within the recommended line limit');
+  assert.equal(HANGUL.test(body), false, 'edit SKILL.md body contains Korean text');
+  // Same Node.js check as the other skills, and no dynamic-context commands (they abort the skill when not allowed).
+  assert.ok(body.includes('Run `node --version` with the Bash tool.') && body.includes('v18.3.0') && body.includes('Node.js 18.3 or later'));
+  assert.doesNotMatch(body, /!`/);
+  assert.doesNotMatch(body, /```!/);
+});
+
+test('the edit skill states its safety rules', () => {
+  const { body } = parseFrontmatter(read(EDIT_SKILL));
+  for (const text of [
+    'Do not create or modify files under `.claude/` directly',
+    '.claude/harness-kit/drafts/<name>.blueprint.json',
+    'Do not run `apply` without the user\'s approval',
+    'Do not read `.env`-family files',
+    'Do not invent hooks that are not in the recipes.',
+    'Never add an override for a file the change does not touch.',
+    'as `baseHash`',
+    'Do not commit anything.',
+    // Re-analysis uses the plugin's read-only analyst, never Claude reading the code itself.
+    'harness-kit:codebase-analyst',
+  ]) {
+    assert.ok(body.includes(text), `the edit skill must say: ${text}`);
+  }
+});
+
+test('every reference file the edit skill refers to exists, and it reads the edit guide', () => {
+  const { body } = parseFrontmatter(read(EDIT_SKILL));
+  const referenced = new Set([...body.matchAll(/references\/([A-Za-z0-9_-]+)\.md|`([a-z-]+)\.md`/g)].map((m) => m[1] ?? m[2]));
+  for (const name of EDIT_REFERENCE_DOCS) assert.ok(referenced.has(name), `the edit skill does not refer to ${name}.md`);
+  assert.ok(body.includes('${CLAUDE_PLUGIN_ROOT}/references/editing.md'), 'the edit skill must read editing.md by its plugin path');
+  for (const name of [...body.matchAll(/references\/([A-Za-z0-9_-]+)\.md/g)].map((m) => m[1])) {
+    assert.ok(existsSync(join(ROOT, 'references', `${name}.md`)), `references/${name}.md is referenced but missing`);
+  }
+  // The sections the skill sends Claude to must exist in those files.
+  const sections = [
+    ['references/editing.md', ['## How an edit works', '## What show prints', '## What happens to each file', '## Files the user edited: overrides',
+      '## Removing roles, hooks and harnesses', '## Links between installed harnesses', '## Backups and undo', '## Changing the protection',
+      '## Reading the edit preview']],
+    ['references/codebase-analysis.md', ['## Analyzing again']],
+    ['references/planning-harness.md', ['## Linking installed harnesses', '## Linked pairs']],
+    ['references/blueprint-schema.md', ['## Edit plans']],
+  ];
+  for (const [file, headings] of sections) {
+    const md = read(file);
+    for (const h of headings) assert.ok(md.includes(`\n${h}\n`), `${file} must have the section ${h}`);
+  }
+});
+
+/**
+ * The kit.mjs invocations of a skill body: every line that starts with the plugin-root command.
+ * @param {string} body
+ * @returns {string[]} the arguments after `kit.mjs"`, as written
+ */
+function kitInvocations(body) {
+  const prefix = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" ';
+  return body.split('\n').filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length));
+}
+
+/**
+ * Splits a command line into arguments, honoring double quotes (the skill quotes every path).
+ * @param {string} line
+ * @returns {string[]}
+ */
+function splitArgs(line) {
+  return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+}
+
+test('every kit.mjs command form in the edit skill is one the CLI accepts', async () => {
+  const { body } = parseFrontmatter(read(EDIT_SKILL));
+  const forms = kitInvocations(body);
+  // Every mention of the script is one of these full-line forms: no inline variant can slip past this check.
+  assert.equal((body.match(/kit\.mjs"/g) ?? []).length, forms.length, 'every kit.mjs" invocation must be a full command line');
+  for (const needed of ['status --project', 'show <name> --project', 'scan --project', 'plan --edit "', 'apply --edit "', 'validate --project',
+    'plan --edit --remove <name>', '--remove <name> --approved', 'plan --protection <level> --project', '--env-exception <file>',
+    // The two renders an override is merged from: the file before (from the record) and now (from the drafts).
+    'show <name> --file "<path>" --project', 'render --edit "']) {
+    assert.ok(forms.some((f) => f.includes(needed)), `the edit skill must give the form: ${needed}`);
+  }
+  // render prints a file of the same plan, so it takes the plan's --edit; it never needs --approved.
+  for (const f of forms.filter((x) => x.startsWith('render '))) {
+    assert.match(f, /^render --edit .* --file "<path>" --project "<project-root>"$/, f);
+  }
+  // apply always takes exactly the arguments of the plan the user approved, plus --approved.
+  for (const f of forms.filter((x) => x.startsWith('plan '))) {
+    const apply = `apply ${f.slice('plan '.length).replace(' --project "<project-root>"', ' --approved <approval-code> --project "<project-root>"')}`;
+    assert.ok(forms.includes(apply), `the edit skill must give the apply form of: ${f}`);
+  }
+  assert.ok(forms.every((f) => !/^(plan|apply) /.test(f) || /--edit|--protection/.test(f)), 'every plan and apply form is an edit or a protection plan');
+
+  const dir = makeTempProject({});
+  const home = makeTempProject({});
+  try {
+    // Real drafts, so the CLI reads them: a planning and an execution blueprint that link each other.
+    const [planning, execution] = loadBlogPair();
+    for (const bp of [planning, execution]) {
+      const file = join(dir, '.claude', 'harness-kit', 'drafts', `${bp.name}.blueprint.json`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(bp), 'utf8');
+    }
+    const values = {
+      '<project-root>': dir, '<name>': execution.name, '<p>': planning.name, '<e>': execution.name, '<other>': planning.name,
+      '<approval-code>': '000000000000', '<file>': '.env.sample', '<path>': '.claude/agents/blog-writer.md',
+    };
+    for (const form of forms) {
+      // `off` takes no exception, so a form with --env-exception is tried with the two levels that take one.
+      const levels = form.includes('<level>') ? (form.includes('--env-exception') ? ['full', 'deny-only'] : ['full', 'deny-only', 'off']) : [null];
+      for (const level of levels) {
+        let line = form;
+        for (const [k, v] of Object.entries(values)) line = line.split(k).join(v);
+        if (level !== null) line = line.split('<level>').join(level);
+        assert.doesNotMatch(line, /<[a-z-]+>/, `unfilled placeholder in: ${form}`);
+        /** @type {string[]} */
+        const err = [];
+        const code = await main(splitArgs(line), { cwd: dir, homeDir: home, now: '2026-12-10T00:00:00Z', out: () => {}, err: (t) => err.push(t) });
+        // Exit 2 is a command-line problem; 0 and 1 mean the CLI accepted the form (1: the plan has errors, a wrong code...).
+        assert.notEqual(code, 2, `the CLI refused: ${form} (${level ?? ''})\n${err.join('\n')}`);
+      }
+    }
+  } finally {
+    removeTempProject(dir);
+    removeTempProject(home);
+  }
+});
+
+test('the edit skill says what to do for every code an edit or a protection change can stop or warn on', () => {
+  // Why: Steps 5, 6 and 8 and the protection steps are the tables Claude follows; an undocumented code leaves it guessing.
+  const { body } = parseFrontmatter(read(EDIT_SKILL));
+  const emitted = codesIn(['scripts/lib/edit.mjs', 'scripts/lib/protection.mjs', 'scripts/lib/apply.mjs']);
+  for (const code of [...EDIT_PLAN_CODES, 'APPLY_DISK_CHANGED', 'APPLY_WRITE_FAILED']) assert.ok(emitted.has(code), `the code collector missed ${code}`);
+  const expected = [...emitted, 'OVERRIDE_INVALID', 'RECORD_PARSE', 'RECORD_TOO_NEW', 'NAME_COLLISION', 'ENTRY_SHADOWED', 'CONVENTIONS_EVIDENCE_MISSING',
+    'BP_ENV_EXCEPTION_INVALID', 'BP_ENV_EXCEPTIONS_TOO_MANY'];
+  assert.deepEqual(expected.filter((c) => !body.includes(`\`${c}\``)).sort(), [], 'codes the edit skill does not name');
+});
+
+test('every code the plan, edit, link, protection, show and apply modules emit is documented', () => {
+  // Why: these are the codes `plan` and `apply` print. Claude looks each one up in the docs it was given.
+  const emitted = codesIn([
+    'scripts/lib/plan.mjs', 'scripts/lib/edit.mjs', 'scripts/lib/links.mjs', 'scripts/lib/protection.mjs', 'scripts/lib/apply.mjs',
+    'scripts/lib/show.mjs', 'scripts/lib/records.mjs',
+  ]);
+  for (const code of [...EDIT_PLAN_CODES, 'APPLY_DISK_CHANGED', 'RECORD_TOO_NEW', 'PAIR_INVALID']) assert.ok(emitted.has(code), `the code collector missed ${code}`);
+  const docs = ['references/blueprint-schema.md', 'references/editing.md', 'references/codebase-analysis.md', EDIT_SKILL, 'skills/new/SKILL.md', CHECK_SKILL]
+    .map(read).join('\n');
+  assert.deepEqual([...emitted].filter((c) => !docs.includes(c)).sort(), [], 'codes no doc explains');
+});
+
+test('the CLI output the edit docs tell Claude to react to is what the code prints', () => {
+  // Why: the skill branches on these exact strings; if the code's wording changes, it would take the wrong branch.
+  const skill = parseFrontmatter(read(EDIT_SKILL)).body;
+  const guide = read('references/editing.md');
+  const contracts = [
+    { doc: skill, text: 'Blueprint file is not valid JSON', source: 'scripts/kit.mjs' },
+    { doc: skill, text: 'APPROVAL_MISMATCH', source: 'scripts/kit.mjs' },
+    { doc: skill, text: 'Everything was rolled back.', source: 'scripts/kit.mjs' },
+    { doc: skill, text: 'Nothing was written.', source: 'scripts/kit.mjs' },
+    { doc: skill, text: 'WARNING: Rollback incomplete.', source: 'scripts/kit.mjs' },
+    { doc: skill, text: '`Updated.`', source: 'scripts/kit.mjs', literal: 'Updated.' },
+    { doc: skill, text: 'Deleted (moved to the backup):', source: 'scripts/kit.mjs' },
+    { doc: skill, text: '(backup.json lists what changed)', source: 'scripts/kit.mjs' },
+    { doc: skill, text: '[Your edited files]', source: 'scripts/lib/preview.mjs' },
+    { doc: skill, text: '(current ⇒ proposed)', source: 'scripts/lib/preview.mjs' },
+    { doc: skill, text: '[Changes · <name>]', source: 'scripts/lib/preview.mjs', literal: '[Changes · ' },
+    { doc: skill, text: '(no changes)', source: 'scripts/lib/changes.mjs' },
+    { doc: skill, text: 'Protection plan  (<current> ⇒ <target>)', source: 'scripts/lib/preview.mjs', literal: 'Protection plan  (' },
+    { doc: skill, text: 'This file already exists, but the install record of this harness does not list it', source: 'scripts/lib/edit.mjs' },
+    { doc: skill, text: 'This file already exists.', source: 'scripts/lib/plan.mjs' },
+    { doc: guide, text: 'kept as you edited it', source: 'scripts/lib/preview.mjs' },
+    { doc: guide, text: 'This file of the harness was missing, so it is written again.', source: 'scripts/lib/edit.mjs' },
+    { doc: guide, text: 'The harness no longer has this file, so it moves to the backup.', source: 'scripts/lib/edit.mjs' },
+    { doc: guide, text: 'this plan does not change it', source: 'scripts/lib/preview.mjs' },
+    { doc: guide, text: 'Change .claude/settings.json by hand instead, then run again.', source: 'scripts/lib/settings.mjs' },
+    { doc: guide, text: '[Settings · .claude/settings.json]', source: 'scripts/lib/preview.mjs' },
+  ];
+  for (const { doc, text, source, literal } of contracts) {
+    assert.ok(doc.includes(text), `the edit docs must mention: ${text}`);
+    assert.ok(read(source).includes(literal ?? text), `${source} no longer emits: ${literal ?? text}`);
+  }
+  // The backup line is built from the backups folder; the guide quotes it whole.
+  assert.ok(guide.includes(`Backup: every replaced or deleted file is copied to ${BACKUPS_DIR}/<apply time>/ first.`));
+});
+
+test('overrides are merged from show --file and render: the conflict reason, the skill and the guide agree, and nothing says to guess', () => {
+  // Why: the conflict reason is what Claude sees first; it must name the commands the skill gives, in their real form.
+  const edit = read('scripts/lib/edit.mjs');
+  assert.ok(edit.includes('Run kit.mjs show ${harness} --file ${filePath} (what harness-kit wrote before)'));
+  assert.ok(edit.includes('kit.mjs render <your drafts> --edit --file ${filePath} (what it would write now)'));
+  const skill = parseFrontmatter(read(EDIT_SKILL)).body;
+  const guide = read('references/editing.md');
+  for (const doc of [skill, guide]) {
+    for (const text of ['show <name> --file', 'render', 'FILE_NOT_RENDERED', 'RENDER_UNAVAILABLE', 'generated sections']) {
+      assert.ok(doc.includes(text), `the override docs must mention: ${text}`);
+    }
+  }
+  // The skill's Step 5 row recognizes the reason by the commands it names.
+  assert.ok(skill.includes('names `kit.mjs show <name> --file`, `kit.mjs render` and a hash'));
+  // The three versions, and where the user's changes come from.
+  assert.ok(guide.includes('The user\'s changes are exactly what differs between before and now.'));
+  assert.ok(skill.includes('The user\'s changes are exactly what differs between before and now'));
+  // No instruction to imitate generated text, or to send the user to choose because the hook block is unknown.
+  const stale = /the way harness-kit writes it|same headings, wording and layout|If you cannot be sure of it|do not guess|giving up their own changes/i;
+  for (const [name, doc] of [['edit skill', skill], ['editing.md', guide], ['blueprint-schema.md', read('references/blueprint-schema.md')]]) {
+    assert.doesNotMatch(doc, stale, name);
+  }
+  // The protection steps read the current level from status.
+  assert.ok(skill.includes('`protection.level`') && skill.includes('`protection.choice`'));
+});
+
+test('the undo instructions use the layout apply writes the backup in', () => {
+  // Why: apply stores `.claude/x` at `<backup>/x` (a nested .claude/skills folder would be found by Claude Code); undo
+  // instructions with the full path would send the user to files that do not exist.
+  assert.equal(backupPathOf('.claude/skills/blog/SKILL.md'), 'skills/blog/SKILL.md');
+  assert.equal(backupPathOf('.claude/agents/blog-writer.md'), 'agents/blog-writer.md');
+  assert.match(read('scripts/lib/apply.mjs'), /without the leading \.claude\//);
+  const skill = parseFrontmatter(read(EDIT_SKILL)).body;
+  const guide = read('references/editing.md');
+  assert.ok(skill.includes('`<backup>/skills/<name>/SKILL.md` goes back to `.claude/skills/<name>/SKILL.md`'));
+  assert.ok(guide.includes('`<backup>/skills/blog/SKILL.md` back to `.claude/skills/blog/SKILL.md`'));
+  for (const text of ['without the leading `.claude/`', 'backup.json', '`layout`', '`replaced`', '`deleted`', '`created`', '.gitignore']) {
+    assert.ok(guide.includes(text), `editing.md must mention ${text}`);
+  }
+  for (const file of [EDIT_SKILL, 'references/editing.md', 'README.md', 'README.ko.md', 'references/usage-guide.md']) {
+    assert.doesNotMatch(read(file), /backups\/[^\s`]*\/\.claude\//, `${file} shows a backup path with .claude/ inside`);
+  }
+});
+
+test('no doc calls changing, linking or removing an installed harness planned', () => {
+  // Phase 4: /harness-kit:edit exists, so every "planned" or "later version" pointer to it must be gone.
+  const stale = /guided edit command|planned for a later version|comes with the edit command|a later version|cannot be linked|cannot modify an existing harness/i;
+  for (const file of ['skills/new/SKILL.md', CHECK_SKILL, EDIT_SKILL, ...ALL_REFERENCE_DOCS.map((n) => `references/${n}.md`), 'README.md', ANALYST_AGENT]) {
+    assert.doesNotMatch(read(file), stale, file);
+  }
+  assert.doesNotMatch(read('README.ko.md'), /예정입니다|이후 버전/, 'README.ko.md');
+  const newBody = parseFrontmatter(read('skills/new/SKILL.md')).body;
+  assert.ok(newBody.includes('/harness-kit:edit'), 'the new skill must point to /harness-kit:edit');
+  // The analyst may be started by the edit skill too (re-analysis), and says so.
+  assert.match(String(parseFrontmatter(read(ANALYST_AGENT)).data.description), /\/harness-kit:edit/);
+});
+
+test('both READMEs describe /harness-kit:edit, its backups and the protection levels', () => {
+  const editDescription = String(parseFrontmatter(read(EDIT_SKILL)).data.description);
+  for (const [file, phrase] of [['README.md', 'change my harness'], ['README.ko.md', '하네스 수정해줘']]) {
+    const md = read(file);
+    for (const text of ['/harness-kit:edit', '.claude/harness-kit/backups/', 'backup.json', '`deny-only`', '`off`', '`full`', '.claude/harness-kit/backups/` |']) {
+      assert.ok(md.includes(text), `${file} must mention ${text}`);
+    }
+    // The edit example in each README is a phrase the edit skill triggers on.
+    assert.ok(readmeStructure(md).fences.includes(`/harness-kit:edit\n# or\n${phrase}`), `${file}: /harness-kit:edit example`);
+    assert.ok(editDescription.includes(phrase), phrase);
+  }
 });
 
 // --- README.md and README.ko.md ---
@@ -483,7 +774,7 @@ test('both READMEs describe planning harnesses and linked pairs as available', (
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
   }
-  // Only editing (and linking) an installed harness is still planned; planning harnesses are not.
+  // Nothing of phase 3 is "planned" any more.
   const plannedEn = read('README.md').split('\n').filter((l) => /planned|not yet/i.test(l));
   for (const line of plannedEn) assert.doesNotMatch(line, /planning|design/i, `README.md: ${line}`);
   const plannedKo = read('README.ko.md').split('\n').filter((l) => /예정|아직 지원/.test(l));
@@ -520,7 +811,7 @@ test('both READMEs describe the phase-2 features as available, not planned', () 
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
   }
-  // Only design/planning harnesses and editing an installed harness are still planned.
+  // Nothing of phase 2 is "planned" any more.
   const plannedEn = read('README.md').split('\n').filter((l) => /planned|not yet/i.test(l));
   for (const line of plannedEn) assert.doesNotMatch(line, /analysis|recipe|template|conventions|check/i, `README.md: ${line}`);
   const plannedKo = read('README.ko.md').split('\n').filter((l) => /예정|아직 지원/.test(l));
@@ -549,7 +840,7 @@ test('the names and versions in plugin.json and marketplace.json match', () => {
 test('the docs set no limit on the role count, the hook count or design questions', () => {
   // Why: the user decided a team may have as many roles and hooks as the work needs, and design questions have no count or round limit.
   const limits = /BP_ROLES_(MANY|TOO_MANY)|BP_HOOKS_TOO_MANY|3-5 (roles|role agents|steps)|roles \(3-5\)|at most 3 (multiple-choice )?questions|3 design questions|3-hook|more than 3 hooks|at most 3 per harness/i;
-  const files = ['skills/new/SKILL.md', ...REFERENCE_DOCS.map((name) => `references/${name}.md`), ANALYST_AGENT, 'README.md'];
+  const files = ['skills/new/SKILL.md', EDIT_SKILL, CHECK_SKILL, ...ALL_REFERENCE_DOCS.map((name) => `references/${name}.md`), ANALYST_AGENT, 'README.md'];
   for (const file of files) {
     assert.doesNotMatch(read(file), limits, file);
   }
@@ -559,7 +850,8 @@ test('the docs set no limit on the role count, the hook count or design question
 test('plugin docs are English (Korean only in the skill trigger phrases)', () => {
   const { body } = parseFrontmatter(read('skills/new/SKILL.md'));
   assert.equal(HANGUL.test(body), false, 'SKILL.md body contains Korean text');
-  for (const name of REFERENCE_DOCS) {
+  assert.equal(HANGUL.test(parseFrontmatter(read(EDIT_SKILL)).body), false, 'the edit SKILL.md body contains Korean text');
+  for (const name of ALL_REFERENCE_DOCS) {
     assert.equal(HANGUL.test(read(`references/${name}.md`)), false, `references/${name}.md contains Korean text`);
   }
   assert.equal(HANGUL.test(read('README.md')), false, 'README.md contains Korean text');

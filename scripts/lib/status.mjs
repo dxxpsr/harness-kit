@@ -5,7 +5,8 @@ import path from 'node:path';
 import { PATHS } from './constants.mjs';
 import { commandNameOf, defaultIo, listAgentPaths, listCommandFiles, listSkillPaths, readTextOrNull } from './fsutil.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
-import { readRecords, ownedPaths } from './records.mjs';
+import { keptProtectionChoice, readRecords, ownedPaths } from './records.mjs';
+import { recordedProtection } from './protection.mjs';
 import { recordLinksOf } from './links.mjs';
 import { readEnvProtection } from './settings.mjs';
 import { detectTooling } from './tooling.mjs';
@@ -156,13 +157,21 @@ function listPersonalSkills(homeDir, io) {
 }
 
 /**
- * Checks settings.json for the env deny rules. Missing file: parseable, not installed. Broken JSON: not parseable.
+ * The protection part of the report. `installed` and `settingsParseable` come from settings.json (missing file:
+ * parseable, not installed; broken JSON: not parseable). `level` is what harness-kit installed according to the project
+ * record, read exactly as a protection plan reads its current level (recordedProtection), so the level status reports
+ * is the `<current>` of the next `Protection plan  (<current> ⇒ <target>)` preview; `choice` is the level the user set
+ * with `plan --protection`, or null.
+ * Why from the record and not from settings.json: deny rules the user added by hand are theirs (`installed` still shows
+ * them), and a protection plan only ever removes what harness-kit recorded.
  * @param {string} projectDir
+ * @param {import('./types.mjs').ProjectRecord | null} project the project record (null when missing or unreadable)
  * @param {Io} io
- * @returns {{ installed: boolean, settingsParseable: boolean }}
+ * @returns {StatusReport['protection']}
  */
-function checkProtection(projectDir, io) {
-  return readEnvProtection(readTextOrNull(path.join(projectDir, PATHS.settings), io));
+function checkProtection(projectDir, project, io) {
+  const settings = readEnvProtection(readTextOrNull(path.join(projectDir, PATHS.settings), io));
+  return { ...settings, level: recordedProtection(project).level, choice: keptProtectionChoice(project) };
 }
 
 /**
@@ -237,7 +246,7 @@ export function collectStatus(projectDir, homeDir, opts) {
     commands: { project: listCommandNames(projectDir, io), personal: listCommandNames(homeDir, io) },
     personalSkills: listPersonalSkills(homeDir, io),
     harnesses,
-    protection: checkProtection(projectDir, io),
+    protection: checkProtection(projectDir, rec.project, io),
     signals: {
       envFiles: scanEnvFiles(projectDir, io),
       hasPackageJson: exists('package.json'),

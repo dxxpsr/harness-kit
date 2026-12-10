@@ -23,6 +23,7 @@ harness-kit은 목표를 분석해 일에 필요한 만큼 역할을 나누고, 
 - **hook은 검증된 레시피로만 만듭니다.** 예를 들어 역할이 위험한 명령을 실행하기 전에 Claude Code가 먼저 묻고, 역할이 쓴 파일은 프로젝트에 설치된 도구로 포맷과 린트를 거칩니다. 체크리스트를 다 채우지 못한 역할에게 다시 일을 시키는 점검 hook도 있습니다.
 - **`.env`를 기본으로 보호합니다.** Claude가 프로젝트의 비밀 환경 변수 파일을 읽지 못하게 막습니다.
 - **말없이 덮어쓰지 않습니다.** Claude에게 맡기는 지시가 아니라 스크립트가 직접 확인합니다. 이미 있는 하네스 파일은 덮어쓰지 않고, 공용 보호 파일과 `settings.json`에는 추가만 하며, 모든 변경을 미리보기로 먼저 보여 줍니다. 설치 도중 실패하면 전부 되돌립니다.
+- **나중에 고쳐도 직접 고친 내용은 지켜집니다.** `/harness-kit:edit`로 설치된 하네스를 고치거나, 다른 하네스와 연결하거나, 지우거나, `.env` 보호를 조정할 수 있습니다. 설치 때와 같은 미리보기와 승인을 거칩니다. 사용자가 직접 고친 파일은 그 내용이 유지되고, 바뀌거나 지워지는 파일은 모두 먼저 백업합니다.
 
 만들어진 하네스는 harness-kit 없이도 동작합니다. 저장소를 받은 팀원은 플러그인을 설치하지 않아도 `/<이름>`을 쓸 수 있습니다.
 
@@ -67,7 +68,7 @@ claude --plugin-dir /path/to/harness-kit
 
 이번 버전은 실행 하네스(실제로 일을 하는 팀), 기획 하네스(나중에 만들 것의 계획 문서를 쓰는 팀), 그리고 둘을 연결한 쌍을 만듭니다. 자세한 내용은 아래 "기획 하네스와 연결된 쌍"에 있습니다.
 
-설치된 하네스 수정(다른 하네스와 연결하는 것 포함)은 다음 버전에서 지원할 예정입니다.
+설치한 하네스를 고치거나, 다른 하네스와 연결하거나, 지우는 방법은 아래 "하네스 수정"에 있습니다.
 
 ## 코드 분석과 코드 컨벤션
 
@@ -103,7 +104,7 @@ claude --plugin-dir /path/to/harness-kit
 - `/blog`는 실행할 때마다 `/blog-plan`이 남긴 인계 문서를 찾습니다. 하나뿐이면 그것을 쓰고, 여러 개면 어느 것으로 할지 묻되 가장 최근 것을 먼저 제안합니다. 고른 문서는 모든 역할에게 전달됩니다. 역할들은 확정된 결정과 작업 목록을 따르고, 어긋나는 점이 있으면 결정을 다시 뒤집지 않고 미결 질문으로 보고합니다.
 - 인계 문서가 없으면 `/blog`는 먼저 `/blog-plan`으로 계획을 만들 수 있다고 알려 주고, 원할 때만 인계 문서 없이 진행합니다.
 - `docs/` 아래 문서는 계속 보관하도록 만든 문서입니다. 커밋할지는 사용자가 정합니다("커밋할 파일" 참고).
-- 연결은 함께 설치한 두 하네스 사이에만 만들 수 있습니다. 이미 설치한 하네스와 연결하는 기능은 이후 버전의 수정 명령에서 제공합니다.
+- `/harness-kit:new`는 함께 설치하는 두 하네스만 연결합니다. 이미 설치한 하네스끼리 연결하거나, 설치된 하네스에 기획 팀을 붙이려면 `/harness-kit:edit`를 씁니다("하네스 수정" 참고).
 
 ## 템플릿
 
@@ -136,6 +137,31 @@ claude --plugin-dir /path/to/harness-kit
 `/harness-kit:check`는 harness-kit이 이 프로젝트에 설치한 하네스를 점검합니다. 역할 에이전트와 스킬(플레이북, 실행 명령, 코드 컨벤션), hook, `.env` 보호, 설치 기록을 살펴보고 문제마다 무슨 뜻인지, 어떻게 고치면 되는지 쉬운 말로 설명합니다. 오류를 먼저, 경고를 나중에 알려 줍니다. 예를 들어 지워졌거나 손으로 고친 하네스 파일, 검증된 레시피로 만들지 않은 hook, 빠진 `.env` 차단 규칙, 근거 파일이 사라진 코드 컨벤션, 더 이상 설치돼 있지 않은 연결 하네스를 찾아냅니다.
 
 읽기만 하고 파일은 하나도 바꾸지 않습니다. 고쳐 달라고 하면 직접 고치는 대신 어디를 어떻게 바꾸면 되는지 알려 줍니다. 사용자가 직접 만든 에이전트나 스킬에 있는 문제도 설명해 주지만 고칠지 말지는 사용자가 정합니다.
+
+## 하네스 수정
+
+```text
+/harness-kit:edit
+# or
+하네스 수정해줘
+```
+
+`/harness-kit:edit`는 harness-kit이 이 프로젝트에 설치한 하네스를 고칩니다. 설치할 때와 같은 미리보기와 승인을 거칩니다. "/blog에 SNS 게시글을 쓰는 역할 추가해줘"처럼 무엇을 바꿀지 말하면 됩니다.
+
+- **팀 구성**: 역할과 플레이북, 작업 단계, hook, 인터뷰 질문을 추가하거나 바꾸거나 지웁니다. 실행 명령의 설명이나 결과물 폴더도 바꿀 수 있습니다.
+- **코드 컨벤션**: 코드를 다시 분석해 지금 코드에 맞는 규칙으로 바꿉니다.
+- **연결**: 설치된 두 하네스를 연결하거나 연결을 끊습니다. 설치된 실행 팀에 기획 팀을 붙이거나 그 반대도 됩니다.
+- **삭제**: 하네스를 지웁니다. 결과물 폴더와 `.env` 보호는 남습니다.
+- **보호**: `.env` 보호를 층별로 바꿉니다("보호 설정" 참고).
+- **지워진 파일**: 지워진 하네스 파일을 다시 씁니다.
+
+작업을 지키는 방법:
+
+- **직접 고친 내용은 유지됩니다.** 사용자가 직접 고친 파일을 설계도로 다시 만들어 덮어쓰는 일은 없습니다. 이번 변경과 상관없는 파일은 고친 그대로 둡니다. 변경이 그 파일에 닿으면 Claude가 지금 파일을 바탕으로, 사용자가 고친 내용에 요청한 변경을 더한 새 내용을 쓰고, 미리보기에 바뀌는 줄을 모두 보여 줍니다. 적용하기 전에 그 파일이 다시 바뀌면 아무것도 쓰지 않습니다.
+- **백업합니다.** 파일을 바꾸거나 지우기 전에 `.claude/harness-kit/backups/<시각>/`에 복사합니다. 앞의 `.claude/`를 뺀 경로로 저장합니다(예: `skills/blog/SKILL.md`). 함께 만드는 `backup.json`에 바뀐 파일, 지운 파일, 새로 만든 파일이 적혀 있습니다. 백업 폴더는 git이 무시하도록 harness-kit이 `.gitignore`를 넣어 두고, harness-kit이 백업을 지우는 일은 없습니다.
+- **되돌리기.** 아직 복원 명령은 없습니다. 되돌리려면 바뀌거나 지워진 파일을 백업 폴더에서 `.claude/` 아래 원래 자리로 복사하고, 새로 만든 파일은 지웁니다. 버전 관리로 파일을 되돌려도 됩니다.
+- **공용 hook 스크립트**는 쓰는 하네스가 하나도 남지 않으면 백업으로 옮깁니다. 직접 고친 스크립트는 그대로 둡니다.
+- 변경 도중 실패하면 전부 되돌립니다.
 
 ## 생성되는 파일
 
@@ -194,7 +220,7 @@ Claude는 레시피와 값을 고르기만 합니다. 실제 hook은 스크립�
 
 ## 보호 설정
 
-프로젝트마다 한 번만 설치하고 모든 하네스가 함께 씁니다. 하네스를 지워도 남습니다.
+프로젝트마다 한 번만 설치하고 모든 하네스가 함께 씁니다. 하네스를 지워도 남습니다. 나중에 `/harness-kit:edit`로 바꿀 수 있습니다(아래 단계 참고).
 
 | 층 | 내용 | 효과 |
 |---|---|---|
@@ -204,7 +230,17 @@ Claude는 레시피와 값을 고르기만 합니다. 실제 hook은 스크립�
 
 한계: 목적은 비밀 값이 Claude와의 대화에 나오지 않게 하는 것입니다. 프로그램이나 스크립트가 파일을 직접 여는 경우(예: 앱이 dotenv로 `.env`를 읽는 경우)는 막지 않습니다.
 
-`settings.json`에는 추가만 합니다. 빠진 항목만 뒤에 덧붙이고 기존 키, 값, 순서는 그대로 둡니다. 안전하게 합칠 수 없으면 파일을 건드리지 않고 설치를 멈춥니다.
+`/harness-kit:edit`로 층을 끄거나 다시 켤 수 있고, 예외 파일(실제 값이 없는 템플릿 파일, 예: `.env.example`)도 바꿀 수 있습니다.
+
+| 단계 | 켜져 있는 것 |
+|---|---|
+| `full` | 1층과 2층(기본값) |
+| `deny-only` | 1층만. `.env` 파일 이름이 들어간 스크립트나 한 줄 코드는 묻지 않고 실행됩니다 |
+| `off` | 없음. Claude가 `.env` 파일을 읽을 수 있고, 비밀 값이 대화에 나올 수 있습니다 |
+
+한 번 단계를 정하면 이후 설치와 수정은 그 단계를 그대로 둡니다. 단계를 바꾸는 것은 `/harness-kit:edit`의 보호 설정 변경뿐입니다.
+
+하네스를 설치하거나 고칠 때 `settings.json`에는 추가만 합니다. 빠진 항목만 뒤에 덧붙이고 기존 키, 값, 순서는 그대로 둡니다. 보호 설정을 바꿀 때는 항목을 지우기도 하지만, harness-kit이 넣었고 새 단계에 필요 없는 항목만 지웁니다. 안전하게 바꿀 수 없으면 파일을 건드리지 않고 설치나 변경을 멈춥니다.
 
 - 파일을 해석할 수 없을 때(주석, BOM, 문법 오류): 고친 뒤 다시 실행하라고 안내합니다.
 - JSON으로는 올바르지만 구조가 예상과 다를 때(예: `permissions`가 객체가 아님): 파일을 고친 뒤 다시 실행하라고 안내합니다.
@@ -215,7 +251,7 @@ Claude는 레시피와 값을 고르기만 합니다. 실제 hook은 스크립�
 - 프로젝트 에이전트 파일 안의 hook(`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`)은 대화형 세션에서 Claude Code의 폴더 신뢰 확인 창을 승인한 뒤에만 실행됩니다. 그 전에는 아무 표시 없이 건너뜁니다. 확인 창이 뜨지 않는 비대화형 실행(`claude -p`, Agent SDK)도 마찬가지입니다.
 - `.claude/settings.json`의 hook(`env-guard`)은 다릅니다. Claude Code 문서에 따르면 비대화형 실행에서는 신뢰 확인 없이 프로젝트 설정의 hook을 실행합니다. `.env` 차단 규칙은 신뢰 여부와 상관없이 적용됩니다.
 - hook 스크립트를 실행하려면 그 컴퓨터에 Node.js가 있어야 합니다. Node.js가 없으면 hook은 오류만 띄우고 작업은 막지 않으므로 아무것도 검사하지 못합니다. `.env` 차단 규칙은 그대로 적용됩니다.
-- 나만 hook을 모두 끄려면 `.claude/settings.local.json`(개인용 파일이라 커밋하지 않습니다)에 `"disableAllHooks": true`를 넣습니다. 공유 파일인 `.claude/settings.json`에 넣으면 모두에게 꺼집니다. 어느 쪽이든 `env-guard` 보호 hook까지 모든 hook이 꺼지고, `.env` 차단 규칙만 남습니다. 역할의 hook 하나만 없애려면 그 에이전트 파일의 `hooks:` 블록에서 해당 항목을 지웁니다. `.claude/hooks/harness-kit/`의 스크립트는 다른 역할이나 하네스가 쓰고 있을 수 있으니 그대로 둡니다. `env-guard`를 없애려면 `settings.json`의 항목을 먼저 지운 뒤 스크립트 파일을 지웁니다.
+- 나만 hook을 모두 끄려면 `.claude/settings.local.json`(개인용 파일이라 커밋하지 않습니다)에 `"disableAllHooks": true`를 넣습니다. 공유 파일인 `.claude/settings.json`에 넣으면 모두에게 꺼집니다. 어느 쪽이든 `env-guard` 보호 hook까지 모든 hook이 꺼지고, `.env` 차단 규칙만 남습니다. 역할의 hook 하나만 없애려면 `/harness-kit:edit`에 요청합니다. 쓰는 하네스가 없어진 스크립트도 함께 정리합니다. 직접 지우려면 그 에이전트 파일의 `hooks:` 블록에서 해당 항목을 지웁니다. `.claude/hooks/harness-kit/`의 스크립트는 다른 역할이나 하네스가 쓰고 있을 수 있으니 그대로 둡니다. `env-guard`만 끄려면 `/harness-kit:edit`에 `deny-only` 단계를 요청합니다. 직접 하려면 `settings.json`의 항목을 먼저 지운 뒤 스크립트 파일을 지웁니다(다음 설치 때 다시 추가됩니다).
 
 ## 커밋할 파일
 
@@ -226,6 +262,7 @@ harness-kit은 커밋하지 않고 `.gitignore`도 고치지 않습니다.
 | `.claude/agents/`, `.claude/skills/`, `.claude/hooks/harness-kit/`, `.claude/settings.json` | 커밋합니다. 팀원이 플러그인 없이 하네스를 쓸 수 있습니다 |
 | `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | 커밋합니다. 어떤 파일이 어느 하네스 것인지 기록하며, 처음 요청한 문장도 들어 있습니다 |
 | `.claude/harness-kit/drafts/` | 커밋하지 않습니다. 임시 초안입니다 |
+| `.claude/harness-kit/backups/` | 커밋하지 않습니다. 수정 때 바뀌거나 지워진 파일의 이전 버전이며, git이 이미 무시합니다 |
 | `work/<name>/` | 필요에 따라 정합니다 |
 | `docs/<name>/` (기획 하네스 문서) | 필요에 따라 정합니다. 다른 프로젝트 문서처럼 계속 보관하고 검토하도록 만든 문서입니다 |
 
@@ -239,11 +276,11 @@ harness-kit은 커밋하지 않고 `.gitignore`도 고치지 않습니다.
 
 | 폴더 | 무엇인가 | 언제 쓰이나 | 사용자 프로젝트에 복사되나 |
 |---|---|---|---|
-| `references/` | Claude가 읽는 안내 문서입니다. 역할 설계(`role-design`), 코드 분석(`codebase-analysis`), 템플릿 활용(`templates`), hook 고르기(`hook-selection`), 기획 팀과 연결된 쌍(`planning-harness`), 설계도 작성(`blueprint-schema`), 에이전트·스킬 작성(`writing-agents`, `writing-skills`), 설치 후 안내(`usage-guide`)를 다룹니다 | `/harness-kit:new`가 단계마다 필요한 문서를 읽습니다. 설계 단계에서 읽고, 사용 안내(`usage-guide`)는 설치 뒤에 읽습니다 | 아니요 |
-| `agents/` | 읽기 전용 분석 에이전트 `codebase-analyst`입니다. `kit.mjs scan`이 만든 목록에 있는 파일만 읽고 도구는 Read와 Glob만 씁니다. 찾은 코드 컨벤션은 근거 파일과 함께 돌려줍니다 | 코드 프로젝트에서 `/harness-kit:new`가 설계 전에 실행합니다 | 아니요. 분석 결과는 미리보기에서 승인한 코드 컨벤션 스킬로만 프로젝트에 들어갑니다 |
+| `references/` | Claude가 읽는 안내 문서입니다. 역할 설계(`role-design`), 코드 분석(`codebase-analysis`), 템플릿 활용(`templates`), hook 고르기(`hook-selection`), 기획 팀과 연결된 쌍(`planning-harness`), 설계도 작성(`blueprint-schema`), 에이전트·스킬 작성(`writing-agents`, `writing-skills`), 설치 후 안내(`usage-guide`), 설치된 하네스 수정(`editing`)을 다룹니다 | `/harness-kit:new`가 단계마다 필요한 문서를 읽습니다. 설계 단계에서 읽고, 사용 안내(`usage-guide`)는 설치 뒤에 읽습니다. `/harness-kit:edit`는 `editing`과 변경에 필요한 문서를 읽습니다 | 아니요 |
+| `agents/` | 읽기 전용 분석 에이전트 `codebase-analyst`입니다. `kit.mjs scan`이 만든 목록에 있는 파일만 읽고 도구는 Read와 Glob만 씁니다. 찾은 코드 컨벤션은 근거 파일과 함께 돌려줍니다 | 코드 프로젝트에서 `/harness-kit:new`가 설계 전에 실행합니다. `/harness-kit:edit`가 코드를 다시 분석할 때도 실행합니다 | 아니요. 분석 결과는 미리보기에서 승인한 코드 컨벤션 스킬로만 프로젝트에 들어갑니다 |
 | `templates/` | 자주 쓰는 팀을 미리 만들어 둔 설계도입니다. 역할, 플레이북, 작업 흐름, hook이 이미 작성돼 있고 검증도 마쳤습니다. 지금은 `code-review`(`/change-review`), `domain-planning`(`/domain-plan`), `content-production`(`/content`), `research`(`/research`) 네 가지입니다 | 목표에 맞는 템플릿이 있으면 `/harness-kit:new`가 거기서 시작해 프로젝트와 언어에 맞게 고칩니다 | 아니요. 템플릿으로 만든 하네스도 다른 하네스처럼 미리보기를 거쳐 설치됩니다 |
 | `recipes/` | 검증된 hook 틀입니다. 레시피마다 실행 시점, hook 종류, 받을 수 있는 값이 정해져 있습니다. 모두 여섯 가지이며 위 "Hook 레시피"에 정리돼 있습니다 | 설계도에는 레시피 이름과 값만 적고, 실제 hook은 스크립트가 레시피로 만듭니다. 그래서 Claude가 hook 명령을 마음대로 쓰지 못합니다 | 일부만 복사됩니다. 사용하는 레시피의 스크립트는 `.claude/hooks/harness-kit/`에 한 번만 복사되고 hook 항목은 에이전트 파일에 들어갑니다(`env-guard`는 `settings.json`). `output-check`는 스크립트 없이 에이전트 파일 안의 hook 항목이 됩니다 |
-| `scripts/` | 매번 똑같이 동작해야 하는 Node.js 부분입니다. `kit.mjs`에 명령 5개(`status`, `scan`, `plan`, `apply`, `validate`)가 있으며 `plan`과 `apply`는 설계도 하나, 또는 연결된 쌍이면 두 개를 받습니다. `lib/`에 도구 감지와 분석용 파일 목록, 검증, 파일 생성, 미리보기와 승인 코드, `settings.json` 병합, 롤백 포함 설치가 들어 있습니다 | `/harness-kit:new`가 Bash로 `kit.mjs`를 실행합니다. 상태 확인에서 `status`, 코드 분석에서 `scan`, 미리보기에서 `plan`, 설치에서 `apply`를 쓰고, 그다음 `validate`를 한 번 실행합니다. `apply`는 쓴 파일을 검증하고 오류가 있으면 되돌립니다. `/harness-kit:check`는 `validate`만 실행합니다 | 아니요 |
+| `scripts/` | 매번 똑같이 동작해야 하는 Node.js 부분입니다. `kit.mjs`에 명령 7개(`status`, `scan`, `show`, `render`, `plan`, `apply`, `validate`)가 있습니다. `plan`과 `apply`는 설계도 하나, 또는 연결된 쌍이면 두 개를 받고, `--edit`, `--remove`, `--protection`을 붙이면 설치된 하네스나 보호 설정을 바꿉니다. `lib/`에 도구 감지와 분석용 파일 목록, 검증, 파일 생성, 미리보기와 승인 코드, `settings.json` 병합과 수정, 백업을 포함한 수정 계획, 롤백 포함 설치가 들어 있습니다 | `/harness-kit:new`가 Bash로 `kit.mjs`를 실행합니다. 상태 확인에서 `status`, 코드 분석에서 `scan`, 미리보기에서 `plan`, 설치에서 `apply`를 쓰고, 그다음 `validate`를 한 번 실행합니다. `apply`는 쓴 파일을 검증하고 오류가 있으면 되돌립니다. `/harness-kit:edit`는 `status`, `show`(설치된 하네스와 사용자가 고친 파일 확인), `--edit`나 `--protection`을 붙인 `plan`과 `apply`, 그리고 `validate`를 실행합니다. 변경이 사용자가 고친 파일에 닿으면 `show --file`과 `render`로 그 파일을 harness-kit이 예전에 쓴 모습과 지금 쓸 모습으로 출력합니다. `/harness-kit:check`는 `validate`만 실행합니다 | 아니요 |
 
 정리하면 `references/`는 Claude의 판단을 안내하고 `templates/`는 검증된 출발점이 됩니다. `agents/`의 분석 에이전트는 읽기만 하고, `recipes/`는 hook이 될 수 있는 범위를 제한하며, `scripts/`는 모든 파일 쓰기와 검사를 맡습니다. 그래서 안전 규칙이 Claude가 지시를 잘 따르는지에 달려 있지 않습니다.
 
@@ -265,12 +302,13 @@ claude plugin validate . --strict
 .claude-plugin/      plugin.json, marketplace.json
 skills/new/          /harness-kit:new 스킬
 skills/check/        /harness-kit:check 스킬
+skills/edit/         /harness-kit:edit 스킬
 agents/              읽기 전용 codebase-analyst 에이전트
-references/          스킬이 읽는 안내 문서 (역할 설계, 기획 하네스, 코드 분석, 템플릿, 설계도 스키마, 에이전트·스킬 작성법, hook, 사용 안내)
+references/          스킬이 읽는 안내 문서 (역할 설계, 기획 하네스, 코드 분석, 템플릿, 설계도 스키마, 에이전트·스킬 작성법, hook, 사용 안내, 수정)
 templates/           미리 만들어 둔 설계도 (code-review, domain-planning, content-production, research)
 recipes/             검증된 hook 레시피 (env-guard, output-check, bash-confirm, auto-format, lint-feedback, protect-paths)
-scripts/kit.mjs      명령줄 스크립트: status | scan | plan | apply | validate
-scripts/lib/         도구 감지와 scan, 검증, 파일 생성, 계획, `settings.json` 병합, 롤백 포함 설치
+scripts/kit.mjs      명령줄 스크립트: status | scan | show | render | plan | apply | validate
+scripts/lib/         도구 감지와 scan, 검증, 파일 생성, 계획, 수정 계획과 백업, `settings.json` 병합, 롤백 포함 설치
 tests/               node:test 테스트와 픽스처
 ```
 

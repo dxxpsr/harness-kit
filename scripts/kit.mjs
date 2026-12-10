@@ -1,5 +1,5 @@
 // @ts-check
-// harness-kit CLI: status / scan / plan / apply / validate.
+// harness-kit CLI: status / scan / show / render / plan / apply / validate.
 // Why: the /harness-kit:new skill drives these commands from Bash. `apply` recomputes the plan and compares the approval
 // code, which is what guarantees the user approved exactly what gets written.
 import { readFileSync, realpathSync, statSync } from 'node:fs';
@@ -10,15 +10,25 @@ import path from 'node:path';
 import { collectStatus } from './lib/status.mjs';
 import { collectScan } from './lib/scan.mjs';
 import { computePlan } from './lib/plan.mjs';
+import { computeProtectionPlan } from './lib/protection.mjs';
 import { formatPreview, formatIssues } from './lib/preview.mjs';
 import { applyPlan } from './lib/apply.mjs';
+import { collectShow, plannedFileOf, renderRecordedFile } from './lib/show.mjs';
 import { validateProject } from './lib/validate.mjs';
 import { loadRecipes } from './lib/recipes.mjs';
 import { defaultIo } from './lib/fsutil.mjs';
+import { PROTECTION_LEVELS } from './lib/constants.mjs';
 
 /** @typedef {import('./lib/types.mjs').Issue} Issue */
 /** @typedef {import('./lib/types.mjs').ApplyResult} ApplyResult */
-/** @typedef {{ cwd: string, homeDir: string, now?: string, out: (s: string) => void, err: (s: string) => void }} CliEnv */
+/** @typedef {import('./lib/types.mjs').PlanResult} PlanResult */
+/** @typedef {import('./lib/types.mjs').ProtectionLevel} ProtectionLevel */
+/**
+ * `out` and `err` print one message (a line break follows it). `write`, when given, prints text exactly as it is: the
+ * file that `show --file` and `render` print goes there, so stdout holds the file byte for byte. Without it the file
+ * goes to `out` without its last line break (tests and other callers that only collect messages).
+ * @typedef {{ cwd: string, homeDir: string, now?: string, out: (s: string) => void, err: (s: string) => void, write?: (s: string) => void }} CliEnv
+ */
 
 const PLUGIN_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -26,12 +36,24 @@ const USAGE = [
   'Usage:',
   '  kit.mjs status [--project <dir>]',
   '  kit.mjs scan [--project <dir>]',
+  '  kit.mjs show <name> [--project <dir>]',
+  '  kit.mjs show <name> --file <path> [--project <dir>]',
   '  kit.mjs plan <blueprint.json> [<blueprint.json>] [--project <dir>] [--json]',
   '  kit.mjs apply <blueprint.json> [<blueprint.json>] --approved <approval-code> [--project <dir>]',
+  '  kit.mjs plan --edit [<blueprint.json>...] [--remove <name>]... [--project <dir>] [--json]',
+  '  kit.mjs apply --edit [<blueprint.json>...] [--remove <name>]... --approved <approval-code> [--project <dir>]',
+  '    (--remove implies --edit; an edit takes at least one blueprint file or --remove)',
+  '  kit.mjs plan --protection <full|deny-only|off> [--env-exception <name>]... [--project <dir>] [--json]',
+  '  kit.mjs apply --protection <full|deny-only|off> [--env-exception <name>]... --approved <approval-code> [--project <dir>]',
+  '    (--protection takes no blueprint file, --edit or --remove; without --env-exception the current exceptions are kept)',
+  '  kit.mjs render <blueprint.json> [<blueprint.json>] --file <path> [--project <dir>]',
+  '  kit.mjs render --edit [<blueprint.json>...] [--remove <name>]... --file <path> [--project <dir>]',
+  '    (show --file prints one agent or skill file as harness-kit rendered it from the install record; render prints it',
+  '    as the plan of the same arguments renders it now; both print the file only and write nothing)',
   '  kit.mjs validate [--project <dir>] [--json]',
 ].join('\n');
 
-const COMMANDS = ['status', 'scan', 'plan', 'apply', 'validate'];
+const COMMANDS = ['status', 'scan', 'show', 'render', 'plan', 'apply', 'validate'];
 
 // Printed when a rollback could not restore everything. SKILL.md tells Claude to relay it verbatim and stop.
 export const ROLLBACK_INCOMPLETE = 'WARNING: Rollback incomplete. Some files may not have been restored to their state before the install. Check these by hand:';
@@ -78,7 +100,11 @@ function readBlueprint(file) {
 export function formatApplyResult(result) {
   if (result.ok) {
     const warnings = result.issues.filter((i) => i.level === 'warning');
-    const lines = ['Installed.', ...result.written.map((w) => `  ${w}`)];
+    // An edit (its result has `deleted`) says what it removed and where the previous files are; an install is unchanged.
+    const isEdit = result.deleted !== undefined;
+    const lines = [isEdit ? 'Updated.' : 'Installed.', ...result.written.map((w) => `  ${w}`)];
+    if (isEdit && (result.deleted ?? []).length > 0) lines.push('Deleted (moved to the backup):', ...(result.deleted ?? []).map((d) => `  ${d}`));
+    if (isEdit && typeof result.backupDir === 'string') lines.push(`Backup: ${result.backupDir}/ (backup.json lists what changed)`);
     if (warnings.length > 0) lines.push(formatIssues(warnings));
     return { stream: 'out', text: lines.join('\n') };
   }
@@ -92,6 +118,27 @@ export function formatApplyResult(result) {
     ending = [result.rolledBack ? 'Everything was rolled back.' : 'Nothing was written.'];
   }
   return { stream: 'err', text: [formatIssues(result.issues), ...ending].join('\n') };
+}
+
+/**
+ * Prints a file exactly as it is (see CliEnv `write`).
+ * @param {CliEnv} env
+ * @param {string} content
+ */
+function printFile(env, content) {
+  if (env.write !== undefined) env.write(content);
+  else env.out(content.endsWith('\n') ? content.slice(0, -1) : content);
+}
+
+/**
+ * The project path of `--file`: relative to the project root (where every harness file path starts), with `/`
+ * separators. An absolute path inside the project works too; one outside it never matches a harness file.
+ * @param {string} projectDir absolute
+ * @param {string} file
+ * @returns {string}
+ */
+function projectPathOf(projectDir, file) {
+  return path.relative(projectDir, path.resolve(projectDir, file)).split(path.sep).join('/');
 }
 
 /**
@@ -143,14 +190,59 @@ async function run(argv, env) {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { project: { type: 'string' }, json: { type: 'boolean' }, approved: { type: 'string' } },
+      options: {
+        project: { type: 'string' }, json: { type: 'boolean' }, approved: { type: 'string' }, edit: { type: 'boolean' },
+        remove: { type: 'string', multiple: true }, protection: { type: 'string' }, 'env-exception': { type: 'string', multiple: true },
+        file: { type: 'string' },
+      },
     });
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
   const [command, blueprintArg] = parsed.positionals;
   if (!command || !COMMANDS.includes(command)) throw new UsageError(command ? `Unknown command: ${command}` : 'No command given.');
-  const { project, json, approved } = parsed.values;
+  const { project, json, approved, edit, protection, file } = parsed.values;
+  /** @type {string[]} the harnesses to remove (`--remove`, repeatable) */
+  const removals = Array.isArray(parsed.values.remove) ? parsed.values.remove.filter((r) => typeof r === 'string') : [];
+  /** @type {string[]} the .env exceptions of a protection plan (`--env-exception`, repeatable) */
+  const envExceptions = Array.isArray(parsed.values['env-exception']) ? parsed.values['env-exception'].filter((r) => typeof r === 'string') : [];
+  // --edit, --remove, --protection and --env-exception only change what plan and apply do (render takes the plan's
+  // --edit and --remove, because it prints what that plan renders); anywhere else they would be silently ignored, so
+  // they are refused. --file only says which file show and render print.
+  if (command !== 'plan' && command !== 'apply') {
+    if (command !== 'render') {
+      if (edit === true) throw new UsageError(`${command} does not take --edit.`);
+      if (removals.length > 0) throw new UsageError(`${command} does not take --remove.`);
+    }
+    if (protection !== undefined) throw new UsageError(`${command} does not take --protection.`);
+    if (envExceptions.length > 0) throw new UsageError(`${command} does not take --env-exception.`);
+  }
+  if (file !== undefined && command !== 'show' && command !== 'render') throw new UsageError(`${command} does not take --file.`);
+  if (file === '') throw new UsageError('--file needs the path of an agent or skill file, such as .claude/agents/<name>.md.');
+  if (command === 'render') {
+    // render prints one file of the plan and writes nothing: it has no approval to check and no JSON to print.
+    if (typeof file !== 'string') throw new UsageError('render needs --file <path>: the agent or skill file to print.');
+    if (approved !== undefined) throw new UsageError('render takes no --approved: it prints a file and writes nothing.');
+    if (json === true) throw new UsageError('render takes no --json: it prints the file itself.');
+  }
+  if (removals.includes('')) throw new UsageError('--remove needs a harness name.');
+  /** @type {ProtectionLevel | null} the level of a protection plan (`--protection`), null for any other plan */
+  let protectionLevel = null;
+  if (protection !== undefined) {
+    if (typeof protection !== 'string' || !PROTECTION_LEVELS.includes(protection)) {
+      throw new UsageError(`--protection takes one of ${PROTECTION_LEVELS.join(', ')}.`);
+    }
+    protectionLevel = /** @type {ProtectionLevel} */ (protection);
+    // The protection belongs to the project, not to a harness: a plan changes one or the other, so one approval covers
+    // exactly what its preview shows.
+    if (parsed.positionals.length > 1) throw new UsageError('--protection takes no blueprint files: it changes the project protection only.');
+    if (edit === true || removals.length > 0) throw new UsageError('--protection cannot be combined with --edit or --remove: change the protection in a plan of its own.');
+    if (protectionLevel === 'off' && envExceptions.length > 0) throw new UsageError('--protection off takes no --env-exception: with the protection off there is nothing to make an exception to.');
+  } else if (envExceptions.length > 0) {
+    throw new UsageError('--env-exception needs --protection <full|deny-only>.');
+  }
+  // Removing a harness changes installed harnesses, so it is always an edit plan.
+  const editMode = edit === true || removals.length > 0;
   const projectDir = path.resolve(env.cwd, typeof project === 'string' ? project : '.');
   requireProjectDir(projectDir);
   const kitVersion = readKitVersion();
@@ -167,6 +259,31 @@ async function run(argv, env) {
     return 0;
   }
 
+  if (command === 'show') {
+    // Read-only: the recorded blueprint and the state of each file of one installed harness, as JSON; with --file, only
+    // that file as the recorded blueprint renders it, as plain text (stdout is the file).
+    const names = parsed.positionals.slice(1);
+    if (names.length !== 1 || names[0] === '') throw new UsageError('show needs exactly one harness name.');
+    if (typeof file === 'string') {
+      if (json === true) throw new UsageError('show --file takes no --json: it prints the file itself.');
+      const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
+      const rendered = renderRecordedFile(projectDir, names[0], projectPathOf(projectDir, file), recipes);
+      if (!rendered.ok) {
+        env.err(formatIssues(rendered.issues));
+        return 1;
+      }
+      printFile(env, rendered.content);
+      return 0;
+    }
+    const shown = collectShow(projectDir, names[0]);
+    if (!shown.ok) {
+      env.err(formatIssues(shown.issues));
+      return 1;
+    }
+    env.out(JSON.stringify(shown.report, null, 2));
+    return 0;
+  }
+
   if (command === 'validate') {
     if (blueprintArg) throw new UsageError('validate takes no positional arguments.');
     // With the recipes, hooks in harness files that match no vetted recipe are reported too.
@@ -177,10 +294,28 @@ async function run(argv, env) {
     return issues.some((i) => i.level === 'error') ? 1 : 0;
   }
 
-  if (command === 'plan' || command === 'apply') {
-    // One blueprint, or two that form a linked planning and execution pair (planned and installed together).
+  if ((command === 'plan' || command === 'apply') && protectionLevel !== null) {
+    if (command === 'apply' && (typeof approved !== 'string' || approved === '')) {
+      throw new UsageError('apply needs --approved <approval-code>.');
+    }
+    const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
+    // Without --env-exception the recorded exceptions are kept (an empty list would remove them).
+    const plan = computeProtectionPlan(projectDir, {
+      level: protectionLevel, ...(envExceptions.length > 0 ? { exceptions: envExceptions } : {}),
+    }, { recipes, kitVersion });
+    return finishPlanOrApply(command, plan, { json: json === true, approved, projectDir, now: env.now ?? new Date().toISOString(), env, recipes, bps: [], draftPaths: [] });
+  }
+
+  if (command === 'plan' || command === 'apply' || command === 'render') {
+    // An install: one blueprint, or two that form a linked planning and execution pair (planned and installed together).
+    // An edit: any number of blueprints (installed harnesses to change, new ones to install) and removals, at least one.
+    // render takes the arguments of a plan and prints one file of it.
     const blueprintArgs = parsed.positionals.slice(1);
-    if (blueprintArgs.length === 0 || blueprintArgs.length > 2 || blueprintArgs.includes('')) {
+    if (editMode) {
+      if (blueprintArgs.includes('') || (blueprintArgs.length === 0 && removals.length === 0)) {
+        throw new UsageError(`${command} --edit needs at least one blueprint file or --remove <name>.`);
+      }
+    } else if (blueprintArgs.length === 0 || blueprintArgs.length > 2 || blueprintArgs.includes('')) {
       throw new UsageError(`${command} needs one blueprint file, or two for a linked planning and execution pair.`);
     }
     if (command === 'apply' && (typeof approved !== 'string' || approved === '')) {
@@ -191,41 +326,82 @@ async function run(argv, env) {
     // mistaken for a pair. An array of one plans and previews exactly like the blueprint alone.
     const bps = /** @type {import('./lib/types.mjs').Blueprint[]} */ (blueprintPaths.map(readBlueprint));
     const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
+    // One time for the whole run: the records' timestamps and (apply) the name of the backup folder.
+    const now = env.now ?? new Date().toISOString();
     const plan = computePlan(projectDir, bps, {
-      recipes, homeDir: env.homeDir, now: env.now ?? new Date().toISOString(), kitVersion,
+      recipes, homeDir: env.homeDir, now, kitVersion, edit: editMode, remove: removals, withRendered: command === 'render',
     });
-
-    // An empty digest means a blueprint (or the pair) failed its checks and nothing was rendered. formatPreview assumes
-    // valid blueprints, so show the issues instead of crashing.
-    if (plan.digest === '' && !(command === 'plan' && json)) {
-      env.err(formatIssues(plan.issues));
-      return 1;
-    }
-
-    if (command === 'plan') {
-      if (json) {
-        // File bodies are dropped: the caller only needs paths, statuses and the digest.
-        const slim = { ...plan, entries: plan.entries.map(({ content: _content, ...rest }) => rest) };
-        env.out(JSON.stringify(slim, null, 2));
-      } else {
-        env.out(formatPreview(bps, plan, recipes));
-        // formatPreview already lists errors/warnings, so no extra issue output is needed here.
-      }
-      return plan.ok ? 0 : 1;
-    }
-
-    // apply: the digest is recomputed above, so a changed blueprint or project cannot slip through an old approval.
-    if (plan.digest !== approved) {
-      env.err('APPROVAL_MISMATCH: The blueprint or project changed after the preview. Run plan again and review the preview.');
-      return 1;
-    }
-    const result = applyPlan(projectDir, plan, { draftPaths: blueprintPaths });
-    const { stream, text } = formatApplyResult(result);
-    env[stream](text);
-    return result.ok ? 0 : 1;
+    if (command === 'render') return finishRender(plan, projectPathOf(projectDir, /** @type {string} */ (file)), env);
+    return finishPlanOrApply(command, plan, { json: json === true, approved, projectDir, now, env, recipes, bps, draftPaths: blueprintPaths });
   }
 
   throw new UsageError(command ? `Unknown command: ${command}` : 'No command given.');
+}
+
+/**
+ * The end of render: prints the file the plan renders at `filePath` (the render, never an override), exit 0. Like
+ * plan, a plan whose blueprints failed their checks rendered nothing, so its issues are printed instead (exit 1).
+ * Conflicts and the issues found after rendering (an override that was refused, a name collision) do not stop it:
+ * render is what an override is written from, so it must work exactly when the plan reports those.
+ * @param {PlanResult} plan computed with `withRendered`
+ * @param {string} filePath project path
+ * @param {CliEnv} env
+ * @returns {number}
+ */
+function finishRender(plan, filePath, env) {
+  if (plan.digest === '') {
+    env.err(formatIssues(plan.issues));
+    return 1;
+  }
+  const picked = plannedFileOf(plan, filePath);
+  if (!picked.ok) {
+    env.err(formatIssues(picked.issues));
+    return 1;
+  }
+  printFile(env, picked.content);
+  return 0;
+}
+
+/**
+ * The shared end of plan and apply, for every kind of plan: `plan` prints the preview (or the JSON), `apply` compares
+ * the approval code with the plan it just recomputed and writes it.
+ * @param {'plan' | 'apply'} command
+ * @param {PlanResult} plan
+ * @param {{ json: boolean, approved: string | undefined, projectDir: string, now: string, env: CliEnv,
+ *   recipes: Map<string, import('./lib/types.mjs').Recipe>, bps: import('./lib/types.mjs').Blueprint[], draftPaths: string[] }} ctx
+ * @returns {number}
+ */
+function finishPlanOrApply(command, plan, { json, approved, projectDir, now, env, recipes, bps, draftPaths }) {
+  // An empty digest means a blueprint (or the pair, or the protection request) failed its checks and nothing was
+  // rendered. formatPreview assumes valid blueprints, so show the issues instead of crashing.
+  if (plan.digest === '' && !(command === 'plan' && json)) {
+    env.err(formatIssues(plan.issues));
+    return 1;
+  }
+
+  if (command === 'plan') {
+    if (json) {
+      // File bodies are dropped: the caller only needs paths, statuses and the digest. The edit context (blueprints and
+      // file contents for the preview) goes too.
+      const { editContext: _editContext, ...rest } = plan;
+      const slim = { ...rest, entries: plan.entries.map(({ content: _content, ...entry }) => entry) };
+      env.out(JSON.stringify(slim, null, 2));
+    } else {
+      env.out(formatPreview(bps, plan, recipes));
+      // formatPreview already lists errors/warnings, so no extra issue output is needed here.
+    }
+    return plan.ok ? 0 : 1;
+  }
+
+  // apply: the digest is recomputed above, so a changed blueprint or project cannot slip through an old approval.
+  if (plan.digest !== approved) {
+    env.err('APPROVAL_MISMATCH: The blueprint or project changed after the preview. Run plan again and review the preview.');
+    return 1;
+  }
+  const result = applyPlan(projectDir, plan, { draftPaths, now });
+  const { stream, text } = formatApplyResult(result);
+  env[stream](text);
+  return result.ok ? 0 : 1;
 }
 
 /**
@@ -250,5 +426,6 @@ if (isDirectRun()) {
     homeDir: os.homedir(),
     out: (s) => process.stdout.write(`${s}\n`),
     err: (s) => process.stderr.write(`${s}\n`),
+    write: (s) => process.stdout.write(s),
   }));
 }

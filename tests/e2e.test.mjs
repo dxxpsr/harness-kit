@@ -199,3 +199,16 @@ test('the install result also passes the official validator', { skip: hasClaudeC
   const r = spawnSync('claude', ['plugin', 'validate', dir], { encoding: 'utf8' });
   assert.equal(r.status, 0, (r.stdout ?? '') + (r.stderr ?? ''));
 });
+
+test('show --file and render --file print the file byte for byte on stdout as a real process, and nothing else', () => {
+  const dir = makeProject();
+  assert.equal(install(dir).status, 0);
+  const agent = '.claude/agents/feature-tester.md';
+  const installedText = readFileSync(join(dir, agent), 'utf8');
+  const before = kit(['show', 'feature', '--file', agent, '--project', dir]);
+  assert.deepEqual([before.status, before.stderr], [0, '']);
+  assert.equal(before.stdout, installedText);
+  const now = kit(['render', blueprintPath, '--file', agent, '--project', dir]);
+  assert.deepEqual([now.status, now.stderr], [0, '']);
+  assert.equal(now.stdout, installedText);
+});

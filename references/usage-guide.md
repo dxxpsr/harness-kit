@@ -1,6 +1,6 @@
 # Usage guide (after install)
 
-What to tell the user after `apply` prints `Installed.`. Read this in Step 9 of `/harness-kit:new`. Write the message in the user's language, in plain words, and keep it short: the user wants to try the team. Use the facts in this file; do not promise anything beyond them.
+What to tell the user after `apply` prints `Installed.`. Read this in Step 9 of `/harness-kit:new`; Step 9 of `/harness-kit:edit` uses parts of it. Write the message in the user's language, in plain words, and keep it short: the user wants to try the team. Use the facts in this file; do not promise anything beyond them.
 
 ## Message template
 
@@ -20,7 +20,7 @@ Fill in each part for the installed harness. Leave out a part only when it does 
 6. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below. When a role has `WebSearch` or `WebFetch`, add one sentence from "Roles that use the web" below.
 7. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
 8. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text.
-9. **Checking later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing."
+9. **Checking and changing later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing. To change the team later (add or remove a role or a hook, link a planning team, remove the team, or adjust the `.env` protection), use `/harness-kit:edit`."
 10. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
 
 ## Example (feature harness, English)
@@ -51,7 +51,8 @@ To turn hooks off just for you, add "disableAllHooks": true to .claude/settings.
 every hook, including the .env check (the .env read block stays).
 Commit .claude/agents, .claude/skills, .claude/hooks/harness-kit, .claude/settings.json and
 .claude/harness-kit/*.json so teammates can use /feature without harness-kit (the record includes your
-original request text). If something seems off later, /harness-kit:check explains what it finds.
+original request text). If something seems off later, /harness-kit:check explains what it finds;
+to change the team later, use /harness-kit:edit.
 If /feature does not show up, run /reload-skills.
 ```
 
@@ -89,7 +90,7 @@ The two kinds of hooks behave differently. Do not merge them into one rule.
 - **The interview**: `/<p>` (or a planning harness alone) asks its questions in the conversation before the first role starts, because the roles cannot ask the user. The answers are saved to `interview.md` in the topic folder and given to every role.
 - **Where the documents go**: `docs/<p>/<topic>/` holds `interview.md`, one document per role and `handoff.md`. They are meant to be kept and reviewed, like other project documents; whether to commit them is the user's decision.
 - **The handoff**: `handoff.md` always has the same four sections: confirmed decisions, tasks, open items and references. The execution team follows its confirmed decisions and tasks, and reports a conflict as an open question instead of reopening a decision.
-- **Already installed harnesses**: a harness that was installed earlier cannot be linked to a new one yet; that comes with the guided edit command.
+- **Already installed harnesses**: `/harness-kit:edit` links two installed harnesses, unlinks them, or adds a new planning or execution team linked to an installed one, in one preview.
 
 ### Roles that use the web
 
@@ -105,10 +106,10 @@ Roles with `WebSearch` or `WebFetch` (for example in the `research` template) lo
 ### Turning hooks off
 
 - **All hooks**: add `"disableAllHooks": true` to `.claude/settings.local.json` (personal, not committed) to turn them off only for yourself; in the committed `.claude/settings.json` it turns them off for everyone who uses the project. Either way it turns off every hook, including the `env-guard` protection hook and any other hooks the user has. The `.env` deny rules keep working.
-- **One hook of a role** (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`): open that role's agent file, `.claude/agents/<name>-<id>.md`, and remove that hook from its `hooks:` block: the list item that runs the hook's script (`.claude/hooks/harness-kit/<recipe>.mjs`) or, for `output-check`, its checklist prompt, with all of its lines. The item starts with `- matcher:` (or `- hooks:` for `output-check`). Remove an event name (`PreToolUse:`, `PostToolUse:`, `Stop:`) left with no items, and the whole `hooks:` block when no hook is left. Leave the script file in `.claude/hooks/harness-kit/`: other roles or harnesses may use it.
-- **`env-guard`**: delete its entry under `hooks` → `PreToolUse` in `.claude/settings.json` first; then the file `.claude/hooks/harness-kit/env-guard.mjs` can be deleted too. Never delete only the file: the remaining entry would show an error on every Bash command.
-- **All of the protection**: also delete the `Read(...)` rules for `.env` files from `permissions.deny` (three, plus one exception rule per exception, four by default).
-- Hand-edited files are fine. harness-kit notes that they were changed by the user (`validate` shows a `FILE_MODIFIED` warning) and will not overwrite them. A deleted file that harness-kit installed shows up in `validate` as `FILE_MISSING`; that is expected after turning something off (`validate` then reports an error and exits 1; this is harmless).
+- **One hook of a role** (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`): ask `/harness-kit:edit` to remove it. It removes the hook from the blueprint too, so later changes do not bring it back, and it moves a hook script no harness uses any more to the backup. By hand: open that role's agent file, `.claude/agents/<name>-<id>.md`, and remove that hook from its `hooks:` block: the list item that runs the hook's script (`.claude/hooks/harness-kit/<recipe>.mjs`) or, for `output-check`, its checklist prompt, with all of its lines. The item starts with `- matcher:` (or `- hooks:` for `output-check`). Remove an event name (`PreToolUse:`, `PostToolUse:`, `Stop:`) left with no items, and the whole `hooks:` block when no hook is left. Leave the script file in `.claude/hooks/harness-kit/`: other roles or harnesses may use it.
+- **`env-guard`**: ask `/harness-kit:edit` to keep only the deny rules (protection level `deny-only`). It removes the hook entry and the script, and later installs and edits keep that level; an entry removed by hand would come back with the next install. By hand: delete its entry under `hooks` → `PreToolUse` in `.claude/settings.json` first; then the file `.claude/hooks/harness-kit/env-guard.mjs` can be deleted too. Never delete only the file: the remaining entry would show an error on every Bash command.
+- **All of the protection**: ask `/harness-kit:edit` to turn the protection off (level `off`). By hand: also delete the `Read(...)` rules for `.env` files from `permissions.deny` (three, plus one exception rule per exception, four by default).
+- Hand-edited files are fine. harness-kit notes that they were changed by the user (`validate` shows a `FILE_MODIFIED` warning) and will not overwrite them: a later `/harness-kit:edit` keeps them, and when a change touches one, it carries the user's changes over. A deleted file that harness-kit installed shows up in `validate` as `FILE_MISSING`; that is expected after turning something off (`validate` then reports an error and exits 1; this is harmless).
 
 ### Playbooks are meant for their agent
 
@@ -121,8 +122,9 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | Path | Commit? | Why |
 |---|---|---|
 | `.claude/agents/`, `.claude/skills/`, `.claude/hooks/harness-kit/`, `.claude/settings.json` | Yes | Teammates can use the harness without installing harness-kit |
-| `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | Yes | Records which files belong to which harness, so later versions of harness-kit can update them safely. **The record contains the user's original request text verbatim**: tell the user so they can check they are comfortable sharing it |
+| `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | Yes | Records which files belong to which harness and the blueprint each was built from, so `/harness-kit:edit` (and later versions of harness-kit) can change them safely. **The record contains the user's original request text verbatim**: tell the user so they can check they are comfortable sharing it |
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
+| `.claude/harness-kit/backups/` | No | The previous versions of the files an edit replaced or deleted. harness-kit puts a `.gitignore` there, so git ignores them |
 | `work/<name>/` | The user's call | It is the user's own content produced by the harness |
 | `docs/<name>/` (planning harness) | The user's call | The planning documents and handoffs are meant to be kept and reviewed like other project documents, so they are often committed; the user decides |
 
@@ -130,7 +132,12 @@ If the project runs a lint or format check over the whole folder (for example `e
 
 ### Changing the harness later
 
-This version installs new harnesses only. To change an installed one, the user can edit its files directly; a guided edit command is planned, and linking an installed harness to another one waits for it too. `/harness-kit:check` explains any problem it finds in the installed files, with how to fix it, and changes nothing. Running `/harness-kit:new` again with the same name stops with a conflict, so a new harness needs a new name.
+- `/harness-kit:edit` changes an installed harness: it adds, changes or removes roles, playbooks and hooks, changes the interview, the entry command or the output folder, analyzes the code again for new code conventions, links or unlinks installed harnesses (or adds a planning or execution team linked to one), and removes a harness. It also changes the `.env` protection layer by layer: `full`, `deny-only` (no Bash check) or `off`.
+- Every change shows a preview first and changes nothing until the user approves it, like the install.
+- Files the user edited by hand keep their edits: a change that does not touch them leaves them alone, and one that does carries the user's changes over, shown line by line in the preview.
+- Before a file is replaced or deleted, it is copied to `.claude/harness-kit/backups/<time>/`, with a `backup.json` that lists what changed. Git ignores the backups, and harness-kit never deletes them. There is no restore command yet: the user copies the files back by hand, or uses version control.
+- Running `/harness-kit:new` again with the same name stops with a conflict; a new harness needs a new name.
+- `/harness-kit:check` explains any problem it finds in the installed files, with how to fix it, and changes nothing.
 
 ### If the entry command does not appear
 

@@ -22,7 +22,7 @@ These hold for the whole run. Do not break them even if the user asks; explain w
 2. **Do not run `apply` without the user's approval** of the exact preview, given in Step 7.
 3. **Do not read `.env`-family files** (`.env`, `.env.*`, `.envrc`) with any tool, including Bash. `status` lists their paths; that is all you need.
 4. **Do not invent hooks that are not in the recipes.** Hooks come only from `env-guard` (through `projectBaseline`) and `output-check`, `bash-confirm`, `auto-format`, `lint-feedback` and `protect-paths` (in `hooks[]`). Never write hook entries, commands or scripts yourself.
-5. **Link only the two harnesses of one install.** Execution harnesses, planning harnesses and linked pairs of the two are all supported (Step 2). A link (`links`) may only name the other blueprint of the same `plan` and `apply` run. Never put a link to an already installed harness in a blueprint: linking installed harnesses comes with a guided edit command planned for a later version. If the user wants a planning team for an installed execution team (or the reverse), build the new harness without `links`, and say that the two are not linked yet.
+5. **Link only the two harnesses of one install.** Execution harnesses, planning harnesses and linked pairs of the two are all supported (Step 2). A link (`links`) may only name the other blueprint of the same `plan` and `apply` run. Never put a link to an already installed harness in a blueprint: linking an installed harness is done with `/harness-kit:edit`, which plans both harnesses together. If the user wants a planning team for an installed execution team (or the reverse), tell them that `/harness-kit:edit` builds the new team and links it in one preview, and ask whether to do that instead; if they want it built here, build it without `links` and say that `/harness-kit:edit` can link the two later.
 6. Do not commit anything. Committing is the user's decision.
 
 ## Running kit.mjs
@@ -61,11 +61,11 @@ Run `node --version` with the Bash tool.
 
 Run `status`. It prints JSON. Use it like this:
 
-- `harnesses`: the installed harnesses, each with its `name`, `kind` (`execution` or `planning`), `roles`, `hooks` and `links` (`{ "planFrom": "<planning harness>" }`, `{ "feeds": ["<execution harness>"] }`, or `null`). A new harness needs a different name. This version cannot modify an existing harness or link a new harness to it (Rule 5): if the user wants to change one, say a guided edit command is planned; for now they can edit its files directly, or build a new harness under a new name.
+- `harnesses`: the installed harnesses, each with its `name`, `kind` (`execution` or `planning`), `roles`, `hooks` and `links` (`{ "planFrom": "<planning harness>" }`, `{ "feeds": ["<execution harness>"] }`, or `null`). A new harness needs a different name. This skill only installs new harnesses: to change, link or remove an installed harness, or to change the `.env` protection, the user runs `/harness-kit:edit` (Rule 5). If that is what the user asks for, say so and stop.
 - `agents`, `skills`: names already taken in `.claude/`. Do not reuse them.
 - `commands.project`, `commands.personal`: names of existing command files (`.claude/commands/`, in the project and in the user's home). The harness name must not equal any of these: the new entry skill would replace or collide with that command, and `plan` reports `NAME_COLLISION`.
 - `personalSkills`: the entry command name must not equal any of these (a personal skill would hide it).
-- `protection.installed`: `.env` protection is already in place; the preview will show it as `installed`.
+- `protection.installed`: `.env` protection is already in place; the preview will show it as `installed`. If the user set its level with `/harness-kit:edit`, the preview says it is `kept as you set it`: the install leaves the protection exactly as it is.
 - `protection.settingsParseable: false`: `.claude/settings.json` cannot be parsed (comments, a byte-order mark, or a syntax error), so the install would stop. Tell the user now, ask them to fix the file and run `/harness-kit:new` again, and stop. Do not edit `settings.json` yourself.
 - `signals.envFiles`: secret env files exist at these paths. Never open them. Mention in Step 9 that they are protected.
 - `signals.manifests`, `signals.folders`, `signals.packageScripts`: what kind of project this is (for example a `package.json` with a `test` script, or `src/` and `tests/` folders). Use them when there is no goal (Step 2). `packageScripts` holds script names only.
@@ -132,12 +132,12 @@ Run `plan` (for a pair, with both drafts, the planning draft first).
   |---|---|
   | `BP_*`, `HOOK_PARAM_*`, `NOT_SUPPORTED_YET` | Fix the named field (see `blueprint-schema.md`) |
   | `BP_FIELD_NOT_FOR_KIND`, `BP_OUTPUTSDIR_UNSAFE`, `BP_INTERVIEW_INVALID`, `BP_HANDOFF_MISSING`, `BP_FLOW_OUTPUT_RESERVED`, `BP_LINKS_INVALID` | Fix the named field (see `blueprint-schema.md` and `planning-harness.md`) |
-  | `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan. Links only point to the other blueprint of the same plan: correct the name, or remove `links` (an installed harness cannot be linked, Rule 5) |
+  | `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan. Links only point to the other blueprint of the same plan: correct the name, or remove `links` (an installed harness is linked with `/harness-kit:edit`, Rule 5) |
   | `PAIR_INVALID` | The two drafts do not form a linked pair. Fix them as the message says (see "Linked pairs" in `planning-harness.md`) |
   | `CONVENTIONS_EVIDENCE_MISSING`, `BP_CONVENTIONS_*` | Fix or remove the rule the line names (see "Errors from `plan`" in `codebase-analysis.md`). Never invent evidence |
   | `HOOK_PARAM_NOT_DETECTED` | The project does not have that formatter or linter. Use a detected one (the message names them), or remove the hook |
   | `HOOK_PARAM_CHOICE` | Use one of the allowed values the message lists |
-  | `[conflict]` file, or "A harness with the same name already exists." | Choose another harness name or role id |
+  | `[conflict]` file, or "A harness with the same name already exists." | Choose another harness name or role id. To change the installed harness of that name instead, the user runs `/harness-kit:edit` |
   | `ENTRY_SHADOWED` | Choose another harness name |
   | `NAME_COLLISION` | An existing command, agent or skill already uses a generated name, or both harnesses of a pair would install the same one. Choose another harness name (or role id, if the line names a playbook or an agent) |
   | `SETTINGS_PARSE` | The blueprint cannot fix this. Show the `SETTINGS_PARSE` line to the user verbatim. It says either that the file could not be parsed (the user fixes the file), or that it is valid JSON the script cannot rewrite safely, or that it is valid JSON with an unexpected structure (for example `permissions` is not an object; the user fixes the file). For the cannot-rewrite case it ends with entries to add by hand (`Add these entries by hand instead, ...: {...}`) in the shape of `settings.json`: relay that JSON as is, so the user can merge it into `.claude/settings.json` and run `/harness-kit:new` again. Then stop. Never edit `settings.json` yourself |
@@ -157,7 +157,7 @@ Ask with AskUserQuestion, one question, three options:
 3. **Cancel**: install nothing.
 
 - **Approve**: go to Step 8.
-- **Request changes**: get the change (from the free-text answer or a follow-up message), update the draft, and go back to Step 6: new preview shown as is, new approval code, ask again. If the user wants `.env` protection off, explain what it protects first, and set `projectBaseline.envProtection` to `false` only if they confirm.
+- **Request changes**: get the change (from the free-text answer or a follow-up message), update the draft, and go back to Step 6: new preview shown as is, new approval code, ask again. If the user wants `.env` protection off, explain what it protects first, and set `projectBaseline.envProtection` to `false` only if they confirm. This decides the protection only in a project where it is not installed yet and its level was never set; protection that is already installed stays as it is, and the preview says so. After the install, the protection is changed layer by layer with `/harness-kit:edit`.
 - **Cancel**: delete the draft with Bash: `rm -f "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json"`. For a pair, delete both drafts in the same command: `rm -f "<project-root>/.claude/harness-kit/drafts/<p>.blueprint.json" "<project-root>/.claude/harness-kit/drafts/<e>.blueprint.json"`. Tell the user nothing was installed, and stop.
 - Anything else (no answer, an unclear answer) is not approval. Ask again.
 

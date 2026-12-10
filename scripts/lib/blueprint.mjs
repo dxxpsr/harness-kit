@@ -402,6 +402,58 @@ function checkLinks(links, kind, name) {
   return issues;
 }
 
+// The keys of one `overrides` item, and the form of its baseHash: the lowercase sha256 hex `show` prints as currentSha256.
+const OVERRIDE_KEYS = ['path', 'baseHash', 'content'];
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/**
+ * Checks the shape of `overrides`: an array of `{ path, baseHash, content }` (a non-empty path, a 64-character lowercase
+ * hex hash, non-empty content), with no unknown key and no path listed twice (OVERRIDE_INVALID). The content becomes a
+ * harness file as written, so it may not hold a dynamic-context command (BP_DYNAMIC_COMMAND at `overrides[i].content`).
+ * Whether an override is allowed at all (edit plans of an installed harness, a file the user edited, the hash still
+ * current) is checked by plan, which sees the records and the disk.
+ * @param {unknown} overrides a value that is neither undefined nor null
+ * @returns {Issue[]}
+ */
+function checkOverrides(overrides) {
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {(path: string, message: string) => void} */
+  const invalid = (path, message) => { issues.push({ level: 'error', code: 'OVERRIDE_INVALID', message, path }); };
+  if (!Array.isArray(overrides)) {
+    invalid('overrides', `'overrides' must be an array of { "path", "baseHash", "content" } objects, one per file you changed by hand (current value: ${JSON.stringify(overrides)}). Remove the field if there are none.`);
+    return issues;
+  }
+  /** @type {Set<string>} */
+  const seen = new Set();
+  overrides.forEach((item, i) => {
+    const base = `overrides[${i}]`;
+    if (!isPlainObject(item)) {
+      invalid(base, `'${base}' must be an object { "path", "baseHash", "content" }.`);
+      return;
+    }
+    for (const key of Object.keys(item)) {
+      if (!OVERRIDE_KEYS.includes(key)) invalid(`${base}.${key}`, `'${base}' has an unknown key '${key}'. Use only path, baseHash and content.`);
+    }
+    if (!isNonEmptyString(item.path)) {
+      invalid(`${base}.path`, `'${base}.path' must be the project-relative path of the harness file, as show lists it (current value: ${JSON.stringify(item.path)}).`);
+    } else if (seen.has(item.path)) {
+      invalid(`${base}.path`, `The file '${item.path}' has more than one override. Give each file one override with its full new content.`);
+    } else {
+      seen.add(item.path);
+    }
+    if (typeof item.baseHash !== 'string' || !SHA256_HEX.test(item.baseHash)) {
+      invalid(`${base}.baseHash`, `'${base}.baseHash' must be the 64-character lowercase hex hash of the file as you read it: its currentSha256 in show (current value: ${JSON.stringify(item.baseHash)}).`);
+    }
+    if (!isNonEmptyString(item.content)) {
+      invalid(`${base}.content`, `'${base}.content' must be the full new content of the file, not empty.`);
+    } else if (hasDynamicCommand(item.content)) {
+      issues.push(dynamicCommandIssue(`${base}.content`));
+    }
+  });
+  return issues;
+}
+
 /**
  * How a flow output is compared with the reserved file names of a planning topic folder: `.` and empty segments are
  * dropped and case is ignored. Why: `./interview.md`, or `Interview.md` on a case-insensitive file system, is the same file.
@@ -471,6 +523,8 @@ export function validateBlueprint(bp, ctx) {
   }
   // Only the shape of links is checked here; plan checks that a linked harness is the other blueprint of the same run.
   if (!isAbsent(bp.links)) issues.push(...checkLinks(bp.links, kind, name));
+  // Only the shape of overrides is checked here; plan checks that they are allowed (edit plans) and still current.
+  if (!isAbsent(bp.overrides)) issues.push(...checkOverrides(bp.overrides));
   // `conventions` is supported and checked below with the roles it links.
   const shared = bp.sharedSkills;
   const sharedEmpty = isAbsent(shared)
@@ -734,26 +788,50 @@ export function validateBlueprint(bp, ctx) {
     if (!Array.isArray(ex)) {
       err('BP_FIELD_MISSING', "'projectBaseline.envExceptions' must be an array (use [] if there are none).", 'projectBaseline.envExceptions');
     } else {
-      const before = issues.length;
-      if (ex.length > ENV_EXCEPTIONS_MAX) {
-        err('BP_ENV_EXCEPTIONS_TOO_MANY', `There are ${ex.length} env exceptions. Keep ${ENV_EXCEPTIONS_MAX} or fewer.`, 'projectBaseline.envExceptions');
-      }
-      const suffixes = ENV_EXCEPTION_SUFFIXES.map((s) => `.${s}`).join(', ');
-      ex.forEach((item, i) => {
-        if (typeof item !== 'string' || !ENV_EXCEPTION_PATTERN.test(item)) {
-          err('BP_ENV_EXCEPTION_INVALID', `The env exception ${JSON.stringify(item)} cannot be used. Only template files that hold no real values can be exempted from the protection: the name must start with .env, use only letters, digits, dots, underscores and hyphens, and end with one of ${suffixes} (for example '.env.example'). Secret files such as .env, .envrc or .env.local can never be exceptions.`, `projectBaseline.envExceptions[${i}]`);
-        }
-      });
-      // Defense in depth: the env-guard recipe builds its command from these names, so its own parameter rules must pass
-      // here too. Otherwise a rule mismatch would surface as a crash at render time instead of a blueprint error.
-      const envGuard = ctx.recipes.get('env-guard');
-      if (issues.length === before && bp.projectBaseline.envProtection === true && envGuard !== undefined) {
-        for (const issue of validateHookParams(envGuard, { allow: ex })) {
-          add(issue.level, issue.code, issue.message, 'projectBaseline.envExceptions');
-        }
-      }
+      issues.push(...checkEnvExceptions(ex, ctx.recipes, {
+        listPath: 'projectBaseline.envExceptions',
+        itemPath: (i) => `projectBaseline.envExceptions[${i}]`,
+        withBashCheck: bp.projectBaseline.envProtection === true,
+      }));
     }
   }
 
+  return issues;
+}
+
+/**
+ * Checks a list of .env exception names: at most ENV_EXCEPTIONS_MAX (BP_ENV_EXCEPTIONS_TOO_MANY), each a template file
+ * name (BP_ENV_EXCEPTION_INVALID), and, when the Bash check (env-guard) is installed with them, the parameter rules of
+ * the env-guard recipe too. Shared by the blueprint's `projectBaseline.envExceptions` and the `--env-exception` names
+ * of a protection plan, so both follow one rule.
+ * @param {unknown[]} ex
+ * @param {Map<string, Recipe>} recipes
+ * @param {{ listPath: string, itemPath: (i: number) => string, withBashCheck: boolean }} where the issue path of the
+ *   list and of one item, and whether the env-guard hook is built from these names
+ * @returns {Issue[]}
+ */
+export function checkEnvExceptions(ex, recipes, { listPath, itemPath, withBashCheck }) {
+  /** @type {Issue[]} */
+  const issues = [];
+  const err = (/** @type {string} */ code, /** @type {string} */ message, /** @type {string} */ path) => {
+    issues.push({ level: 'error', code, message, path });
+  };
+  if (ex.length > ENV_EXCEPTIONS_MAX) {
+    err('BP_ENV_EXCEPTIONS_TOO_MANY', `There are ${ex.length} env exceptions. Keep ${ENV_EXCEPTIONS_MAX} or fewer.`, listPath);
+  }
+  const suffixes = ENV_EXCEPTION_SUFFIXES.map((s) => `.${s}`).join(', ');
+  ex.forEach((item, i) => {
+    if (typeof item !== 'string' || !ENV_EXCEPTION_PATTERN.test(item)) {
+      err('BP_ENV_EXCEPTION_INVALID', `The env exception ${JSON.stringify(item)} cannot be used. Only template files that hold no real values can be exempted from the protection: the name must start with .env, use only letters, digits, dots, underscores and hyphens, and end with one of ${suffixes} (for example '.env.example'). Secret files such as .env, .envrc or .env.local can never be exceptions.`, itemPath(i));
+    }
+  });
+  // Defense in depth: the env-guard recipe builds its command from these names, so its own parameter rules must pass
+  // here too. Otherwise a rule mismatch would surface as a crash at render time instead of a blueprint error.
+  const envGuard = recipes.get('env-guard');
+  if (issues.length === 0 && withBashCheck && envGuard !== undefined) {
+    for (const issue of validateHookParams(envGuard, { allow: ex })) {
+      issues.push({ level: issue.level, code: issue.code, message: issue.message, path: listPath });
+    }
+  }
   return issues;
 }

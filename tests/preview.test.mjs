@@ -349,3 +349,16 @@ test('a single-harness preview shows no links block and no plan handoff step, an
   assert.ok(!out.includes('[Links]') && !out.includes('== ') && !out.includes('plan handoff'));
   removeTempProject(dir);
 });
+
+test('an edit plan with delete entries previews without crashing and prints each one with its reason', async () => {
+  const { applyPlan } = await import('../scripts/lib/apply.mjs');
+  const { withoutRole } = await import('./helpers.mjs');
+  const dir = makeTempProject({});
+  assert.equal(applyPlan(dir, computePlan(dir, bp, deps())).ok, true);
+  const next = withoutRole(bp, 'tester');
+  const out = formatPreview(next, computePlan(dir, next, { ...deps(), edit: true }), recipes);
+  assert.ok(out.includes('[delete] .claude/agents/feature-tester.md\n   The harness no longer has this file, so it moves to the backup.'), out);
+  assert.ok(out.includes('[delete] .claude/skills/feature-tester-playbook/SKILL.md\n   The harness no longer has this file'));
+  assert.ok(out.includes('[update] .claude/skills/feature/SKILL.md\n'));
+  removeTempProject(dir);
+});

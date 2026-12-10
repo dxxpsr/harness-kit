@@ -1,6 +1,6 @@
 # Blueprint schema
 
-The blueprint is the only thing you write for a harness. It is a JSON file; `kit.mjs` validates it, renders every file from it, shows the preview, and installs. Read this before Step 5 of `/harness-kit:new`, together with `writing-agents.md` and `writing-skills.md` (agent, playbook and entry bodies).
+The blueprint is the only thing you write for a harness. It is a JSON file; `kit.mjs` validates it, renders every file from it, shows the preview, and installs. Read this before Step 5 of `/harness-kit:new`, together with `writing-agents.md` and `writing-skills.md` (agent, playbook and entry bodies), and in Step 4 of `/harness-kit:edit`, which changes an installed harness through the same blueprint ("Edit plans" below).
 
 You write only text and choices. The script builds all frontmatter, hook configuration, `settings.json` entries, file paths and records. Never add fields to get around that.
 
@@ -10,6 +10,7 @@ You write only text and choices. The script builds all frontmatter, hook configu
 - This draft is the only file under `.claude/` you may create or change yourself. Overwrite it for each revision.
 - Pass its absolute path to `plan` and `apply`. A successful `apply` deletes it; on cancel, delete it yourself.
 - **Linked pair** (`planning-harness.md`): write two drafts in the same folder, `<p>.blueprint.json` (the planning harness) and `<e>.blueprint.json` (the execution harness). Pass both to `plan` and `apply`, the planning draft first, in the same order both times. A successful `apply` deletes both; on cancel, delete both.
+- **Edit** (`/harness-kit:edit`): the drafts go in the same folder, one per harness of the change, each the complete blueprint the harness should have after it (an installed harness's starts from the blueprint `kit.mjs show <name>` prints). They are passed to `plan --edit` and `apply --edit` the same way.
 
 ## Fields
 
@@ -47,10 +48,11 @@ Every field below is required unless marked optional. An empty or missing requir
 | `hooks[].recipe` | string | `"output-check"`, `"bash-confirm"`, `"auto-format"`, `"lint-feedback"` or `"protect-paths"` | Unknown recipe: `BP_HOOK_RECIPE_UNKNOWN` |
 | `hooks[].scope` | string | `"role:<id>"` (or `"entry"`) | Must name a defined role, and the recipe must allow the scope (`BP_HOOK_SCOPE_INVALID`) |
 | `hooks[].params` | object | The recipe's parameters; see "Hook parameters" below | `HOOK_PARAM_MISSING`, `HOOK_PARAM_TYPE`, `HOOK_PARAM_PATTERN`, `HOOK_PARAM_CHOICE`, `HOOK_PARAM_NOT_DETECTED` (see below) |
-| `projectBaseline.envProtection` | boolean | `true` | `false` only when the user explicitly turns protection off |
+| `projectBaseline.envProtection` | boolean | `true` | `false` only when the user explicitly turns protection off. Once the user set a protection level with `/harness-kit:edit`, installs and edits ignore `projectBaseline` and keep that level |
 | `projectBaseline.envExceptions` | string[] | `[".env.example"]`; `[]` is allowed | Only template files with no real values: each name starts with `.env`, uses only letters, digits, `.`, `_`, `-`, and ends with `.example`, `.sample`, `.template` or `.dist` (any case) (`BP_ENV_EXCEPTION_INVALID`). At most 10 (`BP_ENV_EXCEPTIONS_TOO_MANY`). `.env`, `.envrc`, `.env.local` and the like are always rejected |
 | `conventions` | object (optional) | The code conventions from the codebase analysis; leave it out when the code was not analyzed | See "Code conventions" below (`BP_CONVENTIONS_*`, `CONVENTIONS_EVIDENCE_MISSING`) |
-| `links` | object (optional) | Only in a linked pair: `{ "planFrom": "<p>" }` on the execution blueprint, `{ "feeds": ["<e>"] }` on the planning blueprint. Leave it out otherwise | An object with only these keys; each name follows the `name` rule and is not this harness's own name; `feeds` is a non-empty list without duplicates (`BP_LINKS_INVALID`). `planFrom` on a planning blueprint or `feeds` on an execution blueprint: `BP_FIELD_NOT_FOR_KIND`. The linked harness must be the other blueprint of the same plan (`LINK_TARGET_NOT_IN_PLAN`, see "Linked pairs") |
+| `links` | object (optional) | Only for a linked harness: `{ "planFrom": "<p>" }` on the execution blueprint, `{ "feeds": ["<e>"] }` on the planning blueprint. Leave it out otherwise | An object with only these keys; each name follows the `name` rule and is not this harness's own name; `feeds` is a non-empty list without duplicates (`BP_LINKS_INVALID`). `planFrom` on a planning blueprint or `feeds` on an execution blueprint: `BP_FIELD_NOT_FOR_KIND`. In an install, the linked harness must be the other blueprint of the same plan (`LINK_TARGET_NOT_IN_PLAN`, see "Linked pairs"); in an edit plan, an installed harness or another blueprint of the plan that links back (see "Edit plans") |
+| `overrides` | array (optional) | Only in the edit draft of an installed harness: `{ "path", "baseHash", "content" }` for each file the user edited by hand that the change touches, when `plan --edit` asks for it (`editing.md`, "Files the user edited: overrides"). Leave it out otherwise | An array of objects with only these keys: a path, a 64-character lowercase hex hash and non-empty content, each path once (`OVERRIDE_INVALID`); no dynamic-context commands in the content (`BP_DYNAMIC_COMMAND`). The content goes through the same file checks as a rendered file. The other override codes are in "Edit plans". The install record never stores `overrides` |
 | `sharedSkills` | (optional) | Leave it out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
 
 `plan` reports every problem at once as `[error] CODE (path): message` or `[warning] CODE (path): message`. The `path` names the blueprint field to fix. A draft whose JSON is not an object gives `BP_NOT_OBJECT`. For a pair, each path starts with the harness name in brackets (`[blog] links.planFrom`) so you know which draft to fix, and a line without a path is about both drafts.
@@ -112,9 +114,36 @@ Two blueprints passed to one `plan` form a linked pair: one planning and one exe
 
 | Code | When | Fix |
 |---|---|---|
-| `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan, including any link in a single blueprint | Name the other blueprint of the pair, or remove `links`. A link to an installed harness is not possible in this version |
+| `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan, including any link in a single blueprint | Name the other blueprint of the pair, or remove `links`. An installed harness is linked with `/harness-kit:edit` ("Edit plans" below) |
 | `PAIR_INVALID` | The two blueprints have the same name; are not one planning and one execution blueprint; the planning `links.feeds` does not name the execution harness, or the execution blueprint has no `links.planFrom`; their `projectBaseline` values differ; or their output folders (`outputsDir`, `workDir`) are the same or one lies inside the other | Fix it as the message says: different names (`<domain>-plan`, `<domain>`), one blueprint of each kind, links on both sides, the same `projectBaseline`, separate folders such as `docs/<p>` and `work/<e>` |
 | `NAME_COLLISION` | Both harnesses would install an agent or skill of the same name (role `writer` of `blog-plan` and role `plan-writer` of `blog` both make `blog-plan-writer`) | Change one of the role ids, or a harness name |
+
+## Edit plans
+
+`/harness-kit:edit` plans a change with `plan --edit`: any number of blueprints (an installed harness's blueprint changes it, any other installs a new harness) and `--remove <name>` for each harness to remove. A protection change is a plan of its own, `plan --protection <level>`, with no blueprint. What happens to each file, and how the user's edits, backups, removals, links and protection levels work, is in `editing.md`. On top of the checks above, an edit plan reports these codes (a pair's rules do not apply to it; its links are checked as below instead):
+
+| Code | Level | When | Fix |
+|---|---|---|---|
+| `OVERRIDE_NOT_IN_EDIT` | error | A blueprint has `overrides`, but it is not planned with `--edit`, or its harness is not installed (a new harness has no files the user edited) | Remove `overrides`, or plan the change with `--edit` |
+| `OVERRIDE_PATH_UNKNOWN` | error | An override's `path` is not an agent or skill file this blueprint renders for its harness (hook scripts never take overrides) | Use a path from `files` of `kit.mjs show <name>`; a file of a removed role takes no override |
+| `OVERRIDE_NOT_NEEDED` | error | The file was not edited by hand and no earlier override wrote it, or it is new or gone | Remove the override: the blueprint renders the file |
+| `OVERRIDE_STALE` | error | The file's hash now is not `baseHash` (it changed after it was read), or the file is gone | Read the file again and write the override again with the hash the message names; remove the override of a file that is gone |
+| `OVERRIDE_HOOKS_CHANGED` | error | The override's frontmatter `hooks` differ from the hooks of the rendered file | Copy the `hooks:` block exactly from `kit.mjs render <drafts> --edit --file <path>`; hooks change only through `hooks[]` |
+| `EDIT_DUPLICATE` | error | A harness is named twice in the plan: by two blueprints, twice with `--remove`, or both removed and given as a blueprint | One blueprint per harness, and either remove it or change it |
+| `HARNESS_NOT_FOUND` | error | `--remove` (or `kit.mjs show`, with or without `--file`) names a harness that is not installed, or whose install record cannot be read | Use a name the message lists; a broken record is fixed or restored first |
+| `FILE_NOT_RENDERED` | error (`show --file`, `render`) | The `--file` path is not an agent or skill file of the harness as its record renders it (`show`), or of the plan (`render`): a hook script, a file the plan deletes, a file of another harness, or a typo | Use the path exactly as the conflict reason or `show` names it; the message lists the files there are |
+| `RENDER_UNAVAILABLE` | error (`show --file`) | The install record of the harness, or of the harness it links to, holds no valid blueprint (it was changed by hand), so the file as harness-kit wrote it cannot be rendered | Restore the record from version control or a backup, then run again |
+| `LINK_TARGET_UNKNOWN` | error | A link names a harness that will not exist after the plan: not installed and not in the plan, removed by the plan, or installed with a record that holds no valid blueprint | Remove the link, or add that harness's blueprint to the plan |
+| `LINK_NOT_MUTUAL` | error | After the plan, a link is one-sided (the other harness does not link back), or it joins two harnesses of the same kind | Add the link back on the side the message names (for an installed harness, add its blueprint from `kit.mjs show` to the plan), or remove the link |
+| `LINKED_PEER_NOT_IN_PLAN` | error | An installed harness outside the plan would change: it links to a harness the plan removes, the plan's blueprint no longer links back to it or changed kind, its record holds no valid blueprint, or its files name the changed harness's name or output folder | Add its blueprint (from `kit.mjs show`, with or without the link as the message says) to the plan, even unchanged |
+| `LINK_FOLDERS_OVERLAP` | error | Two linked harnesses of the plan have the same output folder, or one inside the other | Give each its own folder (`outputsDir`, `workDir`), such as `docs/<p>` and `work/<e>` |
+| `PROJECT_BASELINE_MISMATCH` | error | The blueprints of the plan have different `projectBaseline` values | Give every blueprint the same `projectBaseline`, copied from the installed harness's |
+| `HOOK_SCRIPT_KEPT` | warning | A shared hook script (`.claude/hooks/harness-kit/<recipe>.mjs`) that no harness uses any more, or the `env-guard` script of a protection plan without the Bash check, stays: the user changed it, or a hook in `settings.json` still runs it | Nothing to fix; the user deletes it when nothing needs it |
+| `PROTECTION_ENTRY_NOT_FOUND` | warning | A protection plan would remove a `settings.json` entry harness-kit added, but the file no longer holds it as written | Nothing to fix; the user's version stays, and they remove it by hand if they do not want it |
+| `BASELINE_MODIFIED_SKIPPED` | warning | A shared project file harness-kit installed, such as the `env-guard` script, was changed by hand, so it is not overwritten | Nothing to fix; the user's version stays |
+| `APPLY_DISK_CHANGED` | error (`apply`) | A file the plan replaces or deletes changed after the preview, so nothing was written | Run `plan` again (and write overrides again from the files as they are now), then ask for approval of the new preview |
+
+A protection plan also checks its `--env-exception` names with the rules of `projectBaseline.envExceptions` (`BP_ENV_EXCEPTION_INVALID`, `BP_ENV_EXCEPTIONS_TOO_MANY`, with the path `--env-exception`), and stops with `SETTINGS_PARSE` when `.claude/settings.json` cannot be changed safely, like an install. A `[conflict]` in an edit plan always carries its reason in the preview: a file the user edited that the change touches (write an override from `kit.mjs show <name> --file <path>` and `kit.mjs render <drafts> --edit --file <path>`, as `editing.md` says), a file at a new path that is not this harness's, or an install record that cannot be used.
 
 ## Planning example
 
