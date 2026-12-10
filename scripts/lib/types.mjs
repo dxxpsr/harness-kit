@@ -4,8 +4,19 @@
 // Note: types needed by later tasks (Recipe, PlanResult, Io, etc.) are added as typedefs at the end of this file by those tasks.
 
 /**
- * A single validation result. An `error` level blocks installation; a `warning` only informs.
- * @typedef {{ level: 'error' | 'warning', code: string, message: string, path?: string }} Issue
+ * The language of the text harness-kit prints for a person (`--lang`). JSON output, codes and paths are the same in both.
+ * @typedef {'en' | 'ko'} Lang
+ */
+
+/**
+ * A single validation result. An `error` level blocks installation; a `warning` only informs. `message` is always the
+ * English text. `key` and `params`, when set, name the message in the catalogs (scripts/lib/messages.mjs), so human
+ * output can print it in the chosen language. Every issue harness-kit makes comes from `issue` / `issueAt` there, which
+ * set `key` and `params` as non-enumerable properties: JSON output and comparisons of issues see only the other fields.
+ * @typedef {{
+ *   level: 'error' | 'warning', code: string, message: string, path?: string,
+ *   key?: string, params?: import('./messages.mjs').MessageParams
+ * }} Issue
  */
 
 /**
@@ -146,8 +157,10 @@
 
 /**
  * Kinds of files the renderer produces. `record` is used by a later task (install records). `conventions` is the
- * harness's code conventions skill.
- * @typedef {'agent' | 'playbook' | 'conventions' | 'entry' | 'hook-script' | 'record'} FileKind
+ * harness's code conventions skill. `settings` is never rendered or recorded: it is the kind of `.claude/settings.json`
+ * as an entry of a restore plan, which puts the file back like any other (other plans change it through
+ * `PlanResult.settings`).
+ * @typedef {'agent' | 'playbook' | 'conventions' | 'entry' | 'hook-script' | 'record' | 'settings'} FileKind
  */
 
 /**
@@ -235,16 +248,25 @@
  * file that is still the unmodified recorded baseline, or in an edit plan a harness file the change touches or an
  * override); `skip`: a file the user edited, left alone; `conflict`: a file that would be overwritten without
  * permission; `delete` (edit plans only): a file of the harness that is no longer rendered, or a shared hook script no
- * harness uses any more, moved to the backup.
+ * harness uses any more, moved to the backup. A restore plan uses `update` and `new` for the files it puts back, `delete`
+ * for the files the restored change created, `same` for a file already as it was, and `conflict` for a file that
+ * changed after that change.
  * @typedef {'new' | 'same' | 'update' | 'skip' | 'conflict' | 'delete'} PlanStatus
  */
 
 /**
  * A rendered file together with its plan decision. `reason` is set for conflicts and, in an edit plan, for other
- * decisions worth explaining (deleted, skipped and restored files). `diskSha256` is set on `update` and `delete` entries
- * of an edit plan: the hash of the file on disk the plan was made from, part of the approval code so a file that changes
- * between plan and apply refuses the apply. A `delete` entry has empty `content` (nothing is written).
- * @typedef {RenderedFile & { status: PlanStatus, reason?: string, diskSha256?: string }} PlanEntry
+ * decisions worth explaining (deleted, skipped and restored files); it is the English text. `reasonKey` and
+ * `reasonParams` name the same reason in the message catalogs, so the preview prints it in the chosen language (neither
+ * is part of the approval code or of `plan --json`). `diskSha256` is set on `update` and `delete` entries of an edit
+ * plan: the hash of the file on disk the plan was made from, part of the approval code so a file that changes between
+ * plan and apply refuses the apply. A `delete` entry has empty `content` (nothing is written). `code` is set on a
+ * conflict whose reason has an issue code (`RESTORE_CHANGED_SINCE` in a restore plan): the preview prints it before the
+ * reason, in every language, so the skills can act on it.
+ * @typedef {RenderedFile & {
+ *   status: PlanStatus, reason?: string, reasonKey?: string, reasonParams?: import('./messages.mjs').MessageParams,
+ *   diskSha256?: string, code?: string
+ * }} PlanEntry
  */
 
 /**
@@ -259,10 +281,12 @@
  * pair failed its checks, so nothing was rendered).
  * `protectionInstalled` is true when `.claude/settings.json` already holds the .env deny rules (not part of the digest:
  * it only changes how the preview words a blueprint that does not ask for protection).
- * `edit` is true for an edit plan (`computePlan` with `deps.edit` or `deps.remove`) and for a protection plan, and
- * absent otherwise; apply makes backups only for it.
+ * `edit` is true for an edit plan (`computePlan` with `deps.edit` or `deps.remove`), a protection plan and a restore
+ * plan, and absent otherwise; apply makes backups only for it.
  * `editContext` is set with it for an edit plan (see EditContext); `protection` instead for a protection plan
- * (`computeProtectionPlan`, see ProtectionContext).
+ * (`computeProtectionPlan`, see ProtectionContext); `restore` instead for a restore plan (`computeRestorePlan`, see
+ * RestoreContext), with `restoreCurrent`: the text on disk now of each file it updates, keyed by path, from which the
+ * preview shows the changed lines of what the restore writes (like `editContext`, never part of `plan --json`).
  * `protectionChoice` is set on an install or edit plan when the project record holds the user's protection choice
  * (`full`, `deny-only` or `off`): the plan then adds nothing to the protection (no settings entries, no env-guard
  * script), and the preview says it is kept as the user set it. Absent otherwise, so other plans keep their shape.
@@ -271,8 +295,16 @@
  * @typedef {{
  *   ok: boolean, entries: PlanEntry[], settings: SettingsChange | null, issues: Issue[], digest: string,
  *   protectionInstalled: boolean, edit?: boolean, editContext?: EditContext, protection?: ProtectionContext,
- *   protectionChoice?: ProtectionLevel, rendered?: RenderedFile[]
+ *   restore?: RestoreContext, restoreCurrent?: Record<string, string>, protectionChoice?: ProtectionLevel,
+ *   rendered?: RenderedFile[]
  * }} PlanResult
+ */
+
+/**
+ * The backup a restore plan (`plan --restore <backup>`) puts back, for its preview and `plan --json`: the backup's folder
+ * name (`stamp`), its project-relative folder (`dir`) and the apply time of the change it was made for (`at`, from its
+ * backup.json).
+ * @typedef {{ stamp: string, dir: string, at: string }} RestoreContext
  */
 
 /**
@@ -310,8 +342,12 @@
  * Result of applyPlan. `written` lists project-relative paths written (empty after a rollback). `rolledBack` is true when
  * a failure made applyPlan restore the project to its previous state. `issues` carries failures and rollback problems.
  * Only for an edit plan: `deleted` lists the paths removed (empty after a rollback) and `backupDir` the project-relative
- * backup folder of this apply (null when nothing was replaced or deleted, or after a rollback).
- * @typedef {{ ok: boolean, written: string[], rolledBack: boolean, issues: Issue[], deleted?: string[], backupDir?: string | null }} ApplyResult
+ * backup folder of this apply (null when nothing was replaced or deleted, or after a rollback). `restoredFrom`, set by
+ * the CLI after a successful restore, is the backup folder that was put back.
+ * @typedef {{
+ *   ok: boolean, written: string[], rolledBack: boolean, issues: Issue[], deleted?: string[], backupDir?: string | null,
+ *   restoredFrom?: string
+ * }} ApplyResult
  */
 
 /**
@@ -319,7 +355,10 @@
  * `blueprint` is the recorded blueprint (the starting point of an edit blueprint). For each harness file, `state` is
  * `unchanged` (the disk content is what harness-kit wrote), `edited` (it changed since) or `missing`; `currentSha256` is
  * the hash of the file on disk now (null when missing), the `baseHash` an override needs; `custom` is true when an
- * override wrote the file. `links` are read like status does (null when absent or malformed).
+ * override wrote the file; `renderChanged` is true when this harness-kit renders the recorded blueprint differently
+ * for this file than the render recorded when it was written (`renderedSha256`, else `sha256`): harness-kit was updated
+ * since, so not every difference between `show --file` and the disk is the user's (false when the recorded blueprint
+ * cannot be rendered or does not render the file). `links` are read like status does (null when absent or malformed).
  * @typedef {{
  *   name: string,
  *   kind: 'execution' | 'planning',
@@ -327,7 +366,10 @@
  *   updatedAt: string,
  *   links: BlueprintLinks | null,
  *   blueprint: Blueprint,
- *   files: Array<{ path: string, kind: FileKind, state: 'unchanged' | 'edited' | 'missing', currentSha256: string | null, custom: boolean }>
+ *   files: Array<{
+ *     path: string, kind: FileKind, state: 'unchanged' | 'edited' | 'missing', currentSha256: string | null, custom: boolean,
+ *     renderChanged: boolean
+ *   }>
  * }} ShowReport
  */
 

@@ -23,7 +23,7 @@ What you get:
 - **Hooks built only from vetted recipes**, for example Claude Code asking you before a role runs a dangerous command, written files formatted and linted with the project's own tools, or a check that sends a role back to work when its checklist is not done.
 - **`.env` protection by default**: Claude is blocked from reading secret env files in the project.
 - **No silent overwrites**: a script, not an instruction to Claude, refuses to overwrite any existing harness file; shared protection files and `settings.json` are only added to, and everything is shown in the preview first. If installation fails midway, everything is rolled back.
-- **Changes later, with your edits kept**: `/harness-kit:edit` changes, links or removes an installed harness, or adjusts the `.env` protection, through the same preview and approval. Files you edited by hand keep your edits, and every file it replaces or deletes is backed up first.
+- **Changes later, with your edits kept**: `/harness-kit:edit` changes, links or removes an installed harness, or adjusts the `.env` protection, through the same preview and approval. Files you edited by hand keep your edits, every file it replaces or deletes is backed up first, and a change can be undone from its backup.
 
 The generated harness works without harness-kit: teammates who clone the repository can use `/<name>` without installing the plugin.
 
@@ -54,6 +54,8 @@ claude --plugin-dir /path/to/harness-kit
 ```
 
 You can also just ask, for example "set up a harness team" or "set up an agent team"; Claude starts the skill on its own. If a different skill starts instead, type `/harness-kit:new`.
+
+harness-kit answers in the language you write in. Write in Korean, and `/harness-kit:new` and `/harness-kit:edit` show the preview, the results, the warnings and the errors in Korean; codes, file paths, commands and the approval code stay as they are. Any other language gets English. The harness's own files are written in your language too (Korean or English), except the few sections harness-kit generates in them, which stay in English.
 
 You do not need a goal. Ask as above without one, or run `/harness-kit:new` with nothing after it: harness-kit looks at the project (common project files such as `package.json` or `go.mod`, top-level folders and `package.json` script names; never the script commands, and never the contents of `.env` files) and suggests teams that fit as choices, for example feature development, bug fixing or code review for a code project. You can also type your own goal instead.
 
@@ -154,12 +156,13 @@ change my harness
 - **Removal**: remove a harness. Its work folder and the `.env` protection stay.
 - **Protection**: change the `.env` protection layer by layer (see "Protection settings").
 - **Deleted files**: write back harness files that were deleted.
+- **Undo**: undo an earlier change from its backup, for example "undo the last change".
 
 How your work is kept safe:
 
 - **Your edits stay.** A file you edited by hand is never replaced from the blueprint. If a change does not touch it, it stays exactly as you edited it. If it does, Claude writes the new version from your file, your changes plus the requested change, and the preview shows every changed line. If the file changes again before the change is applied, nothing is written.
 - **Backups.** Before a file is replaced or deleted, it is copied to `.claude/harness-kit/backups/<time>/`, stored at its path without the leading `.claude/` (for example `skills/blog/SKILL.md`). Its `backup.json` lists the files that were replaced, deleted and created. Git ignores the backups (harness-kit puts a `.gitignore` there), and harness-kit never deletes them.
-- **Undo.** There is no restore command yet. To undo a change, copy each replaced or deleted file from the backup folder back to its place under `.claude/` and delete the created files, or restore the files with version control.
+- **Undo.** Ask `/harness-kit:edit` to "undo the last change". It puts back the files of that change's backup, after a preview of every line that comes back and your approval, and backs up the undo too, so it can be undone the same way. A file that changed after that change blocks the undo, so changes are undone newest first. An install makes no backup: remove the harness to undo it. A backup from an earlier version of harness-kit is restored by hand: copy each replaced or deleted file back to its place under `.claude/` and delete the created files, or restore the files with version control.
 - **Shared hook scripts** go to the backup when no harness uses them any more; one you edited stays.
 - If a change fails midway, everything is rolled back.
 
@@ -226,9 +229,32 @@ Installed once per project, shared by every harness, and kept when a harness is 
 |---|---|---|
 | 1 | `permissions.deny` in `.claude/settings.json`: `Read(**/.env)`, `Read(**/.env.*)`, `Read(**/.envrc)`, then the exception `Read(!**/.env.example)` | Claude's Read/Edit/Write tools, file search (best effort) and simple Bash reads such as `cat .env` are denied. Takes effect immediately |
 | 2 | `env-guard` hook (before every Bash command) | Asks you before running a Bash command that mentions a secret env file and is not already blocked by layer 1 (for example a `node -e` one-liner or a script; simple reads such as `cat .env` are blocked outright) |
-| 3 | Sandbox `sandbox.filesystem.denyRead` | Optional and not configured by harness-kit: blocks reads for every command, but changes how all commands run and is not available on native Windows |
+| 3 | Claude Code's sandbox (`sandbox.enabled`, `sandbox.filesystem.denyRead`) | Optional, and never set by harness-kit: blocks secret-file reads by every command Claude runs, scripts and one-liners included. See "The sandbox (layer 3)" below |
 
 Limits: the goal is to keep secret values out of the conversation with Claude. A program or script that opens the file itself (for example an app loading `.env` with dotenv) is not blocked.
+
+### The sandbox (layer 3)
+
+Layers 1 and 2 cannot stop a script or a program that opens a `.env` file itself; layer 2 only asks before a command that names one. Claude Code's sandbox can: it runs every command Claude runs inside a boundary the operating system enforces, and while it is on, Claude Code adds the `.env` deny rules of layer 1 to the sandbox's read-deny list (`sandbox.filesystem.denyRead`). Every command Claude runs, scripts and one-liners included, is then refused those files.
+
+harness-kit never turns it on. To turn it on yourself, run `/sandbox` in Claude Code and choose a mode (it is saved in `.claude/settings.local.json`, for you and this project only), or add this to `~/.claude/settings.json` for all your projects:
+
+```json
+{
+  "sandbox": {
+    "enabled": true
+  }
+}
+```
+
+To block more files for commands, or the `.env` files when the protection is off, list them in `sandbox.filesystem.denyRead`, for example `"./**/.env"` in the project's `.claude/settings.json`. On Linux and WSL2, list the `.env` files there even with the protection on (`"./**/.env"`, `"./**/.env.*"`, `"./**/.envrc"`): how the layer 1 patterns carry over to the sandbox on those systems is not documented. Its paths are written differently from permission rules; see "Sandbox path prefixes" in Claude Code's settings documentation. Before you turn it on:
+
+- It does not work on native Windows (WSL2 works). On Linux and WSL2 it needs the `bubblewrap` and `socat` packages.
+- It changes how every command runs: commands can write only in the project and a temp folder, reach the network only through a proxy that checks each domain, and some tools (for example `docker`) do not work inside it. The project's own commands that Claude runs, such as tests that load `.env`, cannot read it either.
+- It covers commands only. Claude's Read tool stays under layer 1, and hooks run outside it. If Claude asks to run a failed command outside the sandbox, that run is not protected.
+- Keep `sandbox.enabled` out of the shared `.claude/settings.json` unless the whole team wants it: it turns the sandbox on for everyone.
+
+See https://code.claude.com/docs/en/sandboxing for the details.
 
 `/harness-kit:edit` turns the layers off or on again, and changes the exceptions (template files without real values, such as `.env.example`):
 
@@ -250,7 +276,7 @@ Installing and editing harnesses only add to `settings.json`: missing entries ar
 
 - Hooks inside project agent files (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`) run only after you have accepted Claude Code's folder-trust dialog for the project in an interactive session. Until then they are skipped silently, and that includes non-interactive runs (`claude -p`, the Agent SDK), which show no dialog.
 - The hook in `.claude/settings.json` (`env-guard`) is different: per Claude Code's documentation, non-interactive runs execute project settings hooks without a trust dialog. The `.env` deny rules apply regardless of trust.
-- The hook scripts need Node.js on the machine that runs them. Without it, each hook reports an error but does not block your work, so it checks nothing; the `.env` deny rules still apply.
+- The hook scripts need Node.js on the machine that runs them. Without it, those hooks do nothing (see "Teammates without Node.js"); the `.env` deny rules still apply.
 - To turn all hooks off for yourself, add `"disableAllHooks": true` to `.claude/settings.local.json` (personal, not committed); in the shared `.claude/settings.json` it turns them off for everyone. Either way it disables every hook, including the `env-guard` protection hook (the `.env` deny rules stay). To remove one hook of a role, ask `/harness-kit:edit`: it also removes the script when no harness uses it any more. By hand, delete its item from the `hooks:` block in that agent file and leave its script in `.claude/hooks/harness-kit/`, because other roles or harnesses may use it. To turn off only `env-guard`, ask `/harness-kit:edit` for the `deny-only` level; by hand, delete its entry in `settings.json` first, then its script file (the next install adds it back).
 
 ## What to commit
@@ -272,6 +298,14 @@ Note on drafts: in Claude Code's default and accept-edits permission modes, writ
 
 If a new entry command does not appear in the `/` menu, run `/reload-skills`.
 
+## Teammates without Node.js
+
+A teammate who uses the harness needs neither harness-kit nor Node.js to run `/<name>`. Only the hook scripts run on Node.js. On a machine without it:
+
+- **Still works**: the `.env` deny rules (layer 1), and the check that sends a role back when its checklist is not done (`output-check`, which Claude Code runs itself).
+- **Does nothing**: the `.env` Bash check (layer 2) and the `bash-confirm`, `protect-paths`, `auto-format` and `lint-feedback` hooks. Each fails to start, Claude Code shows that the hook failed and goes on, so dangerous commands and edits to protected paths run without the question, and files are not formatted or linted.
+- **What to do**: install Node.js 18.3 or later. A teammate who cannot can turn hooks off knowingly with `"disableAllHooks": true` in their `.claude/settings.local.json`, which also turns off `output-check`; the `.env` deny rules keep working.
+
 ## Plugin folders
 
 | Folder | What it is | When it is used | Copied into your project? |
@@ -279,8 +313,9 @@ If a new entry command does not appear in the `/` menu, run `/reload-skills`.
 | `references/` | Guidance documents for Claude: designing roles (`role-design`), analyzing the code (`codebase-analysis`), starting from a template (`templates`), choosing hooks (`hook-selection`), planning teams and linked pairs (`planning-harness`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`), explaining the result (`usage-guide`) and changing installed harnesses (`editing`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide. `/harness-kit:edit` reads `editing` and the ones its change needs | No |
 | `agents/` | The read-only analysis agent `codebase-analyst`. It reads only files from the list `kit.mjs scan` made, has only the Read and Glob tools, and returns the project's conventions with their evidence files | `/harness-kit:new` starts it in a code project, before the design; `/harness-kit:edit` when it analyzes the code again | No: its rules reach your project only as the conventions skill you approved in the preview |
 | `templates/` | Ready-made blueprints for common teams, with roles, playbooks, workflow and hooks already written and checked. There are four: `code-review` (`/change-review`), `domain-planning` (`/domain-plan`), `content-production` (`/content`) and `research` (`/research`) | `/harness-kit:new` starts from a template when the goal fits it, then adapts it to your project and language | No: a harness built from it is installed like any other, after the preview |
+| `locales/` | `ko.json`, the Korean text of every message `kit.mjs` prints for people (the English text is in `scripts/lib/messages.mjs`) | `kit.mjs` reads it when a skill runs it with `--lang ko`, because you wrote in Korean | No |
 | `recipes/` | Vetted hook templates. Each recipe fixes the event, the hook type and the parameters it accepts. There are six, listed in "Hook recipes" above | The blueprint only names a recipe and its parameters; the script builds the actual hook from the recipe, so Claude never writes hook commands freely | Partly: the script of each recipe in use is copied once to `.claude/hooks/harness-kit/`, and the hook entries go into the agent files (`env-guard` into `settings.json`). `output-check` has no script and becomes a hook entry in the agent file |
-| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has seven commands (`status`, `scan`, `show`, `render`, `plan`, `apply`, `validate`). `plan` and `apply` take one blueprint, or two for a linked pair; with `--edit`, `--remove` or `--protection` they change installed harnesses or the protection. `lib/` holds tooling detection and the analysis file list, validation, file rendering, the preview and approval code, the `settings.json` merge and edit, edit plans with backups, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the code analysis (`scan`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once). `/harness-kit:edit` runs `status`, `show` (the installed harness and which files you edited), `plan` and `apply` with `--edit` or `--protection`, then `validate`; when a change touches a file you edited, `show --file` and `render` print that file as harness-kit wrote it before and as it would write it now. `/harness-kit:check` runs only `validate` | No |
+| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has seven commands (`status`, `scan`, `show`, `render`, `plan`, `apply`, `validate`). `plan` and `apply` take one blueprint, or two for a linked pair; with `--edit`, `--remove` or `--protection` they change installed harnesses or the protection, and with `--restore` they put back the files of a backup. Every command takes `--lang en` or `--lang ko` for the language of its messages. `lib/` holds tooling detection and the analysis file list, validation, file rendering, the preview and approval code, the `settings.json` merge and edit, edit plans with backups, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the code analysis (`scan`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once). `/harness-kit:edit` runs `status`, `show` (the installed harness and which files you edited), `plan` and `apply` with `--edit`, `--protection` or `--restore`, then `validate`; when a change touches a file you edited, `show --file` and `render` print that file as harness-kit wrote it before and as it would write it now. `/harness-kit:check` runs only `validate` | No |
 
 In short: `references/` guides Claude's judgment, `templates/` gives it a checked starting point, the agent in `agents/` can only read, `recipes/` limits what a hook can be, and `scripts/` does every file write and check. The safety rules therefore do not depend on Claude following instructions.
 
@@ -307,8 +342,9 @@ agents/              the read-only codebase-analyst agent
 references/          guidance the skills read (role design, planning harnesses, code analysis, templates, blueprint schema, writing agents and skills, hooks, usage, editing)
 templates/           ready-made blueprints (code-review, domain-planning, content-production, research)
 recipes/             vetted hook recipes (env-guard, output-check, bash-confirm, auto-format, lint-feedback, protect-paths)
+locales/ko.json      the Korean message catalog (--lang ko)
 scripts/kit.mjs      the command-line script: status | scan | show | render | plan | apply | validate
-scripts/lib/         tooling detection and scan, validation, rendering, planning, edit plans and backups, settings merge, install with rollback
+scripts/lib/         tooling detection and scan, validation, rendering, planning, edit plans and backups, restore, settings merge, install with rollback, the English message catalog
 tests/               node:test suites and fixtures
 ```
 

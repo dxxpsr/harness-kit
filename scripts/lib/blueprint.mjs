@@ -9,6 +9,7 @@ import {
 
 import { validateHookParams } from './recipes.mjs';
 import { isSecretPath } from './secrets.mjs';
+import { copyIssue, issue, issueAt, ref } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Recipe} Recipe */
@@ -94,11 +95,16 @@ export function hasDynamicCommand(text) {
  * @returns {Issue}
  */
 function dynamicCommandIssue(path) {
-  return {
-    level: 'error', code: 'BP_DYNAMIC_COMMAND', path,
-    message: `'${path}' contains a Claude Code dynamic-context command (!\`...\` or a code block opened with \`\`\`!). Claude Code would run it as a shell command when the file loads, outside the preview and outside the env-guard check. Remove it and describe the step in words instead.`,
-  };
+  return issueAt('error', 'BP_DYNAMIC_COMMAND', path, 'issue.BP_DYNAMIC_COMMAND', { path });
 }
+
+/**
+ * A value as the blueprint has it, for a "(current value: ...)" part of a message: its JSON text (`undefined` when it has
+ * none, as a template literal prints it).
+ * @param {unknown} v
+ * @returns {string}
+ */
+const jsonOf = (v) => String(JSON.stringify(v));
 
 // Optional line reference at the end of a conventions evidence item: `:12` or `:12-30` (lines are counted from 1).
 const EVIDENCE_LINES = /:([1-9]\d*)(?:-([1-9]\d*))?$/;
@@ -203,13 +209,12 @@ function checkDetectedParams(recipe, params, paramIssues, tooling, base) {
     const list = Array.isArray(tooling[def.detected]) ? tooling[def.detected] : [];
     for (const item of value) {
       if (typeof item !== 'string' || list.includes(item)) continue;
-      const found = list.length > 0
-        ? `Detected ${def.detected}: ${list.join(', ')}. Use one of them.`
-        : `No ${def.detected} were detected in this project, so remove this hook.`;
-      issues.push({
-        level: 'error', code: 'HOOK_PARAM_NOT_DETECTED', path: `${base}.${own}`,
-        message: `The value ${JSON.stringify(item)} in '${name}' of the recipe '${recipe.id}' was not found in this project. ${found}`,
-      });
+      // The tooling list's own name (`formatters`, `linters`) is a word of the message, so it follows the language.
+      const tools = def.detected === 'formatters' ? ref('phrase.formatters') : def.detected === 'linters' ? ref('phrase.linters') : String(def.detected);
+      const params = { value: JSON.stringify(item), name, recipe: recipe.id, tools };
+      issues.push(list.length > 0
+        ? issueAt('error', 'HOOK_PARAM_NOT_DETECTED', `${base}.${own}`, 'issue.HOOK_PARAM_NOT_DETECTED.listed', { ...params, list: list.join(', ') })
+        : issueAt('error', 'HOOK_PARAM_NOT_DETECTED', `${base}.${own}`, 'issue.HOOK_PARAM_NOT_DETECTED.none', params));
     }
   }
   return issues;
@@ -248,76 +253,76 @@ const isSingleLine = (v) => isNonEmptyString(v) && !/[\r\n]/.test(v);
 function checkConventions(conv, roleIds, name) {
   /** @type {Issue[]} */
   const issues = [];
-  /** @type {(code: string, message: string, path: string) => void} */
-  const err = (code, message, path) => { issues.push({ level: 'error', code, message, path }); };
-  /** @type {(path: string, message: string) => void} */
-  const invalid = (path, message) => err('BP_CONVENTIONS_INVALID', message, path);
+  /** @type {(code: string, key: string, params: import('./messages.mjs').MessageParams, path: string) => void} */
+  const err = (code, key, params, path) => { issues.push(issue('error', code, key, params, path)); };
+  /** @type {(path: string, key: string, params?: import('./messages.mjs').MessageParams) => void} */
+  const invalid = (path, key, params = { path }) => err('BP_CONVENTIONS_INVALID', key, params, path);
 
   if (!isPlainObject(conv)) {
-    invalid('conventions', "'conventions' must be an object with analyzedAt, commit, roles and sections. Remove the field if the code was not analyzed.");
+    invalid('conventions', 'issue.BP_CONVENTIONS_INVALID.notObject', {});
     return issues;
   }
   if (name !== '') {
     const skill = conventionsNameOf(name);
     if (skill.length > NAME_MAX_LENGTH) {
-      err('BP_CONVENTIONS_NAME_TOO_LONG', `The conventions skill name '${skill}' (${skill.length} characters) exceeds ${NAME_MAX_LENGTH} characters. Shorten the harness name.`, 'name');
+      err('BP_CONVENTIONS_NAME_TOO_LONG', 'issue.BP_CONVENTIONS_NAME_TOO_LONG', { skill, length: skill.length, max: NAME_MAX_LENGTH }, 'name');
     }
   }
   if (!isIsoDate(conv.analyzedAt)) {
-    invalid('conventions.analyzedAt', `'conventions.analyzedAt' must be the analysis date as YYYY-MM-DD (current value: ${JSON.stringify(conv.analyzedAt)}).`);
+    invalid('conventions.analyzedAt', 'issue.BP_CONVENTIONS_INVALID.analyzedAt', { value: jsonOf(conv.analyzedAt) });
   }
   if (!(conv.commit === null || (typeof conv.commit === 'string' && COMMIT_PATTERN.test(conv.commit)))) {
-    invalid('conventions.commit', `'conventions.commit' must be the analyzed commit as 7-40 hex characters, or null when the project is not a git repository (current value: ${JSON.stringify(conv.commit)}).`);
+    invalid('conventions.commit', 'issue.BP_CONVENTIONS_INVALID.commit', { value: jsonOf(conv.commit) });
   }
 
   if (!Array.isArray(conv.roles) || conv.roles.length === 0) {
-    invalid('conventions.roles', "'conventions.roles' must list at least one role id: the roles whose agents follow the conventions.");
+    invalid('conventions.roles', 'issue.BP_CONVENTIONS_INVALID.roles', {});
   } else {
     /** @type {Set<unknown>} */
     const seen = new Set();
     conv.roles.forEach((id, i) => {
       const p = `conventions.roles[${i}]`;
       if (typeof id !== 'string' || !roleIds.has(id)) {
-        err('BP_CONVENTIONS_ROLE_UNKNOWN', `The role ${JSON.stringify(id)} in conventions.roles is not in roles. Use an id defined in roles.`, p);
+        err('BP_CONVENTIONS_ROLE_UNKNOWN', 'issue.BP_CONVENTIONS_ROLE_UNKNOWN', { role: jsonOf(id) }, p);
       } else if (seen.has(id)) {
-        invalid(p, `The role '${id}' is listed more than once in conventions.roles. List each role once.`);
+        invalid(p, 'issue.BP_CONVENTIONS_INVALID.roleTwice', { role: id });
       }
       seen.add(id);
     });
   }
 
   if (!Array.isArray(conv.sections) || conv.sections.length === 0) {
-    invalid('conventions.sections', "'conventions.sections' must be a non-empty array of sections ({ title, rules }).");
+    invalid('conventions.sections', 'issue.BP_CONVENTIONS_INVALID.sections', {});
     return issues;
   }
   conv.sections.forEach((section, i) => {
     const sp = `conventions.sections[${i}]`;
-    if (!isPlainObject(section)) { invalid(sp, `'${sp}' must be an object with title and rules.`); return; }
-    if (!isSingleLine(section.title)) invalid(`${sp}.title`, `'${sp}.title' must be a non-empty title on a single line.`);
+    if (!isPlainObject(section)) { invalid(sp, 'issue.BP_CONVENTIONS_INVALID.section'); return; }
+    if (!isSingleLine(section.title)) invalid(`${sp}.title`, 'issue.BP_CONVENTIONS_INVALID.title');
     else if (hasDynamicCommand(section.title)) issues.push(dynamicCommandIssue(`${sp}.title`));
     if (!Array.isArray(section.rules) || section.rules.length === 0) {
-      invalid(`${sp}.rules`, `'${sp}.rules' must be a non-empty array of rules ({ text, evidence, confidence }). Remove a section without rules.`);
+      invalid(`${sp}.rules`, 'issue.BP_CONVENTIONS_INVALID.rules');
       return;
     }
     section.rules.forEach((rule, j) => {
       const rp = `${sp}.rules[${j}]`;
-      if (!isPlainObject(rule)) { invalid(rp, `'${rp}' must be an object with text, evidence and confidence.`); return; }
-      if (!isSingleLine(rule.text)) invalid(`${rp}.text`, `'${rp}.text' must be a non-empty rule on a single line.`);
+      if (!isPlainObject(rule)) { invalid(rp, 'issue.BP_CONVENTIONS_INVALID.rule'); return; }
+      if (!isSingleLine(rule.text)) invalid(`${rp}.text`, 'issue.BP_CONVENTIONS_INVALID.text');
       else if (hasDynamicCommand(rule.text)) issues.push(dynamicCommandIssue(`${rp}.text`));
 
       const ep = `${rp}.evidence`;
       if (rule.evidence === undefined || rule.evidence === null || (Array.isArray(rule.evidence) && rule.evidence.length === 0)) {
-        err('BP_CONVENTIONS_NO_EVIDENCE', `The rule at '${rp}' has no evidence. Every rule must name the project files it is based on; remove a rule that the code does not show.`, ep);
+        err('BP_CONVENTIONS_NO_EVIDENCE', 'issue.BP_CONVENTIONS_NO_EVIDENCE', { rule: rp }, ep);
       } else if (!Array.isArray(rule.evidence)) {
-        invalid(ep, `'${ep}' must be an array of project file paths (e.g. ["src/server.js", "src/users.js:12-30"]).`);
+        invalid(ep, 'issue.BP_CONVENTIONS_INVALID.evidence');
       } else {
         rule.evidence.forEach((item, k) => {
           const ip = `${ep}[${k}]`;
           if (!isSafeEvidence(item)) {
-            err('BP_CONVENTIONS_EVIDENCE_UNSAFE', `The evidence ${JSON.stringify(item)} is not a safe project file path. Use a relative path inside the project (no absolute paths, '..' or backslashes), optionally followed by :N or :N-M for the lines.`, ip);
+            err('BP_CONVENTIONS_EVIDENCE_UNSAFE', 'issue.BP_CONVENTIONS_EVIDENCE_UNSAFE', { evidence: jsonOf(item) }, ip);
           } else if (isSecretPath(evidenceFileOf(item))) {
             // The same patterns keep these files out of the scan, so a secret file can never ground a rule.
-            err('BP_CONVENTIONS_EVIDENCE_SECRET', `The evidence '${item}' is a secret file (such as .env or a private key). Secret files are never read, so they cannot ground a rule. Remove it.`, ip);
+            err('BP_CONVENTIONS_EVIDENCE_SECRET', 'issue.BP_CONVENTIONS_EVIDENCE_SECRET', { evidence: item }, ip);
           } else if (hasDynamicCommand(item)) {
             issues.push(dynamicCommandIssue(ip));
           }
@@ -325,7 +330,9 @@ function checkConventions(conv, roleIds, name) {
       }
 
       if (typeof rule.confidence !== 'string' || !CONVENTIONS_CONFIDENCES.includes(rule.confidence)) {
-        invalid(`${rp}.confidence`, `'${rp}.confidence' must be ${CONVENTIONS_CONFIDENCES.map((c) => `'${c}'`).join(' or ')} (current value: ${JSON.stringify(rule.confidence)}). Leave out a rule the code does not clearly show.`);
+        // The allowed values are written out in the catalog text (a test checks they are CONVENTIONS_CONFIDENCES), so
+        // the word between them follows the language.
+        invalid(`${rp}.confidence`, 'issue.BP_CONVENTIONS_INVALID.confidence', { path: rp, value: jsonOf(rule.confidence) });
       }
     });
   });
@@ -344,13 +351,13 @@ function checkConventions(conv, roleIds, name) {
 function checkLinks(links, kind, name) {
   /** @type {Issue[]} */
   const issues = [];
-  /** @type {(path: string, message: string) => void} */
-  const invalid = (path, message) => { issues.push({ level: 'error', code: 'BP_LINKS_INVALID', message, path }); };
-  /** @type {(path: string, message: string) => void} */
-  const notForKind = (path, message) => { issues.push({ level: 'error', code: 'BP_FIELD_NOT_FOR_KIND', message, path }); };
+  /** @type {(path: string, key: string, params?: import('./messages.mjs').MessageParams) => void} */
+  const invalid = (path, key, params) => { issues.push(issue('error', 'BP_LINKS_INVALID', key, params, path)); };
+  /** @type {(path: string, key: string) => void} */
+  const notForKind = (path, key) => { issues.push(issue('error', 'BP_FIELD_NOT_FOR_KIND', key, undefined, path)); };
 
   if (!isPlainObject(links)) {
-    invalid('links', `'links' must be an object: { "planFrom": "<planning harness>" } on an execution blueprint, or { "feeds": ["<execution harness>"] } on a planning blueprint (current value: ${JSON.stringify(links)}). Remove the field if the harness is not linked.`);
+    invalid('links', 'issue.BP_LINKS_INVALID.notObject', { value: jsonOf(links) });
     return issues;
   }
 
@@ -362,11 +369,11 @@ function checkLinks(links, kind, name) {
    */
   const checkTarget = (target, path) => {
     if (typeof target !== 'string' || !isValidName(target) || RESERVED_NAME_ENDING.test(target)) {
-      invalid(path, `The linked harness name ${JSON.stringify(target)} at '${path}' is not a valid harness name. Use the other harness's name: lowercase letters, digits and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters, not ending in -playbook or -conventions.`);
+      invalid(path, 'issue.BP_LINKS_INVALID.name', { target: jsonOf(target), path, min: NAME_MIN_LENGTH, max: NAME_MAX_LENGTH });
       return false;
     }
     if (target === name) {
-      invalid(path, `'${path}' links the harness '${name}' to itself. Name the other harness of the pair instead.`);
+      invalid(path, 'issue.BP_LINKS_INVALID.self', { path, name });
       return false;
     }
     return true;
@@ -376,27 +383,27 @@ function checkLinks(links, kind, name) {
     const path = `links.${key}`;
     if (key === 'planFrom') {
       if (kind === 'planning') {
-        notForKind(path, "'links.planFrom' is only for execution blueprints. On a planning blueprint, name the execution harnesses that build from its handoff with links.feeds instead.");
+        notForKind(path, 'issue.BP_FIELD_NOT_FOR_KIND.planFrom');
       } else {
         checkTarget(value, path);
       }
     } else if (key === 'feeds') {
       if (kind === 'execution') {
-        notForKind(path, "'links.feeds' is only for planning blueprints. On an execution blueprint, name the planning harness it builds from with links.planFrom instead.");
+        notForKind(path, 'issue.BP_FIELD_NOT_FOR_KIND.feeds');
       } else if (!Array.isArray(value) || value.length === 0) {
-        invalid(path, `'links.feeds' must be a non-empty array of execution harness names, such as ["blog"] (current value: ${JSON.stringify(value)}). Remove it if no execution harness builds from this plan.`);
+        invalid(path, 'issue.BP_LINKS_INVALID.feeds', { value: jsonOf(value) });
       } else {
         /** @type {Set<string>} */
         const seen = new Set();
         value.forEach((target, i) => {
           const p = `${path}[${i}]`;
           if (!checkTarget(target, p)) return;
-          if (seen.has(target)) invalid(p, `The harness '${target}' is listed more than once in links.feeds. List each harness once.`);
+          if (seen.has(target)) invalid(p, 'issue.BP_LINKS_INVALID.feedsTwice', { target });
           seen.add(target);
         });
       }
     } else {
-      invalid(path, `'links' has an unknown key '${key}'. Use only 'planFrom' (on an execution blueprint) or 'feeds' (on a planning blueprint).`);
+      invalid(path, 'issue.BP_LINKS_INVALID.unknownKey', { key });
     }
   }
   return issues;
@@ -418,10 +425,10 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 function checkOverrides(overrides) {
   /** @type {Issue[]} */
   const issues = [];
-  /** @type {(path: string, message: string) => void} */
-  const invalid = (path, message) => { issues.push({ level: 'error', code: 'OVERRIDE_INVALID', message, path }); };
+  /** @type {(path: string, key: string, params: import('./messages.mjs').MessageParams) => void} */
+  const invalid = (path, key, params) => { issues.push(issue('error', 'OVERRIDE_INVALID', key, params, path)); };
   if (!Array.isArray(overrides)) {
-    invalid('overrides', `'overrides' must be an array of { "path", "baseHash", "content" } objects, one per file you changed by hand (current value: ${JSON.stringify(overrides)}). Remove the field if there are none.`);
+    invalid('overrides', 'issue.OVERRIDE_INVALID.notList', { value: jsonOf(overrides) });
     return issues;
   }
   /** @type {Set<string>} */
@@ -429,24 +436,24 @@ function checkOverrides(overrides) {
   overrides.forEach((item, i) => {
     const base = `overrides[${i}]`;
     if (!isPlainObject(item)) {
-      invalid(base, `'${base}' must be an object { "path", "baseHash", "content" }.`);
+      invalid(base, 'issue.OVERRIDE_INVALID.notObject', { path: base });
       return;
     }
     for (const key of Object.keys(item)) {
-      if (!OVERRIDE_KEYS.includes(key)) invalid(`${base}.${key}`, `'${base}' has an unknown key '${key}'. Use only path, baseHash and content.`);
+      if (!OVERRIDE_KEYS.includes(key)) invalid(`${base}.${key}`, 'issue.OVERRIDE_INVALID.unknownKey', { path: base, key });
     }
     if (!isNonEmptyString(item.path)) {
-      invalid(`${base}.path`, `'${base}.path' must be the project-relative path of the harness file, as show lists it (current value: ${JSON.stringify(item.path)}).`);
+      invalid(`${base}.path`, 'issue.OVERRIDE_INVALID.path', { path: base, value: jsonOf(item.path) });
     } else if (seen.has(item.path)) {
-      invalid(`${base}.path`, `The file '${item.path}' has more than one override. Give each file one override with its full new content.`);
+      invalid(`${base}.path`, 'issue.OVERRIDE_INVALID.pathTwice', { file: item.path });
     } else {
       seen.add(item.path);
     }
     if (typeof item.baseHash !== 'string' || !SHA256_HEX.test(item.baseHash)) {
-      invalid(`${base}.baseHash`, `'${base}.baseHash' must be the 64-character lowercase hex hash of the file as you read it: its currentSha256 in show (current value: ${JSON.stringify(item.baseHash)}).`);
+      invalid(`${base}.baseHash`, 'issue.OVERRIDE_INVALID.baseHash', { path: base, value: jsonOf(item.baseHash) });
     }
     if (!isNonEmptyString(item.content)) {
-      invalid(`${base}.content`, `'${base}.content' must be the full new content of the file, not empty.`);
+      invalid(`${base}.content`, 'issue.OVERRIDE_INVALID.content', { path: base });
     } else if (hasDynamicCommand(item.content)) {
       issues.push(dynamicCommandIssue(`${base}.content`));
     }
@@ -473,17 +480,15 @@ const topicFileKey = (output) => output.split('/').filter((s) => s !== '' && s !
 export function validateBlueprint(bp, ctx) {
   /** @type {Issue[]} */
   const issues = [];
-  /** @type {(level: 'error'|'warning', code: string, message: string, path?: string) => void} */
-  const add = (level, code, message, path) => {
-    issues.push(path === undefined ? { level, code, message } : { level, code, message, path });
-  };
-  /** @type {(code: string, message: string, path?: string) => void} */
-  const err = (code, message, path) => add('error', code, message, path);
+  /** @type {(level: 'error'|'warning', code: string, key: string, params?: import('./messages.mjs').MessageParams, path?: string) => void} */
+  const add = (level, code, key, params, path) => { issues.push(issue(level, code, key, params, path)); };
+  /** @type {(code: string, key: string, params?: import('./messages.mjs').MessageParams, path?: string) => void} */
+  const err = (code, key, params, path) => add('error', code, key, params, path);
 
   /** Reports BP_FIELD_MISSING if a string field is empty. */
   const requireString = (/** @type {unknown} */ value, /** @type {string} */ path) => {
     if (!isNonEmptyString(value)) {
-      err('BP_FIELD_MISSING', `'${path}' is empty. Fill in a value.`, path);
+      err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.empty', { path }, path);
       return false;
     }
     return true;
@@ -495,22 +500,22 @@ export function validateBlueprint(bp, ctx) {
   };
 
   if (!isPlainObject(bp)) {
-    err('BP_NOT_OBJECT', 'The blueprint must be a JSON object. Check that the file content has the form { ... }.');
+    err('BP_NOT_OBJECT', 'issue.BP_NOT_OBJECT');
     return issues;
   }
 
   if (bp.schemaVersion !== SCHEMA_VERSION) {
-    err('BP_SCHEMA_VERSION', `schemaVersion must be ${SCHEMA_VERSION} (current value: ${JSON.stringify(bp.schemaVersion)}).`, 'schemaVersion');
+    err('BP_SCHEMA_VERSION', 'issue.BP_SCHEMA_VERSION', { version: SCHEMA_VERSION, value: jsonOf(bp.schemaVersion) }, 'schemaVersion');
   }
 
   // --- Name ---
   const name = typeof bp.name === 'string' ? bp.name : '';
   if (!isValidName(name)) {
-    err('BP_NAME_INVALID', `The harness name '${String(bp.name)}' cannot be used. Use only lowercase letters, digits, and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters long (e.g. feature-team).`, 'name');
+    err('BP_NAME_INVALID', 'issue.BP_NAME_INVALID.rule', { name: String(bp.name), min: NAME_MIN_LENGTH, max: NAME_MAX_LENGTH }, 'name');
   } else if (RESERVED_NAME_ENDING.test(name)) {
     // The entry skill is named after the harness, and skills ending in these suffixes are the hidden per-role and
     // conventions skills: such an entry would be mistaken for one of them (validate warns that it is not hidden).
-    err('BP_NAME_INVALID', `The harness name '${name}' cannot end with -playbook or -conventions: those endings are reserved for the skills harness-kit generates. Choose another name.`, 'name');
+    err('BP_NAME_INVALID', 'issue.BP_NAME_INVALID.reserved', { name }, 'name');
   }
 
   // --- Kind, links and not-yet-supported fields ---
@@ -519,7 +524,7 @@ export function validateBlueprint(bp, ctx) {
   /** @type {'execution' | 'planning' | null} */
   const kind = bp.kind === 'execution' || bp.kind === 'planning' ? bp.kind : null;
   if (kind === null) {
-    err('BP_KIND_INVALID', `kind must be 'execution' or 'planning' (current value: ${JSON.stringify(bp.kind)}).`, 'kind');
+    err('BP_KIND_INVALID', 'issue.BP_KIND_INVALID', { value: jsonOf(bp.kind) }, 'kind');
   }
   // Only the shape of links is checked here; plan checks that a linked harness is the other blueprint of the same run.
   if (!isAbsent(bp.links)) issues.push(...checkLinks(bp.links, kind, name));
@@ -530,9 +535,9 @@ export function validateBlueprint(bp, ctx) {
   const sharedEmpty = isAbsent(shared)
     || (Array.isArray(shared) && shared.length === 0)
     || (isPlainObject(shared) && Object.keys(shared).length === 0);
-  if (!sharedEmpty) err('NOT_SUPPORTED_YET', "'sharedSkills' is not supported yet. Leave it empty or remove it.", 'sharedSkills');
+  if (!sharedEmpty) err('NOT_SUPPORTED_YET', 'issue.NOT_SUPPORTED_YET', undefined, 'sharedSkills');
   if (bp.language !== 'ko' && bp.language !== 'en') {
-    err('BP_LANGUAGE_INVALID', `language must be 'ko' or 'en' (current value: ${JSON.stringify(bp.language)}).`, 'language');
+    err('BP_LANGUAGE_INVALID', 'issue.BP_LANGUAGE_INVALID', { value: jsonOf(bp.language) }, 'language');
   }
 
   // --- goal / entry ---
@@ -540,17 +545,17 @@ export function validateBlueprint(bp, ctx) {
     requireString(bp.goal.request, 'goal.request');
     requireString(bp.goal.summary, 'goal.summary');
   } else {
-    err('BP_FIELD_MISSING', "'goal' is missing. Fill in request and summary.", 'goal');
+    err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.goal', undefined, 'goal');
   }
   if (isPlainObject(bp.entry)) {
     requireString(bp.entry.description, 'entry.description');
     if (requireString(bp.entry.body, 'entry.body')) rejectDynamicCommand(bp.entry.body, 'entry.body');
     // Optional, but when present it must be a non-empty string: any other value cannot be written into the frontmatter.
     if (bp.entry.argumentHint !== undefined && !isNonEmptyString(bp.entry.argumentHint)) {
-      err('BP_FIELD_MISSING', `'entry.argumentHint' must be a non-empty string such as "[topic]" (current value: ${JSON.stringify(bp.entry.argumentHint)}). Remove the field if no hint is needed.`, 'entry.argumentHint');
+      err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.argumentHint', { value: jsonOf(bp.entry.argumentHint) }, 'entry.argumentHint');
     }
   } else {
-    err('BP_FIELD_MISSING', "'entry' is missing. Fill in description and body.", 'entry');
+    err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.descriptionBody', { path: 'entry' }, 'entry');
   }
 
   // --- Output folder: workDir (execution) or outputsDir (planning) ---
@@ -559,49 +564,50 @@ export function validateBlueprint(bp, ctx) {
    * other kind it must be absent. With an invalid kind, only a value that is present is checked.
    * @param {'workDir' | 'outputsDir'} field
    * @param {'execution' | 'planning'} owner the kind the field belongs to
-   * @param {string} unsafeCode
-   * @param {string} missingMessage
-   * @param {string} otherKindMessage
+   * @param {{ unsafeCode: string, unsafe: string, missing: string, otherKind: string }} keys the code of an unsafe
+   *   value and the message keys of an unsafe, missing or other-kind value
    */
-  const checkOutputDir = (field, owner, unsafeCode, missingMessage, otherKindMessage) => {
+  const checkOutputDir = (field, owner, keys) => {
     const value = bp[field];
     if (kind !== null && kind !== owner) {
-      if (!isAbsent(value)) err('BP_FIELD_NOT_FOR_KIND', otherKindMessage, field);
+      if (!isAbsent(value)) err('BP_FIELD_NOT_FOR_KIND', keys.otherKind, undefined, field);
       return;
     }
     if (kind === null && isAbsent(value)) return;
     if (!isNonEmptyString(value)) {
-      err('BP_FIELD_MISSING', missingMessage, field);
+      err('BP_FIELD_MISSING', keys.missing, undefined, field);
     } else if (!isSafeRelativePath(value)) {
-      err(unsafeCode, `${field} '${value}' is not safe. Only relative paths inside the project are allowed (no absolute paths, '..', or backslashes).`, field);
+      err(keys.unsafeCode, keys.unsafe, { value }, field);
     } else {
       // The folder is printed into the entry skill body by the generated sections.
       rejectDynamicCommand(value, field);
     }
   };
-  checkOutputDir('workDir', 'execution', 'BP_WORKDIR_UNSAFE',
-    "'workDir' is empty. Give the relative path where outputs go (e.g. work/feature).",
-    "'workDir' is only for execution blueprints. A planning harness writes its documents under outputsDir: put the folder there (e.g. docs/<name>) and remove workDir.");
-  checkOutputDir('outputsDir', 'planning', 'BP_OUTPUTSDIR_UNSAFE',
-    "'outputsDir' is empty. Give the relative path where the planning documents go (e.g. docs/blog-plan).",
-    "'outputsDir' is only for planning blueprints. An execution harness writes its outputs under workDir, so remove outputsDir.");
+  checkOutputDir('workDir', 'execution', {
+    unsafeCode: 'BP_WORKDIR_UNSAFE', unsafe: 'issue.BP_WORKDIR_UNSAFE',
+    missing: 'issue.BP_FIELD_MISSING.workDir', otherKind: 'issue.BP_FIELD_NOT_FOR_KIND.workDir',
+  });
+  checkOutputDir('outputsDir', 'planning', {
+    unsafeCode: 'BP_OUTPUTSDIR_UNSAFE', unsafe: 'issue.BP_OUTPUTSDIR_UNSAFE',
+    missing: 'issue.BP_FIELD_MISSING.outputsDir', otherKind: 'issue.BP_FIELD_NOT_FOR_KIND.outputsDir',
+  });
 
   // --- Interview (planning only) ---
   // The agents cannot talk to the user, so a planning harness always asks these questions in the main conversation first.
   // No upper limit on the question count: how much to ask is a design decision.
   if (kind === 'execution') {
     if (!isAbsent(bp.interview)) {
-      err('BP_FIELD_NOT_FOR_KIND', "'interview' is only for planning blueprints. Remove it from this execution blueprint.", 'interview');
+      err('BP_FIELD_NOT_FOR_KIND', 'issue.BP_FIELD_NOT_FOR_KIND.interview', undefined, 'interview');
     }
   } else if (kind === 'planning' || !isAbsent(bp.interview)) {
     if (!Array.isArray(bp.interview) || bp.interview.length === 0) {
-      err('BP_INTERVIEW_INVALID', `'interview' must list at least one question: the key questions the entry skill asks the user before step 1, one string per question (current value: ${JSON.stringify(bp.interview)}).`, 'interview');
+      err('BP_INTERVIEW_INVALID', 'issue.BP_INTERVIEW_INVALID.empty', { value: jsonOf(bp.interview) }, 'interview');
     } else {
       bp.interview.forEach((question, i) => {
         const p = `interview[${i}]`;
         // Each question becomes one numbered line of the entry skill, so a line break would split it.
         if (!isSingleLine(question)) {
-          err('BP_INTERVIEW_INVALID', `'${p}' must be a non-empty question on a single line (current value: ${JSON.stringify(question)}). Split a question that needs several lines into separate items.`, p);
+          err('BP_INTERVIEW_INVALID', 'issue.BP_INTERVIEW_INVALID.question', { path: p, value: jsonOf(question) }, p);
         } else {
           rejectDynamicCommand(question, p);
         }
@@ -614,26 +620,26 @@ export function validateBlueprint(bp, ctx) {
   const roleIds = new Set();
   // No upper limit on the role count: a large project may need a large team, so the count is a design decision.
   if (!Array.isArray(bp.roles) || bp.roles.length === 0) {
-    err('BP_ROLES_EMPTY', 'There are no roles. Add at least one role to roles.', 'roles');
+    err('BP_ROLES_EMPTY', 'issue.BP_ROLES_EMPTY', undefined, 'roles');
   } else {
     bp.roles.forEach((role, i) => {
       const base = `roles[${i}]`;
       if (!isPlainObject(role)) {
-        err('BP_FIELD_MISSING', `'${base}' is not an object.`, base);
+        err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.notObject', { path: base }, base);
         return;
       }
       const id = typeof role.id === 'string' ? role.id : '';
       if (!isValidName(id)) {
-        err('BP_ROLE_ID_INVALID', `The role id '${String(role.id)}' may only use lowercase letters, digits, and hyphens (${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters).`, `${base}.id`);
+        err('BP_ROLE_ID_INVALID', 'issue.BP_ROLE_ID_INVALID', { id: String(role.id), min: NAME_MIN_LENGTH, max: NAME_MAX_LENGTH }, `${base}.id`);
       } else if (roleIds.has(id)) {
-        err('BP_ROLE_ID_DUPLICATE', `The role id '${id}' is duplicated. Give each role a different id.`, `${base}.id`);
+        err('BP_ROLE_ID_DUPLICATE', 'issue.BP_ROLE_ID_DUPLICATE', { id }, `${base}.id`);
       } else {
         roleIds.add(id);
         // The skill name, which is the agent name plus -playbook, must also stay within the 40-character limit
         if (isValidName(name)) {
           const playbook = playbookNameOf(agentNameOf(name, id));
           if (playbook.length > NAME_MAX_LENGTH) {
-            err('BP_AGENT_NAME_TOO_LONG', `'${playbook}' (${playbook.length} characters) exceeds ${NAME_MAX_LENGTH} characters. Shorten the harness name or the role id.`, `${base}.id`);
+            err('BP_AGENT_NAME_TOO_LONG', 'issue.BP_AGENT_NAME_TOO_LONG', { name: playbook, length: playbook.length, max: NAME_MAX_LENGTH }, `${base}.id`);
           }
         }
       }
@@ -643,14 +649,14 @@ export function validateBlueprint(bp, ctx) {
         requireString(role.playbook.description, `${base}.playbook.description`);
         if (requireString(role.playbook.body, `${base}.playbook.body`)) rejectDynamicCommand(role.playbook.body, `${base}.playbook.body`);
       } else {
-        err('BP_FIELD_MISSING', `'${base}.playbook' is missing. Fill in description and body.`, `${base}.playbook`);
+        err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.descriptionBody', { path: `${base}.playbook` }, `${base}.playbook`);
       }
       if (!Array.isArray(role.tools) || role.tools.length === 0 || !role.tools.every(isNonEmptyString)) {
-        err('BP_TOOLS_INVALID', `'${base}.tools' must be a non-empty array of tool-name strings (e.g. ["Read","Write"]).`, `${base}.tools`);
+        err('BP_TOOLS_INVALID', 'issue.BP_TOOLS_INVALID', { path: `${base}.tools` }, `${base}.tools`);
       } else {
         for (const tool of role.tools) {
           if (!KNOWN_TOOLS.includes(tool) && !tool.startsWith('mcp__')) {
-            add('warning', 'BP_TOOL_UNKNOWN', `The tool '${tool}' is not in the list of known tools. Check that the name is correct.`, `${base}.tools`);
+            add('warning', 'BP_TOOL_UNKNOWN', 'issue.BP_TOOL_UNKNOWN', { tool }, `${base}.tools`);
           }
         }
       }
@@ -664,27 +670,27 @@ export function validateBlueprint(bp, ctx) {
   /** @type {Map<string, string>} */
   const firstOutputOf = new Map();
   if (!Array.isArray(bp.flow) || bp.flow.length === 0) {
-    err('BP_FIELD_MISSING', "'flow' is empty. Add at least one workflow step.", 'flow');
+    err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.flow', undefined, 'flow');
   } else {
     const lastIndex = bp.flow.length - 1;
     bp.flow.forEach((step, i) => {
       const base = `flow[${i}]`;
       if (!isPlainObject(step)) {
-        err('BP_FIELD_MISSING', `'${base}' is not an object.`, base);
+        err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.notObject', { path: base }, base);
         return;
       }
       // The entry's step list follows array order while the preview sorts by step, so they must agree: 1, 2, 3, ...
       if (step.step !== i + 1) {
-        err('BP_FLOW_STEP_INVALID', `'${base}.step' must be ${i + 1} (steps are numbered 1, 2, 3, ... in array order; current value: ${JSON.stringify(step.step)}).`, `${base}.step`);
+        err('BP_FLOW_STEP_INVALID', 'issue.BP_FLOW_STEP_INVALID', { path: `${base}.step`, step: i + 1, value: jsonOf(step.step) }, `${base}.step`);
       }
       if (typeof step.role === 'string' && roleIds.has(step.role)) rolesInFlow.add(step.role);
-      else err('BP_FLOW_ROLE_UNKNOWN', `The role '${String(step.role)}' in step ${i + 1} is not in roles. Use an id defined in roles.`, `${base}.role`);
+      else err('BP_FLOW_ROLE_UNKNOWN', 'issue.BP_FLOW_ROLE_UNKNOWN', { role: String(step.role), step: i + 1 }, `${base}.role`);
       // input and output are printed into the entry skill body by the generated workflow section.
       if (requireString(step.input, `${base}.input`)) rejectDynamicCommand(step.input, `${base}.input`);
       if (!isNonEmptyString(step.output)) {
-        err('BP_FIELD_MISSING', `'${base}.output' is empty. Give the output file name (e.g. plan.md).`, `${base}.output`);
+        err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.output', { path: `${base}.output` }, `${base}.output`);
       } else if (!isSafeRelativePath(step.output)) {
-        err('BP_FLOW_OUTPUT_UNSAFE', `The output '${step.output}' in step ${i + 1} is not safe. Only relative file names inside the work folder are allowed.`, `${base}.output`);
+        err('BP_FLOW_OUTPUT_UNSAFE', 'issue.BP_FLOW_OUTPUT_UNSAFE', { output: step.output, step: i + 1 }, `${base}.output`);
       } else {
         rejectDynamicCommand(step.output, `${base}.output`);
         if (typeof step.role === 'string' && !firstOutputOf.has(step.role)) firstOutputOf.set(step.role, step.output);
@@ -694,12 +700,12 @@ export function validateBlueprint(bp, ctx) {
           const file = topicFileKey(step.output);
           if (i === lastIndex) {
             if (step.output !== HANDOFF_FILE) {
-              err('BP_HANDOFF_MISSING', `The last step of a planning flow must write the handoff: set '${base}.output' to "${HANDOFF_FILE}" (current value: ${JSON.stringify(step.output)}). The execution team reads <outputsDir>/<topic>/${HANDOFF_FILE}, and harness-kit adds its format to the playbook of that step's role.`, `${base}.output`);
+              err('BP_HANDOFF_MISSING', 'issue.BP_HANDOFF_MISSING', { path: `${base}.output`, handoff: HANDOFF_FILE, value: jsonOf(step.output) }, `${base}.output`);
             }
           } else if (file === HANDOFF_FILE) {
-            err('BP_FLOW_OUTPUT_RESERVED', `Step ${i + 1} writes '${step.output}', but only the last step of a planning flow may write ${HANDOFF_FILE} (the execution team reads it as the finished plan). Give this step another output file name.`, `${base}.output`);
+            err('BP_FLOW_OUTPUT_RESERVED', 'issue.BP_FLOW_OUTPUT_RESERVED.handoff', { step: i + 1, output: step.output, handoff: HANDOFF_FILE }, `${base}.output`);
           } else if (file === INTERVIEW_FILE) {
-            err('BP_FLOW_OUTPUT_RESERVED', `Step ${i + 1} writes '${step.output}', but ${INTERVIEW_FILE} holds the user's interview answers, which the entry skill writes, so no step may write it. Give this step another output file name.`, `${base}.output`);
+            err('BP_FLOW_OUTPUT_RESERVED', 'issue.BP_FLOW_OUTPUT_RESERVED.interview', { step: i + 1, output: step.output, interview: INTERVIEW_FILE }, `${base}.output`);
           }
         }
       }
@@ -711,51 +717,51 @@ export function validateBlueprint(bp, ctx) {
         const output = firstOutputOf.get(role.id);
         if (output === undefined) return;
         if (!role.tools.some((t) => typeof t === 'string' && toolBase(t) === 'Write')) {
-          add('warning', 'BP_ROLE_CANNOT_WRITE', `The role '${role.id}' produces '${output}' in the flow, but its tools do not include Write, so it cannot create that file (Edit only changes existing files). Add "Write" to its tools.`, `roles[${i}].tools`);
+          add('warning', 'BP_ROLE_CANNOT_WRITE', 'issue.BP_ROLE_CANNOT_WRITE', { role: role.id, output }, `roles[${i}].tools`);
         }
       });
     }
     // A role that is not used in the flow would never be called, so warn about it
     for (const id of roleIds) {
-      if (!rolesInFlow.has(id)) add('warning', 'BP_ROLE_NOT_IN_FLOW', `The role '${id}' is not used in flow. Add it to a step or remove the role.`, 'flow');
+      if (!rolesInFlow.has(id)) add('warning', 'BP_ROLE_NOT_IN_FLOW', 'issue.BP_ROLE_NOT_IN_FLOW', { role: id }, 'flow');
     }
   }
 
   // --- hooks ---
   if (!Array.isArray(bp.hooks)) {
-    err('BP_FIELD_MISSING', "'hooks' must be an array (use an empty array [] if there are none).", 'hooks');
+    err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.hooks', undefined, 'hooks');
   } else {
     // No upper limit on the hook count: each hook is chosen by need, and only its own shape is checked below.
     bp.hooks.forEach((hook, i) => {
       const base = `hooks[${i}]`;
       if (!isPlainObject(hook)) {
-        err('BP_FIELD_MISSING', `'${base}' is not an object.`, base);
+        err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.notObject', { path: base }, base);
         return;
       }
       const recipe = typeof hook.recipe === 'string' ? ctx.recipes.get(hook.recipe) : undefined;
       if (recipe === undefined) {
-        err('BP_HOOK_RECIPE_UNKNOWN', `The hook recipe '${String(hook.recipe)}' is not available. Available: ${[...ctx.recipes.keys()].join(', ')}`, `${base}.recipe`);
+        err('BP_HOOK_RECIPE_UNKNOWN', 'issue.BP_HOOK_RECIPE_UNKNOWN', { recipe: String(hook.recipe), available: [...ctx.recipes.keys()].join(', ') }, `${base}.recipe`);
       } else {
         // If the recipe's parameter rules (required, count, item format) are violated, no command can be built at install time, so report it here up front.
         const params = isPlainObject(hook.params) ? hook.params : {};
         const paramIssues = validateHookParams(recipe, params);
-        for (const issue of paramIssues) {
-          add(issue.level, issue.code, issue.message, `${base}.${issue.path ?? 'params'}`);
+        for (const paramIssue of paramIssues) {
+          issues.push(copyIssue(paramIssue, { path: `${base}.${paramIssue.path ?? 'params'}` }));
         }
         if (ctx.tooling !== undefined) issues.push(...checkDetectedParams(recipe, params, paramIssues, ctx.tooling, base));
       }
       const scope = hook.scope;
       const roleScoped = typeof scope === 'string' && scope.startsWith('role:');
       if (!(scope === 'entry' || (roleScoped && roleIds.has(scope.slice(5))))) {
-        err('BP_HOOK_SCOPE_INVALID', `The hook scope ${JSON.stringify(scope)} is invalid. Only 'entry' or 'role:<role id>' of a defined role is allowed.`, `${base}.scope`);
+        err('BP_HOOK_SCOPE_INVALID', 'issue.BP_HOOK_SCOPE_INVALID.invalid', { scope: jsonOf(scope) }, `${base}.scope`);
       } else if (recipe !== undefined) {
         // The blueprint's hooks[] only holds harness-scoped (entry/role) hooks. Project-wide hooks (e.g. env-guard) are installed only through projectBaseline,
         // so reject the hook if its scope kind is not among the scope kinds the recipe allows.
         const kind = scope === 'entry' ? 'entry' : 'role';
         if (!recipe.scopes.includes(kind)) {
-          const allowed = recipe.scopes.join(', ');
-          const hint = recipe.scopes.includes('project') ? ' Project-wide hooks can only be set through projectBaseline.' : '';
-          err('BP_HOOK_SCOPE_INVALID', `The recipe '${recipe.id}' can only be used with these scopes: ${allowed}. It cannot be attached to '${String(scope)}'.${hint}`, `${base}.scope`);
+          const scopeParams = { recipe: recipe.id, allowed: recipe.scopes.join(', '), scope: String(scope) };
+          err('BP_HOOK_SCOPE_INVALID', recipe.scopes.includes('project')
+            ? 'issue.BP_HOOK_SCOPE_INVALID.notAllowedProject' : 'issue.BP_HOOK_SCOPE_INVALID.notAllowed', scopeParams, `${base}.scope`);
         }
       }
     });
@@ -768,7 +774,7 @@ export function validateBlueprint(bp, ctx) {
     const checked = lastRole !== null
       && bp.hooks.some((h) => isPlainObject(h) && h.recipe === 'output-check' && h.scope === `role:${lastRole}`);
     if (lastRole !== null && !checked) {
-      add('warning', 'BP_HANDOFF_UNCHECKED', `No output-check hook is scoped to 'role:${lastRole}', the role of the last step, which writes ${HANDOFF_FILE}. Add an output-check hook with scope 'role:${lastRole}' and that role's playbook checklist, so an incomplete handoff is sent back before the execution team builds from it.`, 'hooks');
+      add('warning', 'BP_HANDOFF_UNCHECKED', 'issue.BP_HANDOFF_UNCHECKED', { role: lastRole, handoff: HANDOFF_FILE }, 'hooks');
     }
   }
 
@@ -779,14 +785,14 @@ export function validateBlueprint(bp, ctx) {
 
   // --- Project baseline protection ---
   if (!isPlainObject(bp.projectBaseline)) {
-    err('BP_FIELD_MISSING', "'projectBaseline' is missing. Fill in envProtection and envExceptions.", 'projectBaseline');
+    err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.projectBaseline', undefined, 'projectBaseline');
   } else {
     if (typeof bp.projectBaseline.envProtection !== 'boolean') {
-      err('BP_FIELD_MISSING', "'projectBaseline.envProtection' must be true or false.", 'projectBaseline.envProtection');
+      err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.envProtection', undefined, 'projectBaseline.envProtection');
     }
     const ex = bp.projectBaseline.envExceptions;
     if (!Array.isArray(ex)) {
-      err('BP_FIELD_MISSING', "'projectBaseline.envExceptions' must be an array (use [] if there are none).", 'projectBaseline.envExceptions');
+      err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.envExceptions', undefined, 'projectBaseline.envExceptions');
     } else {
       issues.push(...checkEnvExceptions(ex, ctx.recipes, {
         listPath: 'projectBaseline.envExceptions',
@@ -813,24 +819,21 @@ export function validateBlueprint(bp, ctx) {
 export function checkEnvExceptions(ex, recipes, { listPath, itemPath, withBashCheck }) {
   /** @type {Issue[]} */
   const issues = [];
-  const err = (/** @type {string} */ code, /** @type {string} */ message, /** @type {string} */ path) => {
-    issues.push({ level: 'error', code, message, path });
-  };
   if (ex.length > ENV_EXCEPTIONS_MAX) {
-    err('BP_ENV_EXCEPTIONS_TOO_MANY', `There are ${ex.length} env exceptions. Keep ${ENV_EXCEPTIONS_MAX} or fewer.`, listPath);
+    issues.push(issue('error', 'BP_ENV_EXCEPTIONS_TOO_MANY', 'issue.BP_ENV_EXCEPTIONS_TOO_MANY', { count: ex.length, max: ENV_EXCEPTIONS_MAX }, listPath));
   }
   const suffixes = ENV_EXCEPTION_SUFFIXES.map((s) => `.${s}`).join(', ');
   ex.forEach((item, i) => {
     if (typeof item !== 'string' || !ENV_EXCEPTION_PATTERN.test(item)) {
-      err('BP_ENV_EXCEPTION_INVALID', `The env exception ${JSON.stringify(item)} cannot be used. Only template files that hold no real values can be exempted from the protection: the name must start with .env, use only letters, digits, dots, underscores and hyphens, and end with one of ${suffixes} (for example '.env.example'). Secret files such as .env, .envrc or .env.local can never be exceptions.`, itemPath(i));
+      issues.push(issue('error', 'BP_ENV_EXCEPTION_INVALID', 'issue.BP_ENV_EXCEPTION_INVALID', { value: jsonOf(item), suffixes }, itemPath(i)));
     }
   });
   // Defense in depth: the env-guard recipe builds its command from these names, so its own parameter rules must pass
   // here too. Otherwise a rule mismatch would surface as a crash at render time instead of a blueprint error.
   const envGuard = recipes.get('env-guard');
   if (issues.length === 0 && withBashCheck && envGuard !== undefined) {
-    for (const issue of validateHookParams(envGuard, { allow: ex })) {
-      issues.push({ level: issue.level, code: issue.code, message: issue.message, path: listPath });
+    for (const paramIssue of validateHookParams(envGuard, { allow: ex })) {
+      issues.push(copyIssue(paramIssue, { path: listPath }));
     }
   }
   return issues;

@@ -6,19 +6,29 @@
 import { isDeepStrictEqual } from 'node:util';
 import { agentNameOf, outputDirOf } from './blueprint.mjs';
 import { scopeLabel } from './recipes.mjs';
+import { kindText, recipeText, t } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
 /** @typedef {import('./types.mjs').Role} Role */
 /** @typedef {import('./types.mjs').HookSpec} HookSpec */
 /** @typedef {import('./types.mjs').Recipe} Recipe */
+/** @typedef {import('./types.mjs').Lang} Lang */
 /** @typedef {'same' | 'changed' | 'added'} PairState how a new hook was paired with a previous one */
 
 /** The role fields a `~ role` line names, in this order. */
 const ROLE_FIELDS = /** @type {const} */ (['title', 'description', 'responsibility', 'tools', 'body', 'playbook']);
-/** The entry fields a `~ entry` line names, with the words it uses for them. */
-const ENTRY_FIELDS = /** @type {const} */ ([['description', 'description'], ['body', 'body'], ['argumentHint', 'argument hint']]);
+/** The entry fields a `~ entry` line names, in this order (the words for them are `changes.field.<field>`). */
+const ENTRY_FIELDS = /** @type {const} */ (['description', 'body', 'argumentHint']);
 /** The flow step fields a `~ workflow step` line names (the role and the step number are its order). */
 const STEP_FIELDS = /** @type {const} */ (['input', 'output']);
+
+/**
+ * The words of the fields a change line names, joined with `, `.
+ * @param {readonly string[]} fields
+ * @param {Lang} lang
+ * @returns {string}
+ */
+const fieldWords = (fields, lang) => fields.map((f) => t(lang, `changes.field.${f}`)).join(', ');
 
 /**
  * The workflow order: the role ids of the steps, in step order.
@@ -30,15 +40,18 @@ const orderOf = (bp) => bp.flow.map((s) => s.role).join(' → ');
 /**
  * The links of a blueprint in the words of the preview's links block (`none` without links).
  * @param {Blueprint} bp
+ * @param {Lang} lang
  * @returns {string}
  */
-function linksText(bp) {
+function linksText(bp, lang) {
   const links = bp.links ?? null;
   /** @type {string[]} */
   const parts = [];
-  if (links !== null && typeof links.planFrom === 'string') parts.push(`builds from /${links.planFrom}`);
-  if (links !== null && Array.isArray(links.feeds) && links.feeds.length > 0) parts.push(`feeds ${links.feeds.map((f) => `/${f}`).join(', ')}`);
-  return parts.length > 0 ? parts.join('; ') : 'none';
+  if (links !== null && typeof links.planFrom === 'string') parts.push(t(lang, 'changes.linksBuildsFrom', { name: links.planFrom }));
+  if (links !== null && Array.isArray(links.feeds) && links.feeds.length > 0) {
+    parts.push(t(lang, 'changes.linksFeeds', { names: links.feeds.map((f) => `/${f}`).join(', ') }));
+  }
+  return parts.length > 0 ? parts.join('; ') : t(lang, 'changes.linksNone');
 }
 
 /**
@@ -57,11 +70,15 @@ const ruleCountOf = (bp) => (bp.conventions ?? null)?.sections.reduce((n, s) => 
  * @param {Blueprint} prev
  * @param {Blueprint} next
  * @param {Map<string, Recipe>} recipes
+ * @param {Lang} lang
  * @returns {string[]}
  */
-function hookLines(prev, next, recipes) {
+function hookLines(prev, next, recipes, lang) {
   /** @param {HookSpec} h @returns {string} */
-  const label = (h) => `${recipes.get(h.recipe)?.title ?? h.recipe} on ${scopeLabel(h.scope)}`;
+  const label = (h) => {
+    const recipe = recipes.get(h.recipe);
+    return t(lang, 'changes.hookLabel', { title: recipe === undefined ? h.recipe : recipeText(lang, recipe, 'title'), scope: scopeLabel(h.scope, lang) });
+  };
   /** @type {Array<HookSpec | null>} previous hooks not paired yet (null once paired) */
   const unpaired = [...prev.hooks];
   /** @type {PairState[]} */
@@ -84,13 +101,13 @@ function hookLines(prev, next, recipes) {
 
   /** @type {string[]} */
   const out = [];
-  for (const p of unpaired) if (p !== null) out.push(`- hook ${label(p)}`);
+  for (const p of unpaired) if (p !== null) out.push(`- ${t(lang, 'changes.hook', { hook: label(p) })}`);
   next.hooks.forEach((h, i) => {
-    if (state[i] === 'changed') out.push(`~ hook ${label(h)}: parameters`);
-    else if (state[i] === 'added') out.push(`+ hook ${label(h)}`);
+    if (state[i] === 'changed') out.push(`~ ${t(lang, 'changes.hookParams', { hook: label(h) })}`);
+    else if (state[i] === 'added') out.push(`+ ${t(lang, 'changes.hook', { hook: label(h) })}`);
   });
   const order = pairedWith.filter((k) => k !== -1);
-  if (order.some((k, i) => i > 0 && k < order[i - 1])) out.push('~ hook order');
+  if (order.some((k, i) => i > 0 && k < order[i - 1])) out.push(`~ ${t(lang, 'changes.hookOrder')}`);
   return out;
 }
 
@@ -101,28 +118,29 @@ function hookLines(prev, next, recipes) {
  * the role order is the order of the roles in the preview and the record, which no other line would explain.
  * @param {Blueprint} prev
  * @param {Blueprint} next
+ * @param {Lang} lang
  * @returns {string[]}
  */
-function roleLines(prev, next) {
+function roleLines(prev, next, lang) {
   /** @type {Map<string, Role>} */
   const before = new Map(prev.roles.map((r) => [r.id, r]));
   const nextIds = new Set(next.roles.map((r) => r.id));
   /** @type {string[]} */
   const out = [];
-  for (const r of prev.roles) if (!nextIds.has(r.id)) out.push(`- role ${r.id}`);
+  for (const r of prev.roles) if (!nextIds.has(r.id)) out.push(`- ${t(lang, 'changes.role', { id: r.id })}`);
   for (const r of next.roles) {
     const old = before.get(r.id);
     if (old === undefined) {
-      out.push(`+ role ${r.id} (${agentNameOf(next.name, r.id)} · ${r.responsibility})`);
+      out.push(`+ ${t(lang, 'changes.roleAdded', { id: r.id, agent: agentNameOf(next.name, r.id), responsibility: r.responsibility })}`);
       continue;
     }
     const fields = ROLE_FIELDS.filter((f) => !isDeepStrictEqual(old[f], r[f]));
-    if (fields.length > 0) out.push(`~ role ${r.id}: ${fields.join(', ')}`);
+    if (fields.length > 0) out.push(`~ ${t(lang, 'changes.roleChanged', { id: r.id, fields: fieldWords(fields, lang) })}`);
   }
   const keptBefore = prev.roles.map((r) => r.id).filter((id) => nextIds.has(id));
   const keptAfter = next.roles.map((r) => r.id).filter((id) => before.has(id));
   if (keptBefore.join('\n') !== keptAfter.join('\n')) {
-    out.push(`~ role order: ${prev.roles.map((r) => r.id).join(', ')} ⇒ ${next.roles.map((r) => r.id).join(', ')}`);
+    out.push(`~ ${t(lang, 'changes.roleOrder', { before: prev.roles.map((r) => r.id).join(', '), after: next.roles.map((r) => r.id).join(', ') })}`);
   }
   return out;
 }
@@ -133,17 +151,18 @@ function roleLines(prev, next) {
  * renamed, for example). Why the second form: with an unchanged order the first one would show the same text twice.
  * @param {Blueprint} prev
  * @param {Blueprint} next
+ * @param {Lang} lang
  * @returns {string[]}
  */
-function workflowLines(prev, next) {
+function workflowLines(prev, next, lang) {
   if (isDeepStrictEqual(prev.flow, next.flow)) return [];
-  if (orderOf(prev) !== orderOf(next)) return [`~ workflow: ${orderOf(prev)} ⇒ ${orderOf(next)}`];
+  if (orderOf(prev) !== orderOf(next)) return [`~ ${t(lang, 'changes.workflow', { before: orderOf(prev), after: orderOf(next) })}`];
   /** @type {string[]} */
   const out = [];
   next.flow.forEach((s, i) => {
     const old = prev.flow[i];
     const fields = STEP_FIELDS.filter((f) => old[f] !== s[f]);
-    if (fields.length > 0) out.push(`~ workflow step ${s.step} (${s.role}): ${fields.join(', ')}`);
+    if (fields.length > 0) out.push(`~ ${t(lang, 'changes.workflowStep', { step: s.step, role: s.role, fields: fieldWords(fields, lang) })}`);
   });
   return out;
 }
@@ -157,30 +176,40 @@ function workflowLines(prev, next) {
  * @param {Blueprint} prev the recorded blueprint (one that passed validateBlueprint)
  * @param {Blueprint} next the new blueprint (one that passed validateBlueprint)
  * @param {Map<string, Recipe>} recipes for the hook titles (an unknown recipe shows its id)
+ * @param {Lang} [lang] the language of the lines (default English); the ids, names and paths in them stay as they are
  * @returns {string[]}
  */
-export function describeChanges(prev, next, recipes) {
+export function describeChanges(prev, next, recipes, lang = 'en') {
   /** @type {string[]} */
   const out = [];
   // Not one of the plan's line kinds, but a harness that changes kind changes almost every file, so it is said first.
-  if (prev.kind !== next.kind) out.push(`~ kind: ${prev.kind} ⇒ ${next.kind}`);
-  out.push(...roleLines(prev, next), ...workflowLines(prev, next), ...hookLines(prev, next, recipes));
+  if (prev.kind !== next.kind) out.push(`~ ${t(lang, 'changes.kind', { before: kindText(lang, prev.kind), after: kindText(lang, next.kind) })}`);
+  out.push(...roleLines(prev, next, lang), ...workflowLines(prev, next, lang), ...hookLines(prev, next, recipes, lang));
 
   const interviewBefore = prev.interview ?? [];
   const interviewAfter = next.interview ?? [];
-  if (!isDeepStrictEqual(interviewBefore, interviewAfter)) out.push(`~ interview: ${interviewBefore.length} questions ⇒ ${interviewAfter.length}`);
+  if (!isDeepStrictEqual(interviewBefore, interviewAfter)) {
+    out.push(`~ ${t(lang, 'changes.interview', { before: interviewBefore.length, after: interviewAfter.length })}`);
+  }
 
   const conventionsAfter = next.conventions ?? null;
   if (!isDeepStrictEqual(prev.conventions ?? null, conventionsAfter)) {
-    const analyzed = conventionsAfter === null ? '' : ` (analyzed ${conventionsAfter.analyzedAt})`;
-    out.push(`~ code conventions: ${ruleCountOf(prev)} rules ⇒ ${ruleCountOf(next)}${analyzed}`);
+    const counts = { before: ruleCountOf(prev), after: ruleCountOf(next) };
+    out.push(`~ ${conventionsAfter === null
+      ? t(lang, 'changes.conventions', counts)
+      : t(lang, 'changes.conventionsAnalyzed', { ...counts, date: conventionsAfter.analyzedAt })}`);
   }
 
-  if (linksText(prev) !== linksText(next)) out.push(`~ links: ${linksText(prev)} ⇒ ${linksText(next)}`);
+  // Compared in English: whether the links changed must not depend on the language they are printed in.
+  if (linksText(prev, 'en') !== linksText(next, 'en')) {
+    out.push(`~ ${t(lang, 'changes.links', { before: linksText(prev, lang), after: linksText(next, lang) })}`);
+  }
 
-  const entryFields = ENTRY_FIELDS.filter(([key]) => prev.entry[key] !== next.entry[key]).map(([, words]) => words);
-  if (entryFields.length > 0) out.push(`~ entry: ${entryFields.join(', ')}`);
+  const entryFields = ENTRY_FIELDS.filter((key) => prev.entry[key] !== next.entry[key]);
+  if (entryFields.length > 0) out.push(`~ ${t(lang, 'changes.entry', { fields: fieldWords(entryFields, lang) })}`);
 
-  if (outputDirOf(prev) !== outputDirOf(next)) out.push(`~ output folder: ${outputDirOf(prev)} ⇒ ${outputDirOf(next)}`);
-  return out.length > 0 ? out : ['(no changes)'];
+  if (outputDirOf(prev) !== outputDirOf(next)) {
+    out.push(`~ ${t(lang, 'changes.outputFolder', { before: outputDirOf(prev), after: outputDirOf(next) })}`);
+  }
+  return out.length > 0 ? out : [t(lang, 'changes.none')];
 }

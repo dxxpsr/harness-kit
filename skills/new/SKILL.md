@@ -44,9 +44,19 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" plan "<project-root>/.claude/harnes
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" apply "<project-root>/.claude/harness-kit/drafts/<p>.blueprint.json" "<project-root>/.claude/harness-kit/drafts/<e>.blueprint.json" --approved <approval-code> --project "<project-root>"
 ```
 
+**Language.** When the user writes in Korean, add `--lang ko` at the end of every `kit.mjs` command of this run, the forms above and every other one, for example:
+
+```text
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" status --project "<project-root>" --lang ko
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" plan "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json" --project "<project-root>" --lang ko
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" apply "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json" --approved <approval-code> --project "<project-root>" --lang ko
+```
+
+For any other language, use the forms without `--lang` (English, the same as `--lang en`). With `--lang ko` the preview, the result sentences and every error and warning message are in Korean. What stays the same in both languages: the codes (`APPROVAL_MISMATCH`, `[error] CODE (path)`), the `[error]`, `[warning]` and `[conflict]` tags, the file statuses (`[new]`, `[same]`, ...), paths, commands, the `Approval code:` line, and the JSON of `status` and `scan`. So react to exit codes, codes and tags, never to the wording. Where this skill quotes a sentence of the output, its Korean form follows after a slash, for example `Installed.` / `설치했습니다.`.
+
 - `<project-root>` is the absolute path of the directory Claude Code was started in (your primary working directory), even if the shell has moved elsewhere. Always pass it explicitly, and keep every path in double quotes: paths may contain spaces.
 - Exit codes: `0` success; `1` the blueprint or the project has a problem (errors, conflicts, approval mismatch), so read the output; `2` a command-line problem, a blueprint file that cannot be read or is not valid JSON, or an unexpected error.
-- Run one `kit.mjs` command per Bash call. Never use other `kit.mjs` commands or flags.
+- Run one `kit.mjs` command per Bash call. Never use other `kit.mjs` commands or flags (`--lang ko`, as above, is part of every form in a Korean run).
 
 ## Procedure
 
@@ -65,7 +75,7 @@ Run `status`. It prints JSON. Use it like this:
 - `agents`, `skills`: names already taken in `.claude/`. Do not reuse them.
 - `commands.project`, `commands.personal`: names of existing command files (`.claude/commands/`, in the project and in the user's home). The harness name must not equal any of these: the new entry skill would replace or collide with that command, and `plan` reports `NAME_COLLISION`.
 - `personalSkills`: the entry command name must not equal any of these (a personal skill would hide it).
-- `protection.installed`: `.env` protection is already in place; the preview will show it as `installed`. If the user set its level with `/harness-kit:edit`, the preview says it is `kept as you set it`: the install leaves the protection exactly as it is.
+- `protection.installed`: `.env` protection is already in place; the preview will show it as `installed` / `이미 설치돼 있습니다`. If the user set its level with `/harness-kit:edit`, the preview says it is `kept as you set it` / `직접 정한 대로 유지`: the install leaves the protection exactly as it is.
 - `protection.settingsParseable: false`: `.claude/settings.json` cannot be parsed (comments, a byte-order mark, or a syntax error), so the install would stop. Tell the user now, ask them to fix the file and run `/harness-kit:new` again, and stop. Do not edit `settings.json` yourself.
 - `signals.envFiles`: secret env files exist at these paths. Never open them. Mention in Step 9 that they are protected.
 - `signals.manifests`, `signals.folders`, `signals.packageScripts`: what kind of project this is (for example a `package.json` with a `test` script, or `src/` and `tests/` folders). Use them when there is no goal (Step 2). `packageScripts` holds script names only.
@@ -124,7 +134,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md`, `${CLAUDE_PLUGIN_RO
 
 Run `plan` (for a pair, with both drafts, the planning draft first).
 
-- **Exit 0**: show the printed preview to the user **as is**: the whole output in one code block, every line, untranslated and unshortened, including the hook commands, the settings additions, the file list and the `Approval code:` line. After it, add a short explanation in the user's language: what each role does, what each hook does in plain words, what the code conventions are when the preview lists them (`codebase-analysis.md`), for a planning harness what the interview asks and where the documents go, for a pair the order of use (`[Links]`, `planning-harness.md`), and any `[warning]` lines. Never replace the preview with a summary.
+- **Exit 0**: show the printed preview to the user **as is**: the whole output in one code block, every line, unshortened and never translated (with `--lang ko` it is already in Korean), including the hook commands, the settings additions, the file list and the `Approval code:` line. After it, add a short explanation in the user's language: what each role does, what each hook does in plain words, what the code conventions are when the preview lists them (`codebase-analysis.md`), for a planning harness what the interview asks and where the documents go, for a pair the order of use (`[Links]`, `planning-harness.md`), and any `[warning]` lines. Never replace the preview with a summary.
   - A `BP_HANDOFF_UNCHECKED` warning means the role that writes `handoff.md` has no `output-check` hook. Add one with that role's playbook checklist (`hook-selection.md`) and run `plan` again before you ask for approval.
 - **Exit 1**: the output lists `[error] CODE (path): message` lines and/or `[conflict]` files. Fix the blueprint (never files on disk) and run `plan` again. Do not show a preview with errors and do not ask for approval. For a pair, a path that starts with `[<name>]` names the draft to fix; a line without a path is about both drafts.
 
@@ -137,15 +147,15 @@ Run `plan` (for a pair, with both drafts, the planning draft first).
   | `CONVENTIONS_EVIDENCE_MISSING`, `BP_CONVENTIONS_*` | Fix or remove the rule the line names (see "Errors from `plan`" in `codebase-analysis.md`). Never invent evidence |
   | `HOOK_PARAM_NOT_DETECTED` | The project does not have that formatter or linter. Use a detected one (the message names them), or remove the hook |
   | `HOOK_PARAM_CHOICE` | Use one of the allowed values the message lists |
-  | `[conflict]` file, or "A harness with the same name already exists." | Choose another harness name or role id. To change the installed harness of that name instead, the user runs `/harness-kit:edit` |
+  | `[conflict]` file, or `A harness with the same name already exists.` / `같은 이름의 하네스가 이미 있습니다.` | Choose another harness name or role id. To change the installed harness of that name instead, the user runs `/harness-kit:edit` |
   | `ENTRY_SHADOWED` | Choose another harness name |
   | `NAME_COLLISION` | An existing command, agent or skill already uses a generated name, or both harnesses of a pair would install the same one. Choose another harness name (or role id, if the line names a playbook or an agent) |
-  | `SETTINGS_PARSE` | The blueprint cannot fix this. Show the `SETTINGS_PARSE` line to the user verbatim. It says either that the file could not be parsed (the user fixes the file), or that it is valid JSON the script cannot rewrite safely, or that it is valid JSON with an unexpected structure (for example `permissions` is not an object; the user fixes the file). For the cannot-rewrite case it ends with entries to add by hand (`Add these entries by hand instead, ...: {...}`) in the shape of `settings.json`: relay that JSON as is, so the user can merge it into `.claude/settings.json` and run `/harness-kit:new` again. Then stop. Never edit `settings.json` yourself |
+  | `SETTINGS_PARSE` | The blueprint cannot fix this. Show the `SETTINGS_PARSE` line to the user verbatim. It says either that the file could not be parsed (the user fixes the file), or that it is valid JSON the script cannot rewrite safely, or that it is valid JSON with an unexpected structure (for example `permissions` is not an object; the user fixes the file). For the cannot-rewrite case it ends with entries to add by hand (`Add these entries by hand instead` / `직접 추가한 뒤 다시 실행하십시오:`), then a JSON object in the shape of `settings.json`: relay that JSON as is, so the user can merge it into `.claude/settings.json` and run `/harness-kit:new` again. Then stop. Never edit `settings.json` yourself |
   | `RECORD_PARSE`, or a conflict on `.claude/harness-kit/_project.json` | A harness-kit record is broken. Tell the user which file, and stop |
 
   If the same error remains after 3 fixes, show its lines to the user, explain, and stop.
 - **Exit 2**:
-  - If the output says `Blueprint file is not valid JSON`, the draft is broken, not the command. Rewrite the whole draft as valid JSON with the Write tool (inside strings, escape every newline as `\n`, every `"` as `\"` and every backslash as `\\`; code fences in bodies need no other escaping) and run `plan` again. This counts toward the 3-fix limit above.
+  - If the output says `Blueprint file is not valid JSON` (this line is English in every language), the draft is broken, not the command. Rewrite the whole draft as valid JSON with the Write tool (inside strings, escape every newline as `\n`, every `"` as `\"` and every backslash as `\\`; code fences in bodies need no other escaping) and run `plan` again. This counts toward the 3-fix limit above.
   - Otherwise check the command (absolute paths, quotes) and run it once more. If it fails again, report the message and stop.
 
 ### Step 7. Get approval
@@ -165,12 +175,12 @@ Ask with AskUserQuestion, one question, three options:
 
 Run `apply` with `--approved <approval-code>`, where the code is the `Approval code:` line of the preview the user just approved. Never use a code from an older preview, from memory, or a guess. For a pair, pass both drafts in the same order as in `plan`, the planning draft first; one approval installs both harnesses, or neither.
 
-- **`Installed.`** (exit 0): the written files are listed and the draft is deleted (both drafts for a pair). If `[warning]` lines follow the list (for example `APPLY_DRAFT_KEPT`: the draft at the path it names could not be deleted), mention them. Then run `validate` once. The expected result is `No problems found.` or warnings only. Any error there is about files outside this harness (apply already checked its own files): mention it, and do not fix the user's files. Go to Step 9.
-- **`APPROVAL_MISMATCH`**: the blueprint or the project changed after the preview, and nothing was written. Run `plan` again, show the new preview as is, and ask for approval again (Step 7). Never retry `apply` with a different code.
-- **Output contains `WARNING: Rollback incomplete.`** (exit 1): the install failed and some files could not be restored. Show the whole output to the user verbatim in a code block, say that some files may not be in their state before the install and that the listed files must be checked by hand, and stop. Do not retry and do not fix files yourself.
-- **`APPLY_WRITE_FAILED`** (exit 1): a file could not be read or written (for example a full disk or a missing permission). The blueprint is not the cause. Show the error lines as is, say whether the output ends with `Everything was rolled back.` or `Nothing was written.`, and stop. Do not change the blueprint and do not retry.
-- **Any other failure** (exit 1; the output usually ends with `Everything was rolled back.` or `Nothing was written.`; if it only lists `[error]` lines, the draft no longer validates, so treat it like a Step 6 exit 1): nothing was installed. Fix the blueprint from the error lines and go back to Step 6; the user must approve the new preview. Do this at most 2 times. If it still fails, show the error lines as is, say that nothing was installed and that the draft is kept at its path (both drafts for a pair), and stop.
-- **Exit 2**: if the output says `Blueprint file is not valid JSON`, the draft changed after the preview: rewrite it as valid JSON and go back to Step 6 (new preview, new approval). Otherwise check the command and run it once more; if it fails again, report the message and stop.
+- **Exit 0** (`Installed.` / `설치했습니다.`): the written files are listed and the draft is deleted (both drafts for a pair). If `[warning]` lines follow the list (for example `APPLY_DRAFT_KEPT`: the draft at the path it names could not be deleted), mention them. Then run `validate` once. The expected result is exit 0: no errors (`No problems found.` / `문제가 없습니다.`, or warnings only). On exit 1 the errors are about files outside this harness (apply already checked its own files): mention them, and do not fix the user's files. Go to Step 9.
+- **`APPROVAL_MISMATCH`** (exit 1; the code starts the line in every language): the blueprint or the project changed after the preview, and nothing was written. Run `plan` again, show the new preview as is, and ask for approval again (Step 7). Never retry `apply` with a different code.
+- **`APPLY_ROLLBACK_FAILED` lines** (exit 1, followed by `WARNING: Rollback incomplete.` / `경고: 되돌리기가 끝까지 되지 않았습니다.` and a list of files; check this case first): the install failed and some files could not be restored. Show the whole output to the user verbatim in a code block, say that some files may not be in their state before the install and that the listed files must be checked by hand, and stop. Do not retry and do not fix files yourself.
+- **`APPLY_WRITE_FAILED`** (exit 1): a file could not be read or written (for example a full disk or a missing permission). The blueprint is not the cause. Show the error lines as is, say whether the output ends with `Everything was rolled back.` / `모두 되돌렸습니다.` or `Nothing was written.` / `아무것도 쓰지 않았습니다.`, and stop. Do not change the blueprint and do not retry.
+- **Any other failure** (exit 1; the output usually ends with `Everything was rolled back.` / `모두 되돌렸습니다.` or `Nothing was written.` / `아무것도 쓰지 않았습니다.`; if it only lists `[error]` lines, the draft no longer validates, so treat it like a Step 6 exit 1): nothing was installed. Fix the blueprint from the error lines and go back to Step 6; the user must approve the new preview. Do this at most 2 times. If it still fails, show the error lines as is, say that nothing was installed and that the draft is kept at its path (both drafts for a pair), and stop.
+- **Exit 2**: if the output says `Blueprint file is not valid JSON` (English in every language), the draft changed after the preview: rewrite it as valid JSON and go back to Step 6 (new preview, new approval). Otherwise check the command and run it once more; if it fails again, report the message and stop.
 
 ### Step 9. Explain the result
 

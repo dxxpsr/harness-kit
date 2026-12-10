@@ -15,9 +15,11 @@ import {
   renderFlowSection, renderInterviewSection, renderHandoffFormatSection, renderPlanHandoffSection, renderAfterHandoffSection,
 } from '../scripts/lib/render.mjs';
 import { SKILL_DESCRIPTION_MAX, SKILL_BODY_WARN_LINES } from '../scripts/lib/constants.mjs';
-import { backupPathOf, BACKUPS_DIR } from '../scripts/lib/apply.mjs';
+import { applyPlan, backupPathOf, BACKUPS_DIR } from '../scripts/lib/apply.mjs';
+import { listBackups } from '../scripts/lib/restore.mjs';
 import { main } from '../scripts/kit.mjs';
-import { makeTempProject, removeTempProject, loadBlogPair } from './helpers.mjs';
+import { EN, t } from '../scripts/lib/messages.mjs';
+import { makeTempProject, removeTempProject, loadBlogPair, loadFeatureBlueprint, withRole } from './helpers.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const recipes = loadRecipes(join(ROOT, 'recipes'));
@@ -35,8 +37,78 @@ const REFERENCE_DOCS = [
 const ALL_REFERENCE_DOCS = readdirSync(join(ROOT, 'references')).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, '')).sort();
 const ANALYST_AGENT = 'agents/codebase-analyst.md';
 const EDIT_SKILL = 'skills/edit/SKILL.md';
-// Hangul syllables and jamo. Docs are English; Korean is allowed only for trigger phrases in the skill description.
+// Hangul syllables and jamo. Docs are English; Korean is allowed only for trigger phrases in the skill description,
+// and in a skill body only as the Korean half of a quoted output sentence (`English` / `Korean`, checked against the
+// catalogs below).
 const HANGUL = /[ᄀ-ᇿ㄰-㆏가-힯]/;
+const KO = /** @type {Record<string, string>} */ (readJson('locales/ko.json'));
+const SKILLS = ['skills/new/SKILL.md', 'skills/edit/SKILL.md', 'skills/check/SKILL.md'];
+
+/**
+ * The inline code spans of a markdown text, in order.
+ * @param {string} text
+ * @returns {Array<{ text: string, start: number, end: number }>}
+ */
+function codeSpans(text) {
+  return [...text.matchAll(/`([^`\n]+)`/g)].map((m) => ({ text: m[1], start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+}
+
+/**
+ * The output sentences a skill body quotes in both languages: a code span with Korean text right after an English one,
+ * joined by ` / ` (`Installed.` / `설치했습니다.`). Why pairs: with `--lang ko` kit.mjs prints the Korean sentence, so a
+ * skill that has to recognize or relay a sentence names both forms, and both must be the catalog's text.
+ * @param {string} body
+ * @returns {Array<{ en: string, ko: string, start: number, end: number }>} start/end: the Korean span
+ */
+function koreanQuotePairs(body) {
+  const spans = codeSpans(body);
+  /** @type {Array<{ en: string, ko: string, start: number, end: number }>} */
+  const pairs = [];
+  for (let i = 1; i < spans.length; i++) {
+    if (HANGUL.test(spans[i].text) && body.slice(spans[i - 1].end, spans[i].start) === ' / ') {
+      pairs.push({ en: spans[i - 1].text, ko: spans[i].text, start: spans[i].start, end: spans[i].end });
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Whether a quote is a piece of a catalog template. A `<name>` in the quote stands for a placeholder (`{dir}`) or for
+ * an angle-bracket word the template holds itself (`<apply time>`); everything else must match exactly.
+ * @param {string} template
+ * @param {string} quote
+ * @returns {boolean}
+ */
+function quoteMatches(template, quote) {
+  const pattern = quote.split(/(<[^<>]+>)/)
+    .map((part, i) => (i % 2 === 1 ? '(?:\\{[A-Za-z]+\\}|<[^<>]+>)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('');
+  return new RegExp(pattern).test(template);
+}
+
+/**
+ * The catalog keys whose English text holds the English quote and whose Korean text holds the Korean one.
+ * @param {{ en: string, ko: string }} pair
+ * @returns {string[]}
+ */
+function pairKeys({ en, ko }) {
+  return Object.keys(EN).filter((key) => quoteMatches(EN[key], en) && typeof KO[key] === 'string' && quoteMatches(KO[key], ko));
+}
+
+/**
+ * A skill body without the Korean halves of its quote pairs: what must be free of Korean.
+ * @param {string} body
+ * @returns {string}
+ */
+function withoutKoreanQuotes(body) {
+  let out = '';
+  let at = 0;
+  for (const { start, end } of koreanQuotePairs(body)) {
+    out += body.slice(at, start);
+    at = end;
+  }
+  return out + body.slice(at);
+}
 
 /** Extracts the single ```json block of blueprint-schema.md. @returns {unknown} */
 function exampleBlueprint() {
@@ -152,18 +224,20 @@ test('M13: the Node.js requirement (util.parseArgs) is 18.3 everywhere', () => {
 test('the CLI messages SKILL.md tells Claude to react to are the ones the code actually emits', () => {
   const { body } = parseFrontmatter(read('skills/new/SKILL.md'));
   // Why: the skill branches on these exact strings (rewrite a broken draft; relay by-hand settings entries).
-  // If the code's wording changes, the skill would silently take the wrong branch.
+  // If the code's wording changes, the skill would silently take the wrong branch. The result sentences and the issue
+  // messages are in the English message catalog (messages.mjs), which the code prints them from; the codes stay where
+  // the issues are made.
   const contracts = [
     { text: 'Blueprint file is not valid JSON', source: 'scripts/kit.mjs' },
-    { text: 'Add these entries by hand instead', source: 'scripts/lib/settings.mjs' },
+    { text: 'Add these entries by hand instead', source: 'scripts/lib/messages.mjs' },
     { text: 'APPROVAL_MISMATCH', source: 'scripts/kit.mjs' },
-    { text: 'Everything was rolled back.', source: 'scripts/kit.mjs' },
-    { text: 'Nothing was written.', source: 'scripts/kit.mjs' },
-    { text: 'WARNING: Rollback incomplete.', source: 'scripts/kit.mjs' },
+    { text: 'Everything was rolled back.', source: 'scripts/lib/messages.mjs' },
+    { text: 'Nothing was written.', source: 'scripts/lib/messages.mjs' },
+    { text: 'WARNING: Rollback incomplete.', source: 'scripts/lib/messages.mjs' },
     { text: 'APPLY_WRITE_FAILED', source: 'scripts/lib/apply.mjs' },
     { text: 'APPLY_DRAFT_KEPT', source: 'scripts/lib/apply.mjs' },
     { text: 'NAME_COLLISION', source: 'scripts/lib/plan.mjs' },
-    { text: 'byte-order mark', source: 'scripts/lib/plan.mjs' },
+    { text: 'byte-order mark', source: 'scripts/lib/messages.mjs' },
     { text: 'CONVENTIONS_EVIDENCE_MISSING', source: 'scripts/lib/plan.mjs' },
     { text: 'HOOK_PARAM_NOT_DETECTED', source: 'scripts/lib/blueprint.mjs' },
     { text: 'HOOK_PARAM_CHOICE', source: 'scripts/lib/recipes.mjs' },
@@ -235,6 +309,8 @@ const EDIT_PLAN_CODES = [
   'HARNESS_NOT_FOUND', 'LINK_TARGET_UNKNOWN', 'LINK_NOT_MUTUAL', 'LINKED_PEER_NOT_IN_PLAN', 'LINK_FOLDERS_OVERLAP',
   'PROJECT_BASELINE_MISMATCH', 'HOOK_SCRIPT_KEPT', 'PROTECTION_ENTRY_NOT_FOUND',
 ];
+// The codes phase 5 added for restore plans.
+const RESTORE_CODES = ['RESTORE_NOT_FOUND', 'RESTORE_UNSUPPORTED', 'RESTORE_CHANGED_SINCE', 'RESTORE_HOOK_NOT_ALLOWED'];
 
 test('blueprint-schema.md names every blueprint and plan-level code the code emits', () => {
   // Why: Claude looks each [error] code up in this file to fix the draft. blueprint.mjs holds the per-blueprint checks,
@@ -395,16 +471,17 @@ test('check SKILL.md frontmatter and trigger phrases', () => {
     assert.ok(description.includes(phrase), `description must list the trigger phrase: ${phrase}`);
   }
   assert.ok(body.split('\n').length <= SKILL_BODY_WARN_LINES, 'check SKILL.md body must stay within the recommended line limit');
-  assert.equal(HANGUL.test(body), false, 'check SKILL.md body contains Korean text');
+  assert.equal(HANGUL.test(withoutKoreanQuotes(body)), false, 'check SKILL.md body contains Korean text');
 });
 
 test('the check skill runs only the read-only validate command and changes no files', () => {
   const { body } = parseFrontmatter(read(CHECK_SKILL));
   assert.ok(body.includes(CHECK_COMMAND), 'the validate command must be given exactly');
-  // Every kit.mjs invocation in the body is that one form, so no other command (apply, plan, ...) can be run.
+  // Every kit.mjs invocation in the body is that form, in English or with --lang ko, so no other command (apply,
+  // plan, ...) can be run.
+  const allowed = ['kit.mjs" validate --project "<project-root>" --json', 'kit.mjs" validate --project "<project-root>" --json --lang ko'];
   const invocations = [...body.matchAll(/kit\.mjs"[^\n`]*/g)].map((m) => m[0]);
-  assert.ok(invocations.length > 0);
-  for (const call of invocations) assert.equal(call, 'kit.mjs" validate --project "<project-root>" --json');
+  assert.deepEqual([...new Set(invocations)].sort(), [...allowed].sort());
   assert.ok(body.includes('Never run `apply`'), 'the skill must forbid apply');
   assert.ok(body.includes('Do not create, edit or delete any file'), 'the skill must forbid changing files');
   assert.ok(body.includes('Do not read `.env`-family files'), 'the skill must forbid reading .env files');
@@ -450,12 +527,13 @@ test('edit SKILL.md frontmatter and trigger phrases', () => {
   assert.equal('disable-model-invocation' in data, false);
   for (const phrase of [
     'change my harness', 'add a role to my harness', 'remove a hook', 'delete my harness', 'analyze the code again', 'change the .env protection',
-    '하네스 수정해줘', '역할 추가해줘', '훅 빼줘', '하네스 삭제해줘', '규칙 다시 분석해줘', '보호 설정 바꿔줘',
+    'undo the last change',
+    '하네스 수정해줘', '역할 추가해줘', '훅 빼줘', '하네스 삭제해줘', '규칙 다시 분석해줘', '보호 설정 바꿔줘', '마지막 변경 되돌려줘',
   ]) {
     assert.ok(listed.includes(phrase), `description must list the trigger phrase: ${phrase}`);
   }
   assert.ok(body.split('\n').length <= SKILL_BODY_WARN_LINES, 'edit SKILL.md body must stay within the recommended line limit');
-  assert.equal(HANGUL.test(body), false, 'edit SKILL.md body contains Korean text');
+  assert.equal(HANGUL.test(withoutKoreanQuotes(body)), false, 'edit SKILL.md body contains Korean text (outside catalog quotes)');
   // Same Node.js check as the other skills, and no dynamic-context commands (they abort the skill when not allowed).
   assert.ok(body.includes('Run `node --version` with the Bash tool.') && body.includes('v18.3.0') && body.includes('Node.js 18.3 or later'));
   assert.doesNotMatch(body, /!`/);
@@ -530,7 +608,9 @@ test('every kit.mjs command form in the edit skill is one the CLI accepts', asyn
   for (const needed of ['status --project', 'show <name> --project', 'scan --project', 'plan --edit "', 'apply --edit "', 'validate --project',
     'plan --edit --remove <name>', '--remove <name> --approved', 'plan --protection <level> --project', '--env-exception <file>',
     // The two renders an override is merged from: the file before (from the record) and now (from the drafts).
-    'show <name> --file "<path>" --project', 'render --edit "']) {
+    'show <name> --file "<path>" --project', 'render --edit "',
+    // Undoing a change puts back the files of a backup, with no draft.
+    'plan --restore <backup> --project', 'apply --restore <backup> --approved <approval-code> --project']) {
     assert.ok(forms.some((f) => f.includes(needed)), `the edit skill must give the form: ${needed}`);
   }
   // render prints a file of the same plan, so it takes the plan's --edit; it never needs --approved.
@@ -542,7 +622,7 @@ test('every kit.mjs command form in the edit skill is one the CLI accepts', asyn
     const apply = `apply ${f.slice('plan '.length).replace(' --project "<project-root>"', ' --approved <approval-code> --project "<project-root>"')}`;
     assert.ok(forms.includes(apply), `the edit skill must give the apply form of: ${f}`);
   }
-  assert.ok(forms.every((f) => !/^(plan|apply) /.test(f) || /--edit|--protection/.test(f)), 'every plan and apply form is an edit or a protection plan');
+  assert.ok(forms.every((f) => !/^(plan|apply) /.test(f) || /--edit|--protection|--restore/.test(f)), 'every plan and apply form is an edit, a protection or a restore plan');
 
   const dir = makeTempProject({});
   const home = makeTempProject({});
@@ -557,6 +637,8 @@ test('every kit.mjs command form in the edit skill is one the CLI accepts', asyn
     const values = {
       '<project-root>': dir, '<name>': execution.name, '<p>': planning.name, '<e>': execution.name, '<other>': planning.name,
       '<approval-code>': '000000000000', '<file>': '.env.sample', '<path>': '.claude/agents/blog-writer.md',
+      // No backup by that name here: the CLI accepts the form and the plan reports RESTORE_NOT_FOUND (exit 1).
+      '<backup>': '20261210-000000',
     };
     for (const form of forms) {
       // `off` takes no exception, so a form with --env-exception is tried with the two levels that take one.
@@ -582,8 +664,9 @@ test('every kit.mjs command form in the edit skill is one the CLI accepts', asyn
 test('the edit skill says what to do for every code an edit or a protection change can stop or warn on', () => {
   // Why: Steps 5, 6 and 8 and the protection steps are the tables Claude follows; an undocumented code leaves it guessing.
   const { body } = parseFrontmatter(read(EDIT_SKILL));
-  const emitted = codesIn(['scripts/lib/edit.mjs', 'scripts/lib/protection.mjs', 'scripts/lib/apply.mjs']);
-  for (const code of [...EDIT_PLAN_CODES, 'APPLY_DISK_CHANGED', 'APPLY_WRITE_FAILED']) assert.ok(emitted.has(code), `the code collector missed ${code}`);
+  // restore.mjs: the codes of a restore plan ("Undoing a change").
+  const emitted = codesIn(['scripts/lib/edit.mjs', 'scripts/lib/protection.mjs', 'scripts/lib/apply.mjs', 'scripts/lib/restore.mjs']);
+  for (const code of [...EDIT_PLAN_CODES, ...RESTORE_CODES, 'APPLY_DISK_CHANGED', 'APPLY_WRITE_FAILED']) assert.ok(emitted.has(code), `the code collector missed ${code}`);
   const expected = [...emitted, 'OVERRIDE_INVALID', 'RECORD_PARSE', 'RECORD_TOO_NEW', 'NAME_COLLISION', 'ENTRY_SHADOWED', 'CONVENTIONS_EVIDENCE_MISSING',
     'BP_ENV_EXCEPTION_INVALID', 'BP_ENV_EXCEPTIONS_TOO_MANY'];
   assert.deepEqual(expected.filter((c) => !body.includes(`\`${c}\``)).sort(), [], 'codes the edit skill does not name');
@@ -593,41 +676,46 @@ test('every code the plan, edit, link, protection, show and apply modules emit i
   // Why: these are the codes `plan` and `apply` print. Claude looks each one up in the docs it was given.
   const emitted = codesIn([
     'scripts/lib/plan.mjs', 'scripts/lib/edit.mjs', 'scripts/lib/links.mjs', 'scripts/lib/protection.mjs', 'scripts/lib/apply.mjs',
-    'scripts/lib/show.mjs', 'scripts/lib/records.mjs',
+    'scripts/lib/show.mjs', 'scripts/lib/records.mjs', 'scripts/lib/restore.mjs',
   ]);
-  for (const code of [...EDIT_PLAN_CODES, 'APPLY_DISK_CHANGED', 'RECORD_TOO_NEW', 'PAIR_INVALID']) assert.ok(emitted.has(code), `the code collector missed ${code}`);
+  for (const code of [...EDIT_PLAN_CODES, ...RESTORE_CODES, 'APPLY_DISK_CHANGED', 'RECORD_TOO_NEW', 'PAIR_INVALID']) assert.ok(emitted.has(code), `the code collector missed ${code}`);
   const docs = ['references/blueprint-schema.md', 'references/editing.md', 'references/codebase-analysis.md', EDIT_SKILL, 'skills/new/SKILL.md', CHECK_SKILL]
     .map(read).join('\n');
   assert.deepEqual([...emitted].filter((c) => !docs.includes(c)).sort(), [], 'codes no doc explains');
 });
 
 test('the CLI output the edit docs tell Claude to react to is what the code prints', () => {
-  // Why: the skill branches on these exact strings; if the code's wording changes, it would take the wrong branch.
+  // Why: the skill branches on these exact strings; if the code's wording changes, it would take the wrong branch. The
+  // preview, change, reason, issue and result texts are in the English message catalog (messages.mjs), which the code
+  // prints them from.
   const skill = parseFrontmatter(read(EDIT_SKILL)).body;
   const guide = read('references/editing.md');
+  const MESSAGES = 'scripts/lib/messages.mjs';
   const contracts = [
     { doc: skill, text: 'Blueprint file is not valid JSON', source: 'scripts/kit.mjs' },
     { doc: skill, text: 'APPROVAL_MISMATCH', source: 'scripts/kit.mjs' },
-    { doc: skill, text: 'Everything was rolled back.', source: 'scripts/kit.mjs' },
-    { doc: skill, text: 'Nothing was written.', source: 'scripts/kit.mjs' },
-    { doc: skill, text: 'WARNING: Rollback incomplete.', source: 'scripts/kit.mjs' },
-    { doc: skill, text: '`Updated.`', source: 'scripts/kit.mjs', literal: 'Updated.' },
-    { doc: skill, text: 'Deleted (moved to the backup):', source: 'scripts/kit.mjs' },
-    { doc: skill, text: '(backup.json lists what changed)', source: 'scripts/kit.mjs' },
-    { doc: skill, text: '[Your edited files]', source: 'scripts/lib/preview.mjs' },
-    { doc: skill, text: '(current ⇒ proposed)', source: 'scripts/lib/preview.mjs' },
-    { doc: skill, text: '[Changes · <name>]', source: 'scripts/lib/preview.mjs', literal: '[Changes · ' },
-    { doc: skill, text: '(no changes)', source: 'scripts/lib/changes.mjs' },
-    { doc: skill, text: 'Protection plan  (<current> ⇒ <target>)', source: 'scripts/lib/preview.mjs', literal: 'Protection plan  (' },
-    { doc: skill, text: 'This file already exists, but the install record of this harness does not list it', source: 'scripts/lib/edit.mjs' },
-    { doc: skill, text: 'This file already exists.', source: 'scripts/lib/plan.mjs' },
-    { doc: guide, text: 'kept as you edited it', source: 'scripts/lib/preview.mjs' },
-    { doc: guide, text: 'This file of the harness was missing, so it is written again.', source: 'scripts/lib/edit.mjs' },
-    { doc: guide, text: 'The harness no longer has this file, so it moves to the backup.', source: 'scripts/lib/edit.mjs' },
-    { doc: guide, text: 'this plan does not change it', source: 'scripts/lib/preview.mjs' },
-    { doc: guide, text: 'Change .claude/settings.json by hand instead, then run again.', source: 'scripts/lib/settings.mjs' },
-    { doc: guide, text: '[Settings · .claude/settings.json]', source: 'scripts/lib/preview.mjs' },
+    { doc: skill, text: 'Everything was rolled back.', source: MESSAGES },
+    { doc: skill, text: 'Nothing was written.', source: MESSAGES },
+    { doc: skill, text: 'WARNING: Rollback incomplete.', source: MESSAGES },
+    { doc: skill, text: '`Updated.`', source: MESSAGES, literal: 'Updated.' },
+    { doc: skill, text: 'Deleted (moved to the backup):', source: MESSAGES },
+    { doc: skill, text: '(backup.json lists what changed)', source: MESSAGES },
+    { doc: skill, text: '[Your edited files]', source: MESSAGES },
+    { doc: skill, text: '(current ⇒ proposed)', source: MESSAGES },
+    { doc: skill, text: '[Changes · <name>]', source: MESSAGES, literal: '[Changes · ' },
+    { doc: skill, text: '(no changes)', source: MESSAGES },
+    { doc: skill, text: 'Protection plan  (<current> ⇒ <target>)', source: MESSAGES, literal: 'Protection plan  (' },
+    { doc: skill, text: 'This file already exists, but the install record of this harness does not list it', source: MESSAGES },
+    { doc: skill, text: 'This file already exists.', source: MESSAGES },
+    { doc: guide, text: 'kept as you edited it', source: MESSAGES },
+    { doc: guide, text: 'This file of the harness was missing, so it is written again.', source: MESSAGES },
+    { doc: guide, text: 'The harness no longer has this file, so it moves to the backup.', source: MESSAGES },
+    { doc: guide, text: 'this plan does not change it', source: MESSAGES },
+    { doc: guide, text: 'Change .claude/settings.json by hand instead, then run again.', source: MESSAGES },
+    { doc: guide, text: '[Settings · .claude/settings.json]', source: MESSAGES, literal: '[Settings · {path}]' },
   ];
+  // The settings title is filled with the path the guide quotes.
+  assert.equal(t('en', 'preview.section.settings', { path: '.claude/settings.json' }), '[Settings · .claude/settings.json]');
   for (const { doc, text, source, literal } of contracts) {
     assert.ok(doc.includes(text), `the edit docs must mention: ${text}`);
     assert.ok(read(source).includes(literal ?? text), `${source} no longer emits: ${literal ?? text}`);
@@ -638,9 +726,16 @@ test('the CLI output the edit docs tell Claude to react to is what the code prin
 
 test('overrides are merged from show --file and render: the conflict reason, the skill and the guide agree, and nothing says to guess', () => {
   // Why: the conflict reason is what Claude sees first; it must name the commands the skill gives, in their real form.
-  const edit = read('scripts/lib/edit.mjs');
-  assert.ok(edit.includes('Run kit.mjs show ${harness} --file ${filePath} (what harness-kit wrote before)'));
-  assert.ok(edit.includes('kit.mjs render <your drafts> --edit --file ${filePath} (what it would write now)'));
+  // The reasons live in the message catalog (edit.mjs picks the key); the Korean ones name the same commands.
+  for (const key of ['reason.ownContentEdited', 'reason.ownContentOverride']) {
+    const params = { harness: '<name>', path: '<path>', hash: '<hash>' };
+    assert.ok(t('en', key, params).includes('Run kit.mjs show <name> --file <path> (what harness-kit wrote before)'), key);
+    assert.ok(t('en', key, params).includes('kit.mjs render <your drafts> --edit --file <path> (what it would write now)'), key);
+    for (const command of ['kit.mjs show <name> --file <path> ', 'kit.mjs render <your drafts> --edit --file <path> ']) {
+      assert.ok(t('ko', key, params).includes(command), `${key} (ko): ${command}`);
+    }
+  }
+  assert.ok(read('scripts/lib/edit.mjs').includes("reasonOf(edited ? 'reason.ownContentEdited' : 'reason.ownContentOverride'"));
   const skill = parseFrontmatter(read(EDIT_SKILL)).body;
   const guide = read('references/editing.md');
   for (const doc of [skill, guide]) {
@@ -677,6 +772,203 @@ test('the undo instructions use the layout apply writes the backup in', () => {
   }
   for (const file of [EDIT_SKILL, 'references/editing.md', 'README.md', 'README.ko.md', 'references/usage-guide.md']) {
     assert.doesNotMatch(read(file), /backups\/[^\s`]*\/\.claude\//, `${file} shows a backup path with .claude/ inside`);
+  }
+});
+
+// --- Phase 5: languages, restore, updated renders, guidance ---
+
+const INSTALLED_AT = '2026-12-09T00:00:00Z';
+const EDITED_AT = '2026-12-10T08:30:05Z';
+
+/**
+ * A temporary project with one backup: the feature harness installed, then a documenter role added by an edit.
+ * @returns {{ dir: string, home: string, backup: string }}
+ */
+function projectWithBackup() {
+  const dir = makeTempProject({});
+  const home = makeTempProject({});
+  /** @param {string} now @param {Record<string, unknown>} [extra] */
+  const deps = (now, extra = {}) => ({ recipes, homeDir: home, now, kitVersion: '0.1.0', ...extra });
+  assert.equal(applyPlan(dir, computePlan(dir, loadFeatureBlueprint(), deps(INSTALLED_AT)), { now: INSTALLED_AT }).ok, true);
+  const edit = computePlan(dir, withRole(loadFeatureBlueprint(), 'documenter'), deps(EDITED_AT, { edit: true }));
+  assert.equal(edit.ok, true);
+  assert.equal(applyPlan(dir, edit, { now: EDITED_AT }).ok, true);
+  const backups = listBackups(dir);
+  assert.equal(backups.length, 1);
+  return { dir, home, backup: backups[0] };
+}
+
+test('the skills quote output sentences in both languages, exactly as the catalogs hold them', () => {
+  // Why: with --lang ko, kit.mjs prints the Korean catalog text. Where a skill recognizes or relays a sentence it names
+  // both forms (`English` / `Korean`); a Korean half that is not the catalog's text would never match the output, and
+  // neither would an English half that drifted from the English catalog.
+  /** @type {Map<string, Set<string>>} the catalog keys each skill quotes in both languages */
+  const quoted = new Map();
+  for (const file of SKILLS) {
+    const { body } = parseFrontmatter(read(file));
+    const pairs = koreanQuotePairs(body);
+    /** @type {Set<string>} */
+    const keys = new Set();
+    for (const pair of pairs) {
+      const found = pairKeys(pair);
+      assert.ok(found.length > 0, `${file}: \`${pair.en}\` / \`${pair.ko}\` is not the English and the Korean text of one catalog message`);
+      for (const key of found) keys.add(key);
+    }
+    // Every Korean code span is the Korean half of such a pair.
+    const loose = codeSpans(body).filter((span) => HANGUL.test(span.text) && !pairs.some((p) => p.start === span.start));
+    assert.deepEqual(loose.map((span) => span.text), [], `${file}: Korean text outside a quote pair`);
+    quoted.set(file, keys);
+  }
+  // The result sentences and titles each skill reacts to or relays are quoted in both languages.
+  /** @type {Record<string, string[]>} */
+  const expected = {
+    'skills/new/SKILL.md': [
+      'result.installed', 'result.noProblems', 'result.rollbackIncomplete', 'result.rolledBack', 'result.nothingWritten', 'reason.sameName',
+      'settingsError.lossyAdd',
+    ],
+    [EDIT_SKILL]: [
+      'result.updated', 'result.deleted', 'result.backup', 'result.noProblems', 'result.rollbackIncomplete', 'result.rolledBack',
+      'result.nothingWritten', 'result.restoredFrom', 'restore.header', 'restore.nothing', 'preview.section.restoredContent',
+      'preview.section.changes', 'preview.section.editedFiles', 'preview.edited.diffTitle', 'changes.none', 'reason.notRecorded',
+      'reason.exists', 'protection.header', 'show.renderChanged',
+    ],
+  };
+  for (const [file, keys] of Object.entries(expected)) {
+    const have = quoted.get(file) ?? new Set();
+    assert.deepEqual(keys.filter((key) => !have.has(key)), [], `${file}: sentences not quoted in both languages`);
+  }
+  // The skills react to exit codes, codes and tags, and say so; the one English-only sentence they quote is a usage
+  // error, which is never translated.
+  for (const file of ['skills/new/SKILL.md', EDIT_SKILL]) {
+    const { body } = parseFrontmatter(read(file));
+    assert.ok(body.includes('react to exit codes, codes and tags, never to the wording'), file);
+    assert.ok(body.includes('`Blueprint file is not valid JSON` (this line is English in every language)'), file);
+  }
+  assert.ok(read('scripts/kit.mjs').includes('throw new UsageError(`Blueprint file is not valid JSON'));
+  assert.ok(Object.values(EN).every((text) => !text.includes('Blueprint file is not valid JSON')));
+  // APPROVAL_MISMATCH leads its line in every language, which is what the skills say.
+  assert.ok(read('scripts/kit.mjs').includes('env.err(`APPROVAL_MISMATCH: ${t(lang, '));
+});
+
+test('every --lang and --restore command form in the skills is one the CLI accepts', async () => {
+  // Why: in a Korean run the skills add --lang ko to every command, and the edit skill undoes a change with --restore;
+  // a form the CLI refuses (exit 2) would stop the run.
+  const forms = SKILLS.flatMap((file) => kitInvocations(parseFrontmatter(read(file)).body).map((form) => ({ file, form })));
+  for (const file of SKILLS) {
+    assert.ok(forms.some((f) => f.file === file && f.form.endsWith(' --lang ko')), `${file} must show the --lang ko form`);
+  }
+  // --lang only ever takes ko, at the end of a form; a form without it is English, the default.
+  for (const { file, form } of forms) {
+    assert.doesNotMatch(form.replace(/ --lang ko$/, ''), /--lang/, `${file}: ${form}`);
+  }
+  const special = forms.filter(({ form }) => /--lang|--restore/.test(form));
+  for (const start of ['plan --restore <backup> ', 'apply --restore <backup> --approved <approval-code> ']) {
+    assert.ok(special.some(({ form }) => form.startsWith(start)), `a restore form starting with: ${start}`);
+  }
+
+  const { dir, home, backup } = projectWithBackup();
+  try {
+    const [planning, execution] = loadBlogPair();
+    for (const bp of [loadFeatureBlueprint(), planning, execution]) {
+      const file = join(dir, '.claude', 'harness-kit', 'drafts', `${bp.name}.blueprint.json`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(bp), 'utf8');
+    }
+    const values = {
+      '<project-root>': dir, '<name>': 'feature', '<p>': planning.name, '<e>': execution.name, '<other>': planning.name,
+      '<approval-code>': '000000000000', '<file>': '.env.sample', '<path>': '.claude/agents/feature-planner.md', '<backup>': backup,
+      '<level>': 'full',
+    };
+    for (const { file, form } of special) {
+      let line = form;
+      for (const [k, v] of Object.entries(values)) line = line.split(k).join(v);
+      assert.doesNotMatch(line, /<[a-z-]+>/, `unfilled placeholder in: ${form}`);
+      /** @type {string[]} */
+      const out = [];
+      /** @type {string[]} */
+      const err = [];
+      const code = await main(splitArgs(line), { cwd: dir, homeDir: home, now: '2026-12-10T09:00:00Z', out: (x) => out.push(x), err: (x) => err.push(x) });
+      assert.notEqual(code, 2, `${file}: the CLI refused: ${form}\n${err.join('\n')}`);
+      // The restore preview of the real backup, in the language the form asks for.
+      if (form.startsWith('plan --restore ')) {
+        const lang = form.endsWith(' --lang ko') ? 'ko' : 'en';
+        assert.equal(code, 0, err.join('\n'));
+        assert.equal(out.join('\n').split('\n')[0], t(lang, 'restore.header', { stamp: backup, at: EDITED_AT }), form);
+      }
+    }
+  } finally {
+    removeTempProject(dir);
+    removeTempProject(home);
+  }
+});
+
+test('editing.md documents restore, updated renders and the languages as the code implements them', () => {
+  const guide = read('references/editing.md');
+  for (const text of [
+    '## Undoing a change (restore)', '## Languages', '`files[].renderChanged`', 'plan --restore <backup>', 'apply --restore <backup> --approved <code>',
+    'Restoring by hand', '--lang <en|ko>', '**After a harness-kit update.**', '(`## Procedure` and the `(generated by harness-kit)` sections)',
+  ]) {
+    assert.ok(guide.includes(text), `editing.md must mention ${text}`);
+  }
+  // Every restore code has a row in the restore table.
+  for (const code of RESTORE_CODES) assert.match(guide, new RegExp(`^\\| \`${code}\` \\|`, 'm'), code);
+  // The preview, result and warning texts it quotes are the English catalog's.
+  /** @type {Array<[string, string]>} */
+  const quotes = [
+    ['restore.header', 'Restore plan  (<backup>, made <at>)'], ['restore.nothing', 'Nothing to restore: '], ['restore.content.diffTitle', '<path> (current ⇒ restored)'],
+    ['restore.content.newTitle', '<path> (restored)'], ['preview.section.restoredContent', '[Restored content]'], ['result.restoredFrom', 'Restored from: <backup>/'],
+    ['show.renderChanged', 'Warning: harness-kit was updated after <path> was written'],
+  ];
+  for (const [key, quote] of quotes) {
+    assert.ok(guide.includes(quote), `editing.md must quote ${quote}`);
+    assert.ok(quoteMatches(EN[key], quote), `${key} no longer reads: ${quote}`);
+  }
+  // show reports the field the docs name.
+  assert.ok(read('scripts/lib/show.mjs').includes('renderChanged'));
+  // Every field of a real backup.json is explained, `after` included.
+  const { dir, home, backup } = projectWithBackup();
+  try {
+    const manifest = JSON.parse(readFileSync(join(dir, BACKUPS_DIR, backup, 'backup.json'), 'utf8'));
+    assert.ok('after' in manifest);
+    for (const key of Object.keys(manifest)) assert.ok(guide.includes(`\`${key}\``), `editing.md must explain backup.json's ${key}`);
+  } finally {
+    removeTempProject(dir);
+    removeTempProject(home);
+  }
+});
+
+test('the usage guide and both READMEs cover the sandbox layer, teammates without Node, languages and undo', () => {
+  // Why: phase 5 guidance. The sandbox is never configured by harness-kit, so the docs show only the documented switch
+  // and describe the rest; a teammate without Node must know which protections stop working.
+  const guide = read('references/usage-guide.md');
+  for (const text of [
+    '### Optional layer 3: the sandbox', '### Teammates without Node.js', '### Languages', '`sandbox.enabled`', '`sandbox.filesystem.denyRead`',
+    '`/sandbox`', 'native Windows', 'bubblewrap', 'never configure it', 'https://code.claude.com/docs/en/sandboxing', '"disableAllHooks": true',
+    'every `output-check`', 'Node.js 18.3 or later', 'non-blocking error', 'undo the last change', '`--lang ko`',
+  ]) {
+    assert.ok(guide.includes(text), `usage-guide.md must mention ${text}`);
+  }
+  for (const [file, phrase] of [['README.md', 'undo the last change'], ['README.ko.md', '마지막 변경 되돌려줘']]) {
+    const md = read(file);
+    for (const text of [
+      '`sandbox.enabled`', '`sandbox.filesystem.denyRead`', '`/sandbox`', 'bubblewrap', 'https://code.claude.com/docs/en/sandboxing', '"disableAllHooks": true',
+      '`output-check`', 'Node.js 18.3', '`--restore`', '`--lang ko`', '`locales/`',
+    ]) {
+      assert.ok(md.includes(text), `${file} must mention ${text}`);
+    }
+    // The undo example is a phrase the edit skill triggers on.
+    assert.ok(md.includes(`"${phrase}"`), `${file}: ${phrase}`);
+    assert.ok(String(parseFrontmatter(read(EDIT_SKILL)).data.description).includes(phrase), phrase);
+  }
+  // The only sandbox setting shown as JSON is the documented switch, verbatim.
+  for (const file of ['references/usage-guide.md', 'README.md', 'README.ko.md']) {
+    const blocks = [...read(file).matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes('sandbox'));
+    assert.equal(blocks.length, 1, file);
+    assert.deepEqual(JSON.parse(blocks[0]), { sandbox: { enabled: true } }, file);
+  }
+  // harness-kit itself never writes sandbox settings.
+  for (const name of readdirSync(join(ROOT, 'scripts', 'lib'))) {
+    assert.doesNotMatch(read(`scripts/lib/${name}`), /['"]sandbox['"]/, name);
   }
 });
 
@@ -848,9 +1140,11 @@ test('the docs set no limit on the role count, the hook count or design question
 });
 
 test('plugin docs are English (Korean only in the skill trigger phrases)', () => {
-  const { body } = parseFrontmatter(read('skills/new/SKILL.md'));
-  assert.equal(HANGUL.test(body), false, 'SKILL.md body contains Korean text');
-  assert.equal(HANGUL.test(parseFrontmatter(read(EDIT_SKILL)).body), false, 'the edit SKILL.md body contains Korean text');
+  // Skill bodies may quote the Korean form of an output sentence next to the English one (checked against the catalog
+  // in its own test); nothing else in them is Korean.
+  for (const file of SKILLS) {
+    assert.equal(HANGUL.test(withoutKoreanQuotes(parseFrontmatter(read(file)).body)), false, `${file}: body contains Korean text`);
+  }
   for (const name of ALL_REFERENCE_DOCS) {
     assert.equal(HANGUL.test(read(`references/${name}.md`)), false, `references/${name}.md contains Korean text`);
   }
@@ -858,6 +1152,44 @@ test('plugin docs are English (Korean only in the skill trigger phrases)', () =>
   for (const file of readdirSync(join(ROOT, 'templates'))) {
     assert.equal(HANGUL.test(read(`templates/${file}`)), false, `templates/${file} contains Korean text`);
   }
+});
+
+test('Korean text is only in README.ko.md, locales/ko.json, the skill descriptions and the tests', () => {
+  // Why: the repository is English. Korean output comes from one catalog (locales/ko.json), so code, recipes,
+  // references, templates and generated-file text never carry Korean of their own. The skill descriptions hold the
+  // Korean trigger phrases, the skill bodies copies of catalog sentences they react to, and the tests check the Korean
+  // files (and hold the Hangul pattern).
+  const SKIP = new Set(['.git', 'node_modules']);
+  const ALLOWED = new Set(['README.ko.md', 'locales/ko.json']);
+  /** @type {string[]} */
+  const offenders = [];
+  /** @param {string} rel */
+  const walk = (rel) => {
+    for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+      const child = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) {
+        // The root .claude/ folder is local Claude Code config for working on this repo (gitignored), not the plugin.
+        if (!SKIP.has(e.name) && child !== '.claude') walk(child);
+        continue;
+      }
+      if (ALLOWED.has(child) || child.startsWith('tests/')) continue;
+      const text = read(child);
+      if (/^skills\/[^/]+\/SKILL\.md$/.test(child)) {
+        // Only the description may hold Korean (its trigger phrases): not the body, not any other frontmatter field.
+        const { data, body } = parseFrontmatter(text);
+        const others = Object.entries(data).filter(([key]) => key !== 'description');
+        // In the body, only the Korean half of a quoted output sentence, which the quote-pair test checks against the
+        // catalogs (so it is a copy of locales/ko.json text, never Korean of its own).
+        if (HANGUL.test(withoutKoreanQuotes(body)) || others.some(([, value]) => HANGUL.test(JSON.stringify(value)))) offenders.push(child);
+        continue;
+      }
+      if (HANGUL.test(text)) offenders.push(child);
+    }
+  };
+  walk('');
+  assert.deepEqual(offenders, []);
+  // The Korean catalog itself is Korean (an English copy there would make --lang ko print English).
+  assert.ok(HANGUL.test(read('locales/ko.json')));
 });
 
 // --- Final-review regressions ---

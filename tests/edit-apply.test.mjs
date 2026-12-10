@@ -112,6 +112,8 @@ test('an edit backs up every replaced and deleted file first, writes backup.json
     at: EDITED_AT,
     layout: 'Each file is stored in this folder at its project path without the leading .claude/ (for example skills/<name>/SKILL.md).',
     replaced: [PLANNER, ENTRY, RECORD], deleted: [TESTER, TESTER_PLAYBOOK], created: [],
+    // The hash of what this apply wrote to each file (restore.test.mjs checks how a restore uses it).
+    after: Object.fromEntries([PLANNER, ENTRY, RECORD].map((p) => [p, hashContent(readText(dir, p))])),
   });
   assert.equal(readText(dir, `${BACKUPS}/.gitignore`), '*\n');
   // Deleted: the files, and the skill folder left empty; the agents folder stays.

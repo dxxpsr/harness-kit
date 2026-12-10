@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PATHS } from './constants.mjs';
+import { issue, t } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Recipe} Recipe */
@@ -130,27 +131,27 @@ export function validateHookParams(recipe, params) {
     const value = given[name];
     if (value === undefined || value === null) {
       if (def.required) {
-        issues.push({ level: 'error', code: 'HOOK_PARAM_MISSING', message: `The recipe '${recipe.id}' is missing the required parameter '${name}'`, path });
+        issues.push(issue('error', 'HOOK_PARAM_MISSING', 'issue.HOOK_PARAM_MISSING.required', { recipe: recipe.id, name }, path));
       }
       continue;
     }
     if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' && v.trim() !== '')) {
-      issues.push({ level: 'error', code: 'HOOK_PARAM_TYPE', message: `'${name}' must be an array of non-empty strings`, path });
+      issues.push(issue('error', 'HOOK_PARAM_TYPE', 'issue.HOOK_PARAM_TYPE.notList', { name }, path));
       continue;
     }
     if (def.required && value.length === 0) {
-      issues.push({ level: 'error', code: 'HOOK_PARAM_MISSING', message: `'${name}' of the recipe '${recipe.id}' needs at least one item`, path });
+      issues.push(issue('error', 'HOOK_PARAM_MISSING', 'issue.HOOK_PARAM_MISSING.empty', { recipe: recipe.id, name }, path));
       continue;
     }
     if (def.maxItems !== undefined && value.length > def.maxItems) {
-      issues.push({ level: 'error', code: 'HOOK_PARAM_TYPE', message: `'${name}' allows at most ${def.maxItems} items (currently ${value.length})`, path });
+      issues.push(issue('error', 'HOOK_PARAM_TYPE', 'issue.HOOK_PARAM_TYPE.tooMany', { name, max: def.maxItems, count: value.length }, path));
       continue;
     }
     if (def.itemPattern !== undefined) {
       const re = new RegExp(def.itemPattern);
       value.forEach((item, i) => {
         if (!re.test(item)) {
-          issues.push({ level: 'error', code: 'HOOK_PARAM_PATTERN', message: `The item ${JSON.stringify(item)} in '${name}' has a disallowed format (rule: ${def.itemPattern})`, path: `${path}[${i}]` });
+          issues.push(issue('error', 'HOOK_PARAM_PATTERN', 'issue.HOOK_PARAM_PATTERN', { item: JSON.stringify(item), name, pattern: String(def.itemPattern) }, `${path}[${i}]`));
         }
       });
     }
@@ -158,7 +159,7 @@ export function validateHookParams(recipe, params) {
     if (choices !== undefined) {
       value.forEach((item, i) => {
         if (!choices.includes(item)) {
-          issues.push({ level: 'error', code: 'HOOK_PARAM_CHOICE', message: `The item ${JSON.stringify(item)} in '${name}' is not one of the allowed values: ${choices.join(', ')}`, path: `${path}[${i}]` });
+          issues.push(issue('error', 'HOOK_PARAM_CHOICE', 'issue.HOOK_PARAM_CHOICE', { item: JSON.stringify(item), name, choices: choices.join(', ') }, `${path}[${i}]`));
         }
       });
     }
@@ -178,9 +179,12 @@ export function hookScriptPath(recipeId) {
 /**
  * Plain-language description of a hook's scope, as the preview shows it (the hooks block and the change summary).
  * @param {string} scope `entry`, `role:<id>` or `project`
+ * @param {import('./types.mjs').Lang} [lang] the language of the words (default English)
  * @returns {string} e.g. `entry skill scope`, `reviewer scope`, `whole project`
  */
-export const scopeLabel = (scope) => (scope === 'entry' ? 'entry skill scope' : scope.startsWith('role:') ? `${scope.slice(5)} scope` : 'whole project');
+export const scopeLabel = (scope, lang = 'en') => (scope === 'entry'
+  ? t(lang, 'scope.entry')
+  : scope.startsWith('role:') ? t(lang, 'scope.role', { role: scope.slice(5) }) : t(lang, 'scope.project'));
 
 /**
  * Builds a hook group from a recipe and parameters. Throws if validation fails (so unvalidated values never get mixed into a command).

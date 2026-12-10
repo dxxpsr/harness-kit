@@ -1,6 +1,6 @@
 # Editing installed harnesses
 
-How `/harness-kit:edit` changes a harness that is already installed: what happens to each file, how files the user edited by hand keep their edits, what the backup holds and how to undo an edit, how a harness is removed, how installed harnesses are linked, and what each protection level does. Read this in Step 2 of `/harness-kit:edit`. The blueprint fields and every error code are in `blueprint-schema.md` (the `overrides` field and "Edit plans").
+How `/harness-kit:edit` changes a harness that is already installed: what happens to each file, how files the user edited by hand keep their edits, what the backup holds and how a change is undone (restore), how a harness is removed, how installed harnesses are linked, what each protection level does, and what the output looks like in Korean. Read this in Step 2 of `/harness-kit:edit`. The blueprint fields and every error code are in `blueprint-schema.md` (the `overrides` field and "Edit plans").
 
 ## How an edit works
 
@@ -21,14 +21,15 @@ How `/harness-kit:edit` changes a harness that is already installed: what happen
 | `links` | Its links: `{ "planFrom": "<planning harness>" }`, `{ "feeds": ["<execution harness>"] }`, or `null` |
 | `createdAt`, `updatedAt` | When it was installed, and when it was last changed |
 | `blueprint` | The recorded blueprint. Every edit draft starts from a copy of it |
-| `files[]` | One item per file the harness owns: `path`, `kind` (`agent`, `playbook`, `entry` or `conventions`), `state`, `currentSha256` and `custom` |
+| `files[]` | One item per file the harness owns: `path`, `kind` (`agent`, `playbook`, `entry` or `conventions`), `state`, `currentSha256`, `custom` and `renderChanged` |
 | `files[].state` | `unchanged`: as harness-kit wrote it. `edited`: changed by hand since harness-kit wrote it. `missing`: deleted |
 | `files[].currentSha256` | The hash of the file on disk now (`null` when it is missing). An override for the file uses it as `baseHash` |
 | `files[].custom` | `true` when an earlier override wrote the file: it holds the user's content plus harness-kit's, not the plain render |
+| `files[].renderChanged` | `true` when harness-kit was updated after it wrote the file and now renders the recorded blueprint differently: its generated text for the file changed. `false` otherwise, and for every file when the record cannot be rendered |
 
 Run `show` again when the files may have changed since you last ran it, for example after the user edited one.
 
-`kit.mjs show <name> --file <path>` prints only one agent or skill file of the harness, as plain text: the file as harness-kit renders it from the recorded blueprint (and, for a linked harness, the recorded blueprint of the harness it links to). For a file the user edited, that is what harness-kit wrote before, so it differs from the file on disk by exactly the user's changes. For a file an earlier override wrote, it is the render that override was made from. `kit.mjs render <drafts> --edit --file <path>`, with the drafts and `--remove` options of a plan, prints the same file as that plan renders it: what harness-kit would write now, never an override's content. Both are read-only; the next section uses them.
+`kit.mjs show <name> --file <path>` prints only one agent or skill file of the harness, as plain text: the file as harness-kit renders it from the recorded blueprint (and, for a linked harness, the recorded blueprint of the harness it links to). For a file the user edited, that is what harness-kit wrote before, so it differs from the file on disk by exactly the user's changes. For a file an earlier override wrote, it is the render that override was made from. For a file with `renderChanged: true`, it is the recorded blueprint rendered by the harness-kit installed now, not exactly what was written then; `show --file` then prints one warning line on stderr (`Warning: harness-kit was updated after <path> was written, ...`), which is not part of the file, and stdout is still exactly the file. `kit.mjs render <drafts> --edit --file <path>`, with the drafts and `--remove` options of a plan, prints the same file as that plan renders it: what harness-kit would write now, never an override's content. Both are read-only; the next section uses them.
 
 ## What happens to each file
 
@@ -63,6 +64,8 @@ A file the user changed by hand is never replaced from the blueprint. When a cha
 4. When one of the user's changes is on lines that also differ between before and new (the user reworded a workflow step that the change renumbers), the two cannot both be kept as they are: ask the user whether their version or the new one stays on those lines. The frontmatter `hooks` always stay as in the new version.
 5. Add the file to the draft's `overrides` list: `{ "path": "<the file's path>", "baseHash": "<the hash the conflict reason names>", "content": "<the full new content>" }`. The hash is the file's `currentSha256` in `show`. In the JSON string, escape every newline as `\n`, every `"` as `\"` and every backslash as `\\`.
 6. Run `plan --edit` again. The preview shows the file under `[Your edited files]` as `<path> (current ⇒ proposed)`, followed by every changed line: `- ` is a line of the current file, `+ ` a line of the proposed content, and `@@ line <n>` gives the line number in the current file where each block starts. The list is never shortened. Check that the changed lines are only the requested change.
+
+**After a harness-kit update.** When `show` reports the file with `renderChanged: true`, "before" is the recorded blueprint rendered by the current harness-kit, while the file on disk still holds the text the older harness-kit generated. The difference between before and now is then the user's changes plus harness-kit's own changes to its generated text, and the two cannot be told apart there. So for such a file only differences in the body text the blueprint wrote (the role's or the playbook's own text, outside the generated sections) count as the user's changes; the frontmatter and every generated section (`## Procedure` and the `(generated by harness-kit)` sections) come from the new version. Tell the user that a hand change in those parts of the file, if they made one, is not carried over; the backup keeps the file as it was. The same update also makes a plan touch the files whose render changed even when the requested change does not: an unedited one becomes `[update]` (harness-kit's own text is renewed), an edited one a `[conflict]` that needs an override.
 
 `show --file` and `render` stop with exit 1 and `FILE_NOT_RENDERED` for a path that is not an agent or skill file of the harness (or of the plan); the message lists the files it has. `show --file` stops with `RENDER_UNAVAILABLE` when an install record (of the harness, or of the harness it links to) was changed by hand so that it holds no valid blueprint: the earlier version cannot be rendered, and the record has to be restored first.
 
@@ -107,17 +110,38 @@ So both sides of a link that changes go into the same plan:
 
 - Before an edit replaces or deletes a file, `apply` copies it to a new folder, `.claude/harness-kit/backups/<time>/`, named after the apply time in UTC (for example `20261210-143015`; `-2`, `-3` are added when two edits share the same second). The `Backup:` line of the apply output names the folder. This includes the install records and `.claude/settings.json` when the edit changes them.
 - Each file is stored at its project path without the leading `.claude/`: `.claude/skills/blog/SKILL.md` is at `<backup>/skills/blog/SKILL.md`, `.claude/agents/blog-writer.md` at `<backup>/agents/blog-writer.md`, `.claude/harness-kit/blog.json` at `<backup>/harness-kit/blog.json`, and `.claude/settings.json` at `<backup>/settings.json`. Why: Claude Code also finds skills in a `.claude/skills/` folder nested deeper in the project, so a backup that kept that folder could show the old skills next to the live ones.
-- `<backup>/backup.json` lists what the edit did: `at` (the apply time), `layout` (the storage rule above), `replaced` and `deleted` (the project paths of the files whose previous version is in the folder), and `created` (the files the edit added; they have no previous version).
+- `<backup>/backup.json` lists what the edit did: `at` (the apply time), `layout` (the storage rule above), `replaced` and `deleted` (the project paths of the files whose previous version is in the folder), `created` (the files the edit added; they have no previous version) and `after` (the hash of every file the edit wrote, so a restore can tell whether a file changed since).
 - `.claude/harness-kit/backups/.gitignore` contains `*`, so git ignores every backup. harness-kit never deletes a backup; the user deletes old ones when they no longer need them.
 - When an apply fails, every change is rolled back and its backup folder is removed.
+- An install makes no backup: it only adds files, and only adds entries to `settings.json`. An install is undone by removing that harness.
 
-harness-kit has no restore command in this version. To undo an edit, the user (not you) does it by hand:
+## Undoing a change (restore)
+
+A restore puts back the files of one backup: every file that change replaced or deleted comes back as it was before it, and every file it created moves to a new backup. It works like any other change: `plan --restore <backup>` prints a preview and an approval code, and `apply --restore <backup> --approved <code>` writes exactly that. `<backup>` is the folder name, such as `20261210-143015`. A restore takes no draft, and its plan holds nothing else (no `--edit`, `--remove` or `--protection`).
+
+- **Choosing the backup**: no command lists the backups. `/harness-kit:edit` reads `.claude/harness-kit/backups/*/backup.json` (only those files) for the folder names, the `at` times and the lists, and picks the newest for "undo the last change". `-2`, `-3` mark a later change in the same second.
+- **The preview** starts with `Restore plan  (<backup>, made <at>)`, then one line on what a restore does, or `Nothing to restore: ...` when every file is already as it was. `[Restored content]` shows what each written file gets back: the changed lines of a file put back (`<path> (current ⇒ restored)`, `- ` now, `+ ` restored, `@@ line <n>`), every line of a file written back (`<path> (restored)`), and one line for each install record (records are long JSON and come back exactly as the backup holds them). `[Files]` lists `[update]` (put back), `[new]` (written back), `[delete]` (created by that change, moves to the backup), `[same]` (already as it was) and `[conflict]`. Then the backup line and the approval code.
+- **The result** lists the files under `Updated.` and `Deleted (moved to the backup):`, then `Restored from: <backup>/ ...` and the `Backup:` line of the restore's own backup.
+- **A restore is backed up too**: undoing the restore puts the change back. "Undo the last change" right after a restore therefore redoes what it undid.
+- **Order**: changes are undone one at a time, newest first. A file that changed after the change being undone, by a later change, an install or a hand edit, is a `[conflict]` with `RESTORE_CHANGED_SINCE:` (the code stays in English before the reason): restoring it would lose the newer content, so nothing is restored until the later changes are undone first, or the user restores that file by hand. A deleted file whose path holds a file again is the same kind of conflict. An install after the change usually rewrote `.claude/harness-kit/_project.json`, so that file conflicts: removing the installed harness first may give back the earlier record; otherwise the user restores that file by hand.
+- **What is checked**: a backup can be changed by hand, so a restore writes only the files harness-kit writes (agents, skills, hook scripts, install records, `.claude/settings.json`), and checks what it writes as a plan checks what it renders: agent and skill files go through the same validation (for example `HOOK_NOT_FROM_RECIPE`, `AGENT_NAME_MISMATCH` as errors), and a `settings.json` copy may add no hook but harness-kit's own `env-guard` hook. A restored hook script is shown in full but not compared with any recipe (a backup from an older harness-kit holds an older script), so the user should read it in `[Restored content]` before approving.
+
+Codes of a restore plan:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `RESTORE_CHANGED_SINCE` | A `[conflict]`: the file changed after that change (or a deleted path holds a file again) | Undo the later changes first, newest first, or the user restores that file by hand. Never force it |
+| `RESTORE_NOT_FOUND` | No backup folder has that name; the message lists the backups there are | Use a listed name |
+| `RESTORE_UNSUPPORTED` | The command cannot restore this backup: its `backup.json` is missing, unreadable or not as harness-kit writes it, it has no `after` (made before this version of harness-kit), it lists a file harness-kit does not write or one twice, or a copy is missing or not UTF-8 text | The user restores it by hand (below) |
+| `RESTORE_HOOK_NOT_ALLOWED` | The backup's copy of `.claude/settings.json` would add a hook that is not harness-kit's `env-guard` hook, or its hooks cannot be read | The user checks the copy the message names, and restores it by hand only if they trust that hook |
+
+Restoring by hand, for a backup the command refuses (the user does it, not you):
 
 1. For each path in `replaced` and `deleted`, copy the file from the backup folder back to that path: `<backup>/skills/blog/SKILL.md` back to `.claude/skills/blog/SKILL.md`.
 2. Delete each path in `created`.
 3. Run `/harness-kit:check` to confirm that the files and the records agree again.
 
-Undo all of the edit or none of it: the install records are in the backup too, and they must match the files. When the project was committed before the edit, version control does the same: restore the committed version of the changed and deleted files, and delete the created ones. Undo only the latest edit this way; to go back further, undo each later edit first, newest first.
+Undo all of the change or none of it: the install records are in the backup too, and they must match the files. When the project was committed before the change, version control does the same: restore the committed version of the changed and deleted files, and delete the created ones. To go back further than one change, undo each later change first, newest first.
 
 ## Changing the protection
 
@@ -133,7 +157,7 @@ The `.env` protection belongs to the project, not to a harness. It has two layer
 | `deny-only` | On | Off | Claude cannot read them with its tools or simple commands, but a script or a one-liner that mentions one runs without a question |
 | `off` | Off | Off | No protection: Claude can read `.env` files, and secret values can end up in the conversation |
 
-None of the levels stops a program that opens the file itself (an app loading `.env` with dotenv). Sandbox read blocking is an optional third layer that harness-kit never configures (`usage-guide.md`, "Project protection: scope and limits").
+None of the levels stops a program that opens the file itself (an app loading `.env` with dotenv). Claude Code's sandbox is an optional third layer that blocks those reads for every command Claude runs; harness-kit never configures it (`usage-guide.md`, "Optional layer 3: the sandbox").
 
 How a protection plan works:
 
@@ -153,3 +177,13 @@ How a protection plan works:
 - **`[Your edited files]`**: each override as a line diff (current ⇒ proposed), then each file kept as the user edited it.
 - **`[Files]`**: every file with its status (`new`, `same`, `update`, `skip`, `delete`, `conflict`) and, for a deletion, a kept file, a rewritten missing file or a conflict, the reason.
 - **`Backup: every replaced or deleted file is copied to .claude/harness-kit/backups/<apply time>/ first.`** when the apply replaces or deletes a file.
+- These titles and sentences are in Korean when the plan ran with `--lang ko` (see "Languages").
+
+## Languages
+
+Every `kit.mjs` command takes `--lang <en|ko>`; `/harness-kit:edit` adds `--lang ko` when the user writes in Korean, and English is the default.
+
+- **In Korean**: the preview headers and section titles, the change lines, the reasons under the files, the hook titles and descriptions, the protection and restore previews, the result sentences (`Updated.`, `Everything was rolled back.`, `Restored from:` and the others), the rollback warning line, the warning of `show --file`, and every error and warning message.
+- **The same in both**: issue codes (`[error] CODE (path): ...`, `APPROVAL_MISMATCH:`, `RESTORE_CHANGED_SINCE:`), the `[error]`, `[warning]` and `[conflict]` tags, the file statuses, paths, commands (also inside a Korean reason), the `Approval code:` line and the approval code itself, the diff lines (`@@ line <n>`, `- `, `+ `), the JSON of `status`, `scan`, `show`, `plan --json` and `validate --json` (its `message` stays English), and the file `show --file` and `render` print. A plan has the same approval code in both languages.
+- **Not affected**: the files harness-kit writes. Their text is in the blueprint's `language`, and the sections the renderer adds stay in English.
+- So `/harness-kit:edit` reacts to exit codes, codes and tags. Where it must recognize a sentence, it gives both forms; this file quotes the English ones.

@@ -14,7 +14,7 @@ Talk to the user in the language they use. Keep messages short and plain: the us
 These hold for the whole run. Do not break them even if the user asks; explain why instead.
 
 1. **Do not create, edit or delete any file**, with any tool, including Bash. This command only reports. If the user asks you to fix something, say that `/harness-kit:check` only reports, and tell them the exact change to make, or the `/harness-kit:edit` request that makes it (see "Fixes through `/harness-kit:edit`").
-2. **Run only the `validate` command of `kit.mjs`**, in the form given in Step 1. Never run `apply`, `plan` or any other `kit.mjs` command.
+2. **Run only the `validate` command of `kit.mjs`**, in the forms given in Step 1. Never run `apply`, `plan` or any other `kit.mjs` command.
 3. **Do not read `.env`-family files** (`.env`, `.env.*`, `.envrc`) with any tool, including Bash.
 4. Problems in the user's own files (files harness-kit did not install) are theirs to decide on. Explain them, but do not press for a fix.
 5. Do not commit anything.
@@ -30,11 +30,14 @@ Run `node --version` with the Bash tool.
 
 ### Step 1. Run the check
 
-Run exactly this command, in one Bash call:
+Run exactly one of these commands, in one Bash call: the second, with `--lang ko` at the end, when the user writes in Korean; the first for any other language (the same as `--lang en`).
 
 ```text
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" validate --project "<project-root>" --json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" validate --project "<project-root>" --json --lang ko
 ```
+
+The JSON is the same in both languages: `code` and `message` stay English. Explain them in the user's language yourself.
 
 - `<project-root>` is the absolute path of the directory Claude Code was started in (your primary working directory), even if the shell has moved elsewhere. Keep it in double quotes: paths may contain spaces.
 - Exit codes: `0` no errors (there may still be warnings); `1` errors were found; `2` a problem with the command itself (for example the project folder does not exist) or an unexpected error. On exit `2`, report the message as is and stop. Do not try other commands.

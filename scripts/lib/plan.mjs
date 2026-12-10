@@ -21,6 +21,7 @@ import {
 import { validateFiles } from './validate.mjs';
 import { mergeSettings, readEnvProtection, SettingsParseError } from './settings.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
+import { copyIssue, issue, issueAt, reasonOf, ref } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -40,7 +41,6 @@ const COMMANDS_DIR = '.claude/commands';
 const ENV_GUARD_SCRIPT = hookScriptPath('env-guard');
 /** @type {SettingsAdditions} What a plan without a blueprint adds to settings.json: nothing (a removal keeps the protection). */
 const NO_ADDITIONS = { denyRules: [], hooks: [] };
-const UNRECORDED_SCRIPT_REASON = 'This hook script already exists but was not installed by harness-kit. Move it away or remove it, then run plan again.';
 
 /**
  * The frontmatter `name` of a file, or null when it has none or cannot be parsed (malformed user files get their own warnings).
@@ -57,19 +57,17 @@ function frontmatterName(text) {
 }
 
 /**
- * Settings messages per cause. Why: "could not be parsed" is wrong advice for valid JSON that only cannot be rewritten
- * losslessly; that user has to add the entries by hand instead. Shared with protection plans.
+ * The SETTINGS_PARSE issue of a settings.json that cannot be changed, worded per cause. Why: "could not be parsed" is
+ * wrong advice for valid JSON that only cannot be rewritten losslessly; that user has to add the entries by hand
+ * instead. The cause itself (the error's own message) is part of the message, in the same language. Shared with
+ * protection plans.
  * @param {SettingsParseError} e
- * @returns {string}
+ * @returns {Issue}
  */
-export function settingsParseMessage(e) {
-  if (e.kind === 'syntax') {
-    return `.claude/settings.json could not be parsed (comments, a byte-order mark, or a syntax error), so it was left untouched. Fix it and run again. (${e.message})`;
-  }
-  if (e.kind === 'shape') {
-    return `.claude/settings.json is valid JSON but has an unexpected structure, so it was left untouched. Fix it and run again. (${e.message})`;
-  }
-  return `.claude/settings.json is valid JSON, but harness-kit cannot rewrite it without changing some of its values, so it was left untouched. ${e.message}`;
+export function settingsParseIssue(e) {
+  const detail = typeof e.key === 'string' ? ref(e.key, e.params) : e.message;
+  const key = e.kind === 'syntax' ? 'issue.SETTINGS_PARSE.syntax' : e.kind === 'shape' ? 'issue.SETTINGS_PARSE.shape' : 'issue.SETTINGS_PARSE.lossy';
+  return issueAt('error', 'SETTINGS_PARSE', PATHS.settings, key, { detail });
 }
 
 /**
@@ -159,10 +157,7 @@ export function computePlan(projectDir, bpInput, deps) {
     if (inputs.length === 0 && removeNames.length === 0) throw new Error('An edit plan needs a blueprint or a harness to remove (the CLI checks this first)');
   } else if (inputs.length === 0 || inputs.length > 2) {
     // Defensive: the CLI passes one or two files. Any other count cannot be one harness or a pair.
-    return blockedPlan([{
-      level: 'error', code: 'PAIR_INVALID',
-      message: `A plan takes one blueprint, or two that form a linked planning and execution pair (got ${inputs.length}).`,
-    }]);
+    return blockedPlan([issue('error', 'PAIR_INVALID', 'issue.PAIR_INVALID.count', { count: inputs.length })]);
   }
   // Several blueprints label their issue paths (a pair, or an edit of several harnesses); one keeps its paths.
   const pair = inputs.length >= 2;
@@ -217,10 +212,7 @@ export function computePlan(projectDir, bpInput, deps) {
     const missing = [];
     for (const ev of conventionsEvidence(bp.conventions)) {
       if (isProjectFile(projectDir, ev.file, io)) continue;
-      missing.push({
-        level: 'error', code: 'CONVENTIONS_EVIDENCE_MISSING', path: ev.path,
-        message: `The evidence file ${ev.file} does not exist in this project, so this rule cannot be grounded in the code. Fix the path or remove the rule.`,
-      });
+      missing.push(issueAt('error', 'CONVENTIONS_EVIDENCE_MISSING', ev.path, 'issue.CONVENTIONS_EVIDENCE_MISSING.plan', { file: ev.file }));
     }
     issues.push(...ofBlueprint(missing, i));
   });
@@ -258,7 +250,7 @@ export function computePlan(projectDir, bpInput, deps) {
   // and stays as it is; so does a protection the user set with `plan --protection`.
   const additions = bps.length > 0 && keptChoice === null ? renderSettingsAdditions(bps[0], recipes) : NO_ADDITIONS;
   // A broken record must not block unrelated installs; surface it as a warning instead.
-  for (const i of recs.issues) issues.push({ ...i, level: 'warning' });
+  for (const i of recs.issues) issues.push(copyIssue(i, { level: 'warning' }));
   // A corrupt project record cannot be merged; rebuilding it would lose the baseline hashes and protection state,
   // so its entry becomes a conflict instead of being overwritten.
   const projectRecordCorrupt = recs.issues.some((i) => i.path === PATHS.projectRecord);
@@ -298,7 +290,7 @@ export function computePlan(projectDir, bpInput, deps) {
     if (disk === null) { entries.push({ ...f, status: 'new' }); continue; }
     if (normalizeEol(disk) === normalizeEol(f.content)) { entries.push({ ...f, status: 'same' }); continue; }
     if (f.owner === 'harness') {
-      entries.push({ ...f, status: 'conflict', reason: 'This file already exists. Change the harness name or role id.' });
+      entries.push({ ...f, status: 'conflict', ...reasonOf('reason.exists') });
       continue;
     }
     // Shared project file: only overwrite when the user never edited it (disk hash equals the recorded baseline).
@@ -308,13 +300,10 @@ export function computePlan(projectDir, bpInput, deps) {
     } else if (!recorded && f.kind === 'hook-script' && f.path !== ENV_GUARD_SCRIPT) {
       // A harness hook script path holding a file harness-kit never installed: skipping it would make the new hooks run
       // that unknown file without the user ever seeing it in the preview, so the install stops until the user moves it.
-      entries.push({ ...f, status: 'conflict', reason: UNRECORDED_SCRIPT_REASON });
+      entries.push({ ...f, status: 'conflict', ...reasonOf('reason.unrecordedScript') });
     } else {
       entries.push({ ...f, status: 'skip' });
-      issues.push({
-        level: 'warning', code: 'BASELINE_MODIFIED_SKIPPED', path: f.path,
-        message: `${f.path} was edited after it was installed, so it was left as it is (the rest of the install continues).`,
-      });
+      issues.push(issueAt('warning', 'BASELINE_MODIFIED_SKIPPED', f.path, 'issue.BASELINE_MODIFIED_SKIPPED.install', { path: f.path }));
     }
   }
 
@@ -343,11 +332,11 @@ export function computePlan(projectDir, bpInput, deps) {
    * Why a harness record cannot be written: an install with the name of an installed harness, or (edit plans) a
    * harness whose record exists but cannot be read, so the plan cannot tell which of its files the user edited.
    * @param {string} recordPath
-   * @returns {string}
+   * @returns {ReturnType<typeof reasonOf>} the entry's reason fields
    */
-  const harnessRecordConflictReason = (recordPath) => (edit && recs.issues.some((i) => i.path === recordPath)
-    ? 'The install record of this harness could not be read (see the record warning), so it cannot be changed. Fix or restore the record, or update the plugin when it was written by a newer harness-kit, then run plan again.'
-    : 'A harness with the same name already exists.');
+  const harnessRecordConflictReason = (recordPath) => reasonOf(edit && recs.issues.some((i) => i.path === recordPath)
+    ? 'reason.harnessRecordUnreadable'
+    : 'reason.sameName');
 
   // 3b. Edit plans: the files an installed harness no longer renders, and every file of a removed harness, move to the
   // backup (decided before the project record and the name checks, which must not count them).
@@ -394,16 +383,11 @@ export function computePlan(projectDir, bpInput, deps) {
     if (which === 'project' && projectRecordCorrupt) {
       // A record from a newer harness-kit is fine; this plugin is too old for it, so the advice is to update the plugin.
       const tooNew = recs.issues.some((i) => i.path === PATHS.projectRecord && i.code === 'RECORD_TOO_NEW');
-      return {
-        ...f, status: 'conflict',
-        reason: tooNew
-          ? 'The project record (.claude/harness-kit/_project.json) was written by a newer harness-kit. Update the plugin before installing; do not change the record.'
-          : 'The project record (.claude/harness-kit/_project.json) could not be read. Fix or remove it before installing.',
-      };
+      return { ...f, status: 'conflict', ...reasonOf(tooNew ? 'reason.projectRecordTooNew' : 'reason.projectRecordUnreadable') };
     }
     if (disk === null) return { ...f, status: 'new' };
     if (normalizeEol(disk) === normalizeEol(f.content)) return { ...f, status: 'same' };
-    if (which === 'harness' && prev === undefined) return { ...f, status: 'conflict', reason: harnessRecordConflictReason(f.path) };
+    if (which === 'harness' && prev === undefined) return { ...f, status: 'conflict', ...harnessRecordConflictReason(f.path) };
     return { ...f, status: 'update' };
   };
   for (const recordFile of recordFiles) entries.push(recordEntryOf(recordFile));
@@ -411,25 +395,22 @@ export function computePlan(projectDir, bpInput, deps) {
   entries.push(recordEntryOf(projectRecordEntry));
 
   // How the messages below refer to a harness: a single plan keeps its wording, a pair names the harness.
-  const harnessRef = (/** @type {Blueprint} */ bp) => (pair ? `the '${bp.name}' harness` : 'this harness');
+  const harnessRef = (/** @type {Blueprint} */ bp) => (pair ? ref('phrase.namedHarness', { name: bp.name }) : ref('phrase.thisHarness'));
 
   // 4. A personal skill with the entry's name takes precedence over the project one, so the entry would never run.
   for (const bp of bps) {
     const personalEntry = path.join(deps.homeDir, '.claude', 'skills', bp.name, 'SKILL.md');
     if (readTextOrNull(personalEntry, io) !== null) {
-      issues.push({
-        level: 'error', code: 'ENTRY_SHADOWED', path: personalEntry,
-        message: `A personal skill named '${bp.name}' already exists (${personalEntry}) and would shadow ${harnessRef(bp)}. Change the harness name.`,
-      });
+      issues.push(issueAt('error', 'ENTRY_SHADOWED', personalEntry, 'issue.ENTRY_SHADOWED', { name: bp.name, path: personalEntry, harness: harnessRef(bp) }));
     }
   }
 
   // 4b. Names must be free, not only paths. A skill replaces a command (.claude/commands/<name>.md) of the same name, and
   // Claude Code finds agents and skills by their frontmatter `name`, so a file under a different file name still collides.
-  /** @type {Array<{ dir: string, display: (rel: string) => string, where: string }>} */
+  /** @type {Array<{ dir: string, display: (rel: string) => string, where: import('./messages.mjs').MessageRef }>} */
   const commandDirs = [
-    { dir: path.join(projectDir, COMMANDS_DIR), display: (rel) => `${COMMANDS_DIR}/${rel}`, where: 'project' },
-    { dir: path.join(deps.homeDir, COMMANDS_DIR), display: (rel) => path.join(deps.homeDir, COMMANDS_DIR, rel), where: 'personal' },
+    { dir: path.join(projectDir, COMMANDS_DIR), display: (rel) => `${COMMANDS_DIR}/${rel}`, where: ref('phrase.projectCommand') },
+    { dir: path.join(deps.homeDir, COMMANDS_DIR), display: (rel) => path.join(deps.homeDir, COMMANDS_DIR, rel), where: ref('phrase.personalCommand') },
   ];
   const diskAgentPaths = listAgentPaths(projectDir, io);
   const diskSkillPaths = listSkillPaths(projectDir, io);
@@ -447,30 +428,27 @@ export function computePlan(projectDir, bpInput, deps) {
     const conventionsName = bp.conventions ? conventionsNameOf(bp.name) : null;
     const generatedSkillNames = new Set([bp.name, ...[...agentNames].map(playbookNameOf), ...(conventionsName ? [conventionsName] : [])]);
     // Only agent and playbook names change with the role id; the entry and the conventions skill take the harness name.
-    const renameHint = (/** @type {string} */ name) => (name === bp.name || name === conventionsName ? 'the harness name' : 'the harness name or the role id');
+    const renameHint = (/** @type {string} */ name) => (name === bp.name || name === conventionsName
+      ? ref('phrase.changeHarnessName') : ref('phrase.changeHarnessOrRole'));
     for (const { dir, display, where } of commandDirs) {
       for (const rel of listCommandFiles(dir, io)) {
         const name = commandNameOf(rel);
         if (!generatedSkillNames.has(name)) continue;
-        issues.push({
-          level: 'error', code: 'NAME_COLLISION', path: display(rel),
-          message: `The ${where} command ${display(rel)} defines /${name}, and ${harnessRef(bp)} would install a skill with the same name, which replaces that command. Change ${renameHint(name)}.`,
-        });
+        issues.push(issueAt('error', 'NAME_COLLISION', display(rel), 'issue.NAME_COLLISION.command', {
+          where, path: display(rel), name, harness: harnessRef(bp), rename: renameHint(name),
+        }));
       }
     }
-    /** @type {Array<[string[], Set<string>, string]>} */
-    const nameScans = [[diskAgentPaths, agentNames, 'agent'], [diskSkillPaths, generatedSkillNames, 'skill']];
-    for (const [paths, names, kind] of nameScans) {
+    /** @type {Array<[string[], Set<string>, string]>} the files, the names they may not have, the message key */
+    const nameScans = [[diskAgentPaths, agentNames, 'issue.NAME_COLLISION.agentFile'], [diskSkillPaths, generatedSkillNames, 'issue.NAME_COLLISION.skillFile']];
+    for (const [paths, names, key] of nameScans) {
       for (const rel of paths) {
         if (renderedPaths.has(rel)) continue; // same path: already decided above (same / conflict)
         if (ownedByEdited(rel) || deletedPaths.has(rel)) continue;
         const text = readDisk(rel);
         const name = text === null ? null : frontmatterName(text);
         if (name === null || !names.has(name)) continue;
-        issues.push({
-          level: 'error', code: 'NAME_COLLISION', path: rel,
-          message: `The ${kind} file ${rel} is already named '${name}', the same name as ${kind === 'agent' ? 'an' : 'a'} ${kind} ${harnessRef(bp)} would install. Change ${renameHint(name)}.`,
-        });
+        issues.push(issueAt('error', 'NAME_COLLISION', rel, key, { path: rel, name, harness: harnessRef(bp), rename: renameHint(name) }));
       }
     }
   }
@@ -510,7 +488,7 @@ export function computePlan(projectDir, bpInput, deps) {
       if (merged.changed) settings = { path: PATHS.settings, before: settingsBefore, after: merged.text, added: merged.added };
     } catch (e) {
       if (!(e instanceof SettingsParseError)) throw e;
-      issues.push({ level: 'error', code: 'SETTINGS_PARSE', path: PATHS.settings, message: settingsParseMessage(e) });
+      issues.push(settingsParseIssue(e));
     }
   }
   // Lets the preview say "already installed" instead of "off" when this blueprint does not ask for protection.

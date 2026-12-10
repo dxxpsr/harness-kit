@@ -18,7 +18,8 @@ import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { readRecords, toFileRecord } from './records.mjs';
 import { editSettings, readEnvProtection, SettingsParseError } from './settings.mjs';
 import { defaultIo, hashContent, normalizeEol, readTextOrNull } from './fsutil.mjs';
-import { planDigest, settingsParseMessage } from './plan.mjs';
+import { planDigest, settingsParseIssue } from './plan.mjs';
+import { copyIssue, issueAt, reasonOf } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -35,8 +36,6 @@ const ENV_GUARD_SCRIPT = hookScriptPath('env-guard');
 const EXCEPTION_RULE = /^Read\(!\*\*\/(.+)\)$/;
 // The option a protection plan takes its exceptions from; the issue path of an exception that fails the rule.
 const EXCEPTION_OPTION = '--env-exception';
-
-const SCRIPT_DELETE_REASON = 'The protection no longer has the Bash check, so its script moves to the backup.';
 
 /**
  * The exception names in deny rules, in order: each `Read(!**\/<name>)` rule whose name passes the exception rule.
@@ -88,19 +87,15 @@ export function protectionEntries(level, exceptions, envGuard) {
 const hookRef = (event, matcher) => `hooks.${event}${matcher ? ` (${matcher})` : ''}`;
 
 /** @param {string} rule @returns {Issue} */
-const ruleNotFound = (rule) => ({
-  level: 'warning', code: 'PROTECTION_ENTRY_NOT_FOUND', path: PATHS.settings,
-  message: `harness-kit added the deny rule "${rule}", but permissions.deny of .claude/settings.json no longer holds it as written, so it was left alone. If you changed it by hand, your version stays; remove it yourself if you no longer want it.`,
-});
+const ruleNotFound = (rule) => issueAt('warning', 'PROTECTION_ENTRY_NOT_FOUND', PATHS.settings, 'issue.PROTECTION_ENTRY_NOT_FOUND.rule', { rule });
 
 /** @param {string} event @param {string | null | undefined} matcher @returns {Issue} */
-const hookNotFound = (event, matcher) => ({
-  level: 'warning', code: 'PROTECTION_ENTRY_NOT_FOUND', path: PATHS.settings,
-  message: `harness-kit added the Bash check (the env-guard hook in ${hookRef(event, matcher)}), but .claude/settings.json no longer holds it as written, so it was left alone. If you changed it by hand, your version stays; remove it yourself if you no longer want it.`,
+const hookNotFound = (event, matcher) => issueAt('warning', 'PROTECTION_ENTRY_NOT_FOUND', PATHS.settings, 'issue.PROTECTION_ENTRY_NOT_FOUND.hook', {
+  hook: hookRef(event, matcher),
 });
 
-/** @param {string} message @returns {Issue} */
-const scriptKept = (message) => ({ level: 'warning', code: 'HOOK_SCRIPT_KEPT', path: ENV_GUARD_SCRIPT, message });
+/** @param {string} key the message key; its text names the script as `{path}` @returns {Issue} */
+const scriptKept = (key) => issueAt('warning', 'HOOK_SCRIPT_KEPT', ENV_GUARD_SCRIPT, key, { path: ENV_GUARD_SCRIPT });
 
 /**
  * Whether a hook in settings.json text still runs the env-guard script. Text that cannot be read counts as yes, so the
@@ -153,7 +148,7 @@ export function computeProtectionPlan(projectDir, request, deps) {
   // A broken harness record does not matter here; a broken project record (or a records folder that cannot be read)
   // does: without it the plan cannot know what harness-kit installed, so it stops before touching anything.
   const blocking = (/** @type {Issue} */ i) => i.path === PATHS.projectRecord || i.path === PATHS.kit;
-  const recordIssues = recs.issues.map((i) => (blocking(i) ? i : { ...i, level: /** @type {const} */ ('warning') }));
+  const recordIssues = recs.issues.map((i) => (blocking(i) ? i : copyIssue(i, { level: 'warning' })));
   const blocked = (/** @type {Issue[]} */ list) => /** @type {PlanResult} */ ({ ok: false, entries: [], settings: null, issues: list, digest: '', protectionInstalled: false });
   if (recordIssues.some(isError)) return blocked(recordIssues);
 
@@ -200,7 +195,7 @@ export function computeProtectionPlan(projectDir, request, deps) {
   } catch (e) {
     if (!(e instanceof SettingsParseError)) throw e;
     settingsFailed = true;
-    issues.push({ level: 'error', code: 'SETTINGS_PARSE', path: PATHS.settings, message: settingsParseMessage(e) });
+    issues.push(settingsParseIssue(e));
   }
 
   // 2. The env-guard script. `scriptRecord`: its entry in the new project record (undefined keeps the old one, null drops it).
@@ -226,10 +221,7 @@ export function computeProtectionPlan(projectDir, request, deps) {
     } else {
       // Changed by hand (or never written by harness-kit): never overwritten, as in an install.
       entries.push({ ...f, status: 'skip' });
-      issues.push({
-        level: 'warning', code: 'BASELINE_MODIFIED_SKIPPED', path: ENV_GUARD_SCRIPT,
-        message: `${ENV_GUARD_SCRIPT} was edited after it was installed, so it was left as it is (the rest of the change continues).`,
-      });
+      issues.push(issueAt('warning', 'BASELINE_MODIFIED_SKIPPED', ENV_GUARD_SCRIPT, 'issue.BASELINE_MODIFIED_SKIPPED.change', { path: ENV_GUARD_SCRIPT }));
     }
   } else if (recordedScript !== undefined && !settingsFailed) {
     // A script the record does not list is not harness-kit's file, so it is left alone (no entry). Nor is it decided
@@ -237,13 +229,15 @@ export function computeProtectionPlan(projectDir, request, deps) {
     if (scriptDisk === null) {
       scriptRecord = null;
     } else if (settingsRunEnvGuard(settingsAfter)) {
-      issues.push(scriptKept(`A hook in .claude/settings.json still runs ${ENV_GUARD_SCRIPT} (one harness-kit did not record, or one you changed), so the script was kept. Remove that hook first if you no longer want the Bash check, then run plan again.`));
+      issues.push(scriptKept('issue.HOOK_SCRIPT_KEPT.stillRun'));
     } else if (hashContent(scriptDisk) === recordedScript.sha256) {
       const diskSha256 = hashContent(scriptDisk);
-      entries.push({ path: ENV_GUARD_SCRIPT, kind: 'hook-script', owner: 'project', content: '', status: 'delete', diskSha256, reason: SCRIPT_DELETE_REASON });
+      entries.push({
+        path: ENV_GUARD_SCRIPT, kind: 'hook-script', owner: 'project', content: '', status: 'delete', diskSha256, ...reasonOf('reason.protectionScriptDelete'),
+      });
       scriptRecord = null;
     } else {
-      issues.push(scriptKept(`The protection no longer has the Bash check, but ${ENV_GUARD_SCRIPT} is not what harness-kit installed (it was changed by hand), so it was kept. Delete it yourself if nothing else needs it.`));
+      issues.push(scriptKept('issue.HOOK_SCRIPT_KEPT.protectionEdited'));
     }
   }
 

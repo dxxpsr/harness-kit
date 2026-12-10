@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { agentNameOf, conventionsNameOf, outputDirOf, playbookNameOf } from './blueprint.mjs';
 import { PATHS } from './constants.mjs';
+import { copyIssue, issue, kindRef, ref } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
@@ -32,13 +33,21 @@ export function pairLabelOf(bp, index) {
 
 /**
  * The issue with its path prefixed by a pair label. A path-less issue gets the label alone as its path.
- * @param {Issue} issue
+ * @param {Issue} source
  * @param {string} label
  * @returns {Issue}
  */
-export function withPairLabel(issue, label) {
-  return { ...issue, path: issue.path === undefined ? label : `${label} ${issue.path}` };
+export function withPairLabel(source, label) {
+  return copyIssue(source, { path: source.path === undefined ? label : `${label} ${source.path}` });
 }
+
+/**
+ * A harness kind with its English article (`an execution`, `a planning`) as a placeholder value of an issue message.
+ * Why a phrase: the article belongs to English only, so the other languages give the kind word alone.
+ * @param {string} kind
+ * @returns {import('./messages.mjs').MessageRef | string}
+ */
+export const aKindRef = (kind) => (kind === 'execution' ? ref('phrase.anExecution') : kind === 'planning' ? ref('phrase.aPlanning') : `a ${kind}`);
 
 /**
  * Every harness a validated blueprint links to, with the field path of the link.
@@ -123,14 +132,12 @@ function generatedNamesOf(bp) {
 export function checkPlanBlueprints(bps) {
   /** @type {Issue[]} */
   const issues = [];
-  /** @type {(code: string, message: string, path?: string) => void} */
-  const err = (code, message, path) => {
-    issues.push(path === undefined ? { level: 'error', code, message } : { level: 'error', code, message, path });
-  };
+  /** @type {(code: string, key: string, params: import('./messages.mjs').MessageParams, path?: string) => void} */
+  const err = (code, key, params, path) => { issues.push(issue('error', code, key, params, path)); };
 
   if (bps.length === 1) {
     for (const { path, target } of linkTargetsOf(bps[0])) {
-      err('LINK_TARGET_NOT_IN_PLAN', `'${path}' links to '${target}', but links can only point to the other harness of the same install. Install the pair together with two blueprint files (one planning, one execution), or remove the link.`, path);
+      err('LINK_TARGET_NOT_IN_PLAN', 'issue.LINK_TARGET_NOT_IN_PLAN.single', { path, target }, path);
     }
     return issues;
   }
@@ -142,32 +149,32 @@ export function checkPlanBlueprints(bps) {
   for (const [self, other] of [[a, b], [b, a]]) {
     for (const { path, target } of linkTargetsOf(self)) {
       if (target === other.name) continue;
-      err('LINK_TARGET_NOT_IN_PLAN', `'${path}' of '${self.name}' links to '${target}', but links can only point to the other harness of the same install, '${other.name}'. Name '${other.name}' there, or remove the link.`, at(self, path));
+      err('LINK_TARGET_NOT_IN_PLAN', 'issue.LINK_TARGET_NOT_IN_PLAN.pair', { path, name: self.name, target, other: other.name }, at(self, path));
     }
   }
 
   const sameName = a.name === b.name;
   if (sameName) {
-    err('PAIR_INVALID', `Both blueprints are named '${a.name}'. The two harnesses of a pair need different names, such as '<domain>-plan' for the planning harness and '<domain>' for the execution harness.`);
+    err('PAIR_INVALID', 'issue.PAIR_INVALID.sameName', { name: a.name });
   }
 
   const planning = bps.find((bp) => bp.kind === 'planning');
   const execution = bps.find((bp) => bp.kind === 'execution');
   if (planning === undefined || execution === undefined) {
-    err('PAIR_INVALID', `Two blueprints are installed together only as a linked pair of one planning and one execution blueprint, but '${a.name}' and '${b.name}' are both ${a.kind} blueprints. Install them one at a time, or make one of them the other kind.`);
+    err('PAIR_INVALID', 'issue.PAIR_INVALID.sameKind', { a: a.name, b: b.name, kind: kindRef(a.kind) });
   } else if (!sameName) {
     // Both sides must name each other. A planFrom that names another harness was reported above.
     if (!(planning.links?.feeds ?? []).includes(execution.name)) {
-      err('PAIR_INVALID', `'${planning.name}' and '${execution.name}' are installed together as a linked pair, so the planning blueprint must name the execution harness: add "${execution.name}" to links.feeds of '${planning.name}'.`, at(planning, 'links.feeds'));
+      err('PAIR_INVALID', 'issue.PAIR_INVALID.feeds', { planning: planning.name, execution: execution.name }, at(planning, 'links.feeds'));
     }
     if (typeof execution.links?.planFrom !== 'string') {
-      err('PAIR_INVALID', `'${planning.name}' and '${execution.name}' are installed together as a linked pair, so the execution blueprint must name the planning harness: set links.planFrom of '${execution.name}' to "${planning.name}".`, at(execution, 'links.planFrom'));
+      err('PAIR_INVALID', 'issue.PAIR_INVALID.planFrom', { planning: planning.name, execution: execution.name }, at(execution, 'links.planFrom'));
     }
   }
 
   // The .env protection belongs to the whole project, so the two blueprints must ask for the same one.
   if (!isDeepStrictEqual(a.projectBaseline, b.projectBaseline)) {
-    err('PAIR_INVALID', `'${a.name}' and '${b.name}' have different projectBaseline values. The .env protection is shared by the whole project, so give both blueprints the same projectBaseline.`);
+    err('PAIR_INVALID', 'issue.PAIR_INVALID.baseline', { a: a.name, b: b.name });
   }
 
   // Each harness writes its own topic folders, so neither output folder may be the other or lie inside it.
@@ -175,7 +182,7 @@ export function checkPlanBlueprints(bps) {
   const dirB = outputDirOf(b);
   if (foldersOverlap(dirA, dirB)) {
     const field = (/** @type {Blueprint} */ bp) => (bp.kind === 'planning' ? 'outputsDir' : 'workDir');
-    err('PAIR_INVALID', `The output folders of the pair overlap: '${dirA}' (${field(a)} of '${a.name}') and '${dirB}' (${field(b)} of '${b.name}'). Give each harness its own folder, neither inside the other, such as docs/<planning name> and work/<execution name>.`);
+    err('PAIR_INVALID', 'issue.PAIR_INVALID.folders', { dirA, fieldA: field(a), a: a.name, dirB, fieldB: field(b), b: b.name });
   }
 
   // Names the two harnesses would both install. Skipped for equal harness names: that is already PAIR_INVALID, and
@@ -204,11 +211,11 @@ export function checkGeneratedNameClashes(a, b) {
     if (roleB === undefined) continue;
     // The playbook name comes from the agent name, so it clashes too: one issue covers both.
     clashedPlaybooks.add(playbookNameOf(agent));
-    issues.push({ level: 'error', code: 'NAME_COLLISION', message: `Both harnesses of this pair would install an agent named '${agent}' (role '${roleA}' of '${a.name}' and role '${roleB}' of '${b.name}'). Change one of the role ids or a harness name.`, path: `${PATHS.agents}/${agent}.md` });
+    issues.push(issue('error', 'NAME_COLLISION', 'issue.NAME_COLLISION.pairAgent', { agent, roleA, a: a.name, roleB, b: b.name }, `${PATHS.agents}/${agent}.md`));
   }
   for (const skill of na.skills) {
     if (!nb.skills.has(skill) || clashedPlaybooks.has(skill)) continue;
-    issues.push({ level: 'error', code: 'NAME_COLLISION', message: `Both harnesses of this pair would install a skill named '${skill}'. Change a harness name or a role id.`, path: `${PATHS.skills}/${skill}/SKILL.md` });
+    issues.push(issue('error', 'NAME_COLLISION', 'issue.NAME_COLLISION.pairSkill', { skill }, `${PATHS.skills}/${skill}/SKILL.md`));
   }
   return issues;
 }

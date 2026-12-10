@@ -10,6 +10,7 @@ import { recordedProtection } from './protection.mjs';
 import { recordLinksOf } from './links.mjs';
 import { readEnvProtection } from './settings.mjs';
 import { detectTooling } from './tooling.mjs';
+import { issueAt } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -124,7 +125,7 @@ function describeFile(projectDir, rel, owned, issues, io) {
   if (own?.harness) entry.harness = own.harness;
   const text = readTextOrNull(path.join(projectDir, rel), io);
   if (text === null) {
-    issues.push({ level: 'warning', code: 'STATUS_UNREADABLE', path: rel, message: `The file could not be read: ${rel}` });
+    issues.push(issueAt('warning', 'STATUS_UNREADABLE', rel, 'issue.STATUS_UNREADABLE', { path: rel }));
     return entry;
   }
   try {
@@ -132,7 +133,7 @@ function describeFile(projectDir, rel, owned, issues, io) {
     if (typeof name === 'string' && name !== '') entry.name = name;
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
-    issues.push({ level: 'warning', code: 'STATUS_FRONTMATTER', path: rel, message: `The frontmatter could not be parsed (${reason}): ${rel}` });
+    issues.push(issueAt('warning', 'STATUS_FRONTMATTER', rel, 'issue.STATUS_FRONTMATTER', { error: reason, path: rel }));
   }
   return entry;
 }
@@ -201,10 +202,7 @@ function recordList(harness, blueprint, key, field, issues) {
   const value = isObject(blueprint) ? blueprint[key] : undefined;
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
-    issues.push({
-      level: 'warning', code: 'STATUS_RECORD_SHAPE', path: `${PATHS.kit}/${harness}.json`,
-      message: `The install record of '${harness}' has a blueprint.${key} that is not a list, so it was ignored.`,
-    });
+    issues.push(issueAt('warning', 'STATUS_RECORD_SHAPE', `${PATHS.kit}/${harness}.json`, 'issue.STATUS_RECORD_SHAPE', { name: harness, key }));
     return [];
   }
   return value.map((item) => (isObject(item) ? item[field] : undefined)).filter((v) => typeof v === 'string');

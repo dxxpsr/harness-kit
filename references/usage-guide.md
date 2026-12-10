@@ -1,6 +1,6 @@
 # Usage guide (after install)
 
-What to tell the user after `apply` prints `Installed.`. Read this in Step 9 of `/harness-kit:new`; Step 9 of `/harness-kit:edit` uses parts of it. Write the message in the user's language, in plain words, and keep it short: the user wants to try the team. Use the facts in this file; do not promise anything beyond them.
+What to tell the user after `apply` installed the harness (exit 0, `Installed.`). Read this in Step 9 of `/harness-kit:new`; Step 9 of `/harness-kit:edit` uses parts of it. Write the message in the user's language, in plain words, and keep it short: the user wants to try the team. Use the facts in this file; do not promise anything beyond them.
 
 ## Message template
 
@@ -16,11 +16,11 @@ Fill in each part for the installed harness. Leave out a part only when it does 
    - each `protect-paths`: "Before the <role> writes or edits <paths>, Claude Code asks you first."
    - project protection (whether installed now or already there): "Claude cannot read `.env`, `.env.*` or `.envrc` files anywhere in this project (`.env.example` stays readable). Simple commands that read one of those files, such as `cat .env`, are blocked outright. For other Bash commands that mention one, such as a `node -e` one-liner or a script, Claude Code asks you before running it."
 4. **Code conventions** (only when the harness has them): one or two sentences from "Code conventions" below: the <roles> follow the rules found in the code, kept in `.claude/skills/<name>-conventions/SKILL.md`; `CLAUDE.md` wins where they differ; a wrong rule can be edited or deleted in that file.
-5. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences.
+5. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences, the last one naming the optional sandbox ("Optional layer 3: the sandbox") as the way to block secret reads by every command too.
 6. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below. When a role has `WebSearch` or `WebFetch`, add one sentence from "Roles that use the web" below.
 7. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
-8. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text.
-9. **Checking and changing later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing. To change the team later (add or remove a role or a hook, link a planning team, remove the team, or adjust the `.env` protection), use `/harness-kit:edit`."
+8. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text. When the harness or the project protection has command hooks, add one sentence from "Teammates without Node.js" below: teammates need Node.js 18.3 or later for those hooks to run.
+9. **Checking and changing later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing. To change the team later (add or remove a role or a hook, link a planning team, remove the team, or adjust the `.env` protection), use `/harness-kit:edit`. It can also undo a change it made: ask it to 'undo the last change'."
 10. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
 
 ## Example (feature harness, English)
@@ -52,7 +52,7 @@ every hook, including the .env check (the .env read block stays).
 Commit .claude/agents, .claude/skills, .claude/hooks/harness-kit, .claude/settings.json and
 .claude/harness-kit/*.json so teammates can use /feature without harness-kit (the record includes your
 original request text). If something seems off later, /harness-kit:check explains what it finds;
-to change the team later, use /harness-kit:edit.
+to change the team later, or undo such a change, use /harness-kit:edit.
 If /feature does not show up, run /reload-skills.
 ```
 
@@ -63,7 +63,31 @@ If /feature does not show up, run /reload-skills.
 - **What it blocks** (layer 1, `permissions.deny` in `.claude/settings.json`): Claude's Read, Edit and Write tools on `.env`, `.env.*` and `.envrc` in every folder, file search on a best-effort basis, and simple Bash reads such as `cat .env`. This takes effect immediately, with or without folder trust. `.env.example` stays readable.
 - **What it asks about** (layer 2, the `env-guard` hook): a Bash command that mentions a secret env file and is not already blocked by layer 1, for example a `node -e` one-liner or a script. Claude Code asks the user before running it, including in bypass mode. Simple commands such as `cat .env` never reach this question: the layer 1 deny rules refuse them first.
 - **What it cannot block**: a program or script that opens the file itself. If Claude runs an app that loads `.env` (for example with dotenv) or a script that reads the file inside, the file is read. That is normal app behavior and not a target: the goal is to keep secret values out of the conversation with Claude.
-- **Stronger, optional layer 3**: Claude Code's sandbox can block file reads for every command it runs (the `sandbox.filesystem.denyRead` setting; see https://code.claude.com/docs/en/sandboxing). It changes how all commands run and is not available on native Windows, so harness-kit does not turn it on. Mention it as an option; do not configure it.
+- **Stronger, optional layer 3**: Claude Code's sandbox blocks those reads for every command Claude runs, scripts and one-liners included. harness-kit does not turn it on; see "Optional layer 3: the sandbox" below. Mention it as an option; never configure it.
+
+### Optional layer 3: the sandbox
+
+Claude Code's sandbox runs every shell command Claude runs, and every program such a command starts, inside a boundary the operating system enforces. harness-kit never turns it on and never writes its settings: it changes how every command runs, so it is the user's decision. Use these facts (from Claude Code's sandboxing documentation, https://code.claude.com/docs/en/sandboxing) when the user asks, or in one sentence among the protection limits:
+
+- **What it adds**: while the sandbox is on, Claude Code adds the `Read(...)` deny rules of the settings files to the sandbox's read-deny list (`sandbox.filesystem.denyRead`). The layer 1 rules for `.env`, `.env.*` and `.envrc` then hold for every command Claude runs, including scripts, `node -e` one-liners and the programs they start: the reads layer 1 cannot see and layer 2 only asks about are refused. On Linux and WSL2 the docs do not say how the `Read(**/.env)` patterns map onto the sandbox, and a sandbox path that starts with `**` may cover nothing there, so on those systems suggest listing the files in `sandbox.filesystem.denyRead` as well (`"./**/.env"`, `"./**/.env.*"`, `"./**/.envrc"` in the project's settings).
+- **Turning it on, by hand**: run `/sandbox` in Claude Code and choose a mode; it saves `sandbox.enabled` to `.claude/settings.local.json` (this project, only this user). For every project of this user, add this to `~/.claude/settings.json`:
+
+  ```json
+  {
+    "sandbox": {
+      "enabled": true
+    }
+  }
+  ```
+
+  On Linux and WSL2 the sandbox needs the `bubblewrap` and `socat` packages; `/sandbox` shows what is missing. Recommend a personal file: `sandbox.enabled` in the committed `.claude/settings.json` turns the sandbox on for every teammate.
+- **Other files, or protection off**: paths listed in `sandbox.filesystem.denyRead` are blocked for commands as well. They are written differently from permission rules: `~/` is the home folder, `/` the filesystem root, and `./` the project root in the project's `.claude/settings.json` (but `~/.claude` in `~/.claude/settings.json`). `**` works anywhere on macOS, and on Linux and WSL2 only after the first folder of the full path, so `"./**/.env"` in the project's settings covers every `.env` in the project. Point to the docs' "Sandbox path prefixes" before the user writes one.
+- **Limits**:
+  - Not on native Windows: commands run there without the sandbox (WSL2 works).
+  - It changes how every command runs: commands may write only inside the project and a temp folder, reach the network only through a proxy that checks each domain (in the default permission modes Claude Code asks before a new one), and cannot read common credential folders such as `~/.ssh`. Some tools fail inside it (`docker`, `watchman`, plain `ssh`, most database clients). The project's own commands that Claude runs, such as tests or a dev server, cannot read `.env` either; the user runs those themselves, or lists them in `sandbox.excludedCommands`, which runs them outside the sandbox with full access.
+  - It covers shell commands only: Claude's Read tool stays under layer 1, and hooks (`env-guard` included) and MCP servers run outside it.
+  - When the sandbox cannot start, commands run without it unless `sandbox.failIfUnavailable` is `true`. When a command fails inside it, Claude may ask to run it again outside it: that retry is not sandboxed, so the user declines it for a command that touches a secret file, or turns the retry off with `sandbox.allowUnsandboxedCommands: false`.
+  - The docs do not say whether layer 1's exception rule (`Read(!**/.env.example)`) carries over, so a sandboxed command may be refused `.env.example` as well.
 
 ### When hooks run
 
@@ -72,7 +96,15 @@ The two kinds of hooks behave differently. Do not merge them into one rule.
 - **Hooks in agent files (`output-check`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`)**: they run only after the user has accepted Claude Code's folder-trust dialog for this project in an interactive session. Until then they are skipped silently, so the check seems to do nothing. This also applies to `claude -p` and Agent SDK runs: they show no dialog, so agent-file hooks run there only if the folder was already trusted interactively (measured: a `-p` run in an untrusted folder skipped them). If the user never accepted the dialog, they should start Claude Code interactively in this folder once and accept it.
 - **Hooks in `.claude/settings.json` (`env-guard`)**: Claude Code's documentation says non-interactive runs (`claude -p`, the Agent SDK) run project hooks without a trust dialog, so `env-guard` is active in those runs too. Point this out if the user runs Claude Code from scripts or CI.
 - The `.env` deny rules work regardless of trust.
-- The command hooks (`env-guard`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`) need Node.js on the machine that runs them. Without Node, each hook reports an error but does not block work, so it checks nothing; the deny rules still apply.
+- The command hooks (`env-guard`, `bash-confirm`, `auto-format`, `lint-feedback`, `protect-paths`) need Node.js on the machine that runs them; see "Teammates without Node.js" below.
+
+### Teammates without Node.js
+
+The generated harness needs no Node.js to run: its agents, skills and entry command work without it, and teammates do not need harness-kit. Only the command hooks run a Node script. On a machine without Node.js:
+
+- **Still works**: layer 1, the `.env` deny rules (they are settings, not a program), and every `output-check` (a prompt hook: Claude Code itself checks the checklist).
+- **Does nothing**: `env-guard` (layer 2) and the recipe hooks `bash-confirm`, `protect-paths`, `auto-format` and `lint-feedback`. Each fails to start; Claude Code treats that as a non-blocking error, shows a notice that the hook failed, and goes on. So Bash commands that mention a `.env` file, dangerous commands and edits to protected paths run without the question, and written files are not formatted or linted.
+- **What to do**: install Node.js 18.3 or later (https://nodejs.org, a version manager such as nvm, fnm or volta, or the system's package manager), then start Claude Code again. A teammate who cannot install it can turn hooks off knowingly with `"disableAllHooks": true` in their `.claude/settings.local.json`: that stops the failure notices but also turns off `output-check` and every other hook; the `.env` deny rules keep working.
 
 ### When a hook asks
 
@@ -135,9 +167,15 @@ If the project runs a lint or format check over the whole folder (for example `e
 - `/harness-kit:edit` changes an installed harness: it adds, changes or removes roles, playbooks and hooks, changes the interview, the entry command or the output folder, analyzes the code again for new code conventions, links or unlinks installed harnesses (or adds a planning or execution team linked to one), and removes a harness. It also changes the `.env` protection layer by layer: `full`, `deny-only` (no Bash check) or `off`.
 - Every change shows a preview first and changes nothing until the user approves it, like the install.
 - Files the user edited by hand keep their edits: a change that does not touch them leaves them alone, and one that does carries the user's changes over, shown line by line in the preview.
-- Before a file is replaced or deleted, it is copied to `.claude/harness-kit/backups/<time>/`, with a `backup.json` that lists what changed. Git ignores the backups, and harness-kit never deletes them. There is no restore command yet: the user copies the files back by hand, or uses version control.
+- Before a file is replaced or deleted, it is copied to `.claude/harness-kit/backups/<time>/`, with a `backup.json` that lists what changed. Git ignores the backups, and harness-kit never deletes them.
+- `/harness-kit:edit` also undoes a change from its backup ("undo the last change"): a preview shows what comes back, nothing changes until the user approves it, and the undo is backed up too. A file that changed after that change blocks it, so changes are undone newest first. An install makes no backup; it is undone by removing the harness.
 - Running `/harness-kit:new` again with the same name stops with a conflict; a new harness needs a new name.
 - `/harness-kit:check` explains any problem it finds in the installed files, with how to fix it, and changes nothing.
+
+### Languages
+
+- harness-kit's own output follows the language the user writes in. In Korean, `/harness-kit:new` and `/harness-kit:edit` show the preview, the results, the warnings and the errors in Korean (they run `kit.mjs` with `--lang ko`); codes, file paths, commands and the approval code stay as they are. Any other language gets English.
+- The harness's own files are written in the request language (the blueprint `language`: Korean or English). The sections harness-kit generates in them stay in English, and so do the four headings of `handoff.md`.
 
 ### If the entry command does not appear
 

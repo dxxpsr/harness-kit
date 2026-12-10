@@ -8,6 +8,7 @@ import path from 'node:path';
 import { PATHS } from './constants.mjs';
 import { defaultIo, hashContent, resolveInProject } from './fsutil.mjs';
 import { validateProject } from './validate.mjs';
+import { hasMessage, issue, issueAt } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -16,7 +17,9 @@ import { validateProject } from './validate.mjs';
 
 // Write order. Why: scripts and the skills agents load (playbooks, conventions) come first and records/settings last,
 // so a half-finished install never has a record, agent or hook registration that points at a file not written yet.
-const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'agent', 'entry', 'record'];
+// `settings` is the kind of settings.json as an entry of a restore plan (other plans change it through `plan.settings`,
+// which is written after every entry): last here too, for the same reason.
+const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'agent', 'entry', 'record', 'settings'];
 // Delete order (edit plans), after every write: the reverse of the write order, so an entry or agent goes before the
 // skills and scripts it points at, and an interrupted apply never leaves a file pointing at one already removed.
 const DELETE_ORDER = [...KIND_ORDER].reverse();
@@ -25,7 +28,7 @@ const PRUNE_ROOTS = [PATHS.skills, PATHS.agents, PATHS.hookScripts];
 // Where an edit keeps the files it replaces or deletes. Backups are never recorded and never deleted by harness-kit;
 // the folder excludes itself from version control with its own .gitignore, so the project's .gitignore is not touched.
 export const BACKUPS_DIR = `${PATHS.kit}/backups`;
-const BACKUP_MANIFEST = 'backup.json';
+export const BACKUP_MANIFEST = 'backup.json';
 const BACKUP_GITIGNORE = '*\n';
 
 /**
@@ -41,11 +44,25 @@ const BACKUP_GITIGNORE = '*\n';
 
 /**
  * @param {string} code
- * @param {string} message
- * @param {string} [p]
+ * @param {string} key the message key (scripts/lib/messages.mjs)
+ * @param {import('./messages.mjs').MessageParams} [params]
+ * @param {string} [p] the path, left out when empty
  * @returns {Issue}
  */
-const err = (code, message, p) => ({ level: 'error', code, message, ...(p ? { path: p } : {}) });
+const err = (code, key, params, p) => issue('error', code, key, params, p || undefined);
+
+/**
+ * The PLAN_CONFLICT issue of a conflict entry of a refused plan: its reason, in the language of the output. An entry
+ * computePlan made always has the reason's key; a reason without one (a plan made by other code) is passed on as it
+ * is, in English, and an entry without a reason says only that the file exists.
+ * @param {import('./types.mjs').PlanEntry} e
+ * @returns {Issue}
+ */
+function conflictIssue(e) {
+  if (typeof e.reasonKey === 'string' && hasMessage(e.reasonKey)) return err('PLAN_CONFLICT', e.reasonKey, e.reasonParams, e.path);
+  if (e.reason !== undefined) return { level: 'error', code: 'PLAN_CONFLICT', message: e.reason, path: e.path };
+  return err('PLAN_CONFLICT', 'issue.PLAN_CONFLICT', undefined, e.path);
+}
 
 /** @param {unknown} e @returns {string} */
 const msgOf = (e) => (e instanceof Error ? e.message : String(e));
@@ -102,14 +119,14 @@ function rollback(attempted, createdDirs, io) {
       } else if (t.original === null) io.rmSync(t.abs, { force: true });
       else io.writeFileSync(t.abs, t.original);
     } catch (e) {
-      problems.push(err('APPLY_ROLLBACK_FAILED', `Could not restore ${t.rel}: ${msgOf(e)}`, t.rel));
+      problems.push(err('APPLY_ROLLBACK_FAILED', 'issue.APPLY_ROLLBACK_FAILED.restore', { path: t.rel, error: msgOf(e) }, t.rel));
     }
   }
   for (const dir of [...createdDirs].sort((a, b) => b.length - a.length)) {
     try {
       if (io.existsSync(dir) && io.readdirSync(dir).length === 0) io.rmdirSync(dir);
     } catch (e) {
-      problems.push(err('APPLY_ROLLBACK_FAILED', `Could not remove the directory ${path.basename(dir)}: ${msgOf(e)}`));
+      problems.push(err('APPLY_ROLLBACK_FAILED', 'issue.APPLY_ROLLBACK_FAILED.dir', { dir: path.basename(dir), error: msgOf(e) }));
     }
   }
   return problems;
@@ -152,7 +169,8 @@ function draftAbsOrNull(projectDir, draftPath) {
  * An edit plan (`plan.edit`) also deletes its `delete` entries (after every write, in DELETE_ORDER; a folder under
  * .claude/skills, .claude/agents or .claude/hooks/harness-kit left empty goes too), and before any write copies every
  * file it replaces or deletes to `.claude/harness-kit/backups/<stamp>/<path without .claude/>` with a `backup.json` manifest
- * (`{ at, replaced, deleted, created }`, project-relative paths) and, when missing, the folder's `.gitignore` (`*`).
+ * (`{ at, layout, replaced, deleted, created, after }`, project-relative paths; `after` maps every file it writes to the
+ * hash of what it writes) and, when missing, the folder's `.gitignore` (`*`).
  * An `update` or `delete` entry with `diskSha256` is applied only while the file still has that hash.
  * @param {string} projectDir
  * @param {PlanResult} plan
@@ -175,9 +193,9 @@ export function applyPlan(projectDir, plan, opts = {}) {
     /** @type {Issue[]} */
     const reasons = [
       ...plan.issues.filter((i) => i.level === 'error'),
-      ...plan.entries.filter((e) => e.status === 'conflict').map((e) => err('PLAN_CONFLICT', e.reason ?? 'This file already exists.', e.path)),
+      ...plan.entries.filter((e) => e.status === 'conflict').map(conflictIssue),
     ];
-    return { ok: false, written: [], rolledBack: false, issues: [err('APPLY_PLAN_NOT_OK', 'The plan has errors or conflicts, so nothing was written.'), ...reasons], ...editFields([], null) };
+    return { ok: false, written: [], rolledBack: false, issues: [err('APPLY_PLAN_NOT_OK', 'issue.APPLY_PLAN_NOT_OK'), ...reasons], ...editFields([], null) };
   }
 
   // 1. Build the target list (fixed order) and snapshot originals. Path escapes fail here, before any write.
@@ -201,7 +219,7 @@ export function applyPlan(projectDir, plan, opts = {}) {
       if (e.diskSha256 !== undefined && (original === null || hashContent(original.toString('utf8')) !== e.diskSha256)) {
         return {
           ok: false, written: [], rolledBack: false, ...editFields([], null),
-          issues: [err('APPLY_DISK_CHANGED', `${e.path} changed after the plan was made, so nothing was written. Run plan again and review the new preview.`, e.path)],
+          issues: [err('APPLY_DISK_CHANGED', 'issue.APPLY_DISK_CHANGED', { path: e.path }, e.path)],
         };
       }
       if (e.status === 'delete') {
@@ -217,7 +235,7 @@ export function applyPlan(projectDir, plan, opts = {}) {
       targets.push({ rel: plan.settings.path, abs, content: plan.settings.after, original: snapshotOf(abs, io) });
     }
   } catch (e) {
-    return { ok: false, written: [], rolledBack: false, issues: [err('APPLY_WRITE_FAILED', `Could not read an existing file, so nothing was written: ${msgOf(e)}`)], ...editFields([], null) };
+    return { ok: false, written: [], rolledBack: false, issues: [err('APPLY_WRITE_FAILED', 'issue.APPLY_WRITE_FAILED.read', { error: msgOf(e) })], ...editFields([], null) };
   }
 
   // Baseline of path-less errors that already exist. Why: an error without a path cannot be tied to a file, so it counts
@@ -274,8 +292,8 @@ export function applyPlan(projectDir, plan, opts = {}) {
   } catch (e) {
     const problems = rollback(attempted, createdDirs, io);
     // Only claim a complete undo when the rollback itself had no problems.
-    const outcome = problems.length === 0 ? 'all changes were undone' : 'some changes could not be undone (see APPLY_ROLLBACK_FAILED)';
-    return { ok: false, written: [], rolledBack: true, issues: [err('APPLY_WRITE_FAILED', `Writing failed and ${outcome}: ${msgOf(e)}`), ...problems], ...editFields([], null) };
+    const key = problems.length === 0 ? 'issue.APPLY_WRITE_FAILED.undone' : 'issue.APPLY_WRITE_FAILED.notUndone';
+    return { ok: false, written: [], rolledBack: true, issues: [err('APPLY_WRITE_FAILED', key, { error: msgOf(e) }), ...problems], ...editFields([], null) };
   }
 
   // 3. Post-install validation. Only errors about what we wrote (or this harness's own files) count; the user's other
@@ -290,12 +308,12 @@ export function applyPlan(projectDir, plan, opts = {}) {
       return relatedPaths.has(i.path);
     });
   } catch (e) {
-    related = [err('APPLY_VALIDATION_FAILED', `Validation after installing failed: ${msgOf(e)}`)];
+    related = [err('APPLY_VALIDATION_FAILED', 'issue.APPLY_VALIDATION_FAILED.error', { error: msgOf(e) })];
   }
   if (related.length > 0) {
     const problems = rollback(attempted, createdDirs, io);
-    const outcome = problems.length === 0 ? 'so all changes were undone' : 'and some changes could not be undone (see APPLY_ROLLBACK_FAILED)';
-    return { ok: false, written: [], rolledBack: true, issues: [err('APPLY_VALIDATION_FAILED', `The installed files failed validation, ${outcome}.`), ...related, ...problems], ...editFields([], null) };
+    const key = problems.length === 0 ? 'issue.APPLY_VALIDATION_FAILED.undone' : 'issue.APPLY_VALIDATION_FAILED.notUndone';
+    return { ok: false, written: [], rolledBack: true, issues: [err('APPLY_VALIDATION_FAILED', key), ...related, ...problems], ...editFields([], null) };
   }
 
   // 4. Success: consume each draft, only if it is inside the drafts folder. A failure here is a warning, not a failed
@@ -306,10 +324,10 @@ export function applyPlan(projectDir, plan, opts = {}) {
     if (typeof draftPath !== 'string' || draftPath === '') continue;
     const abs = draftAbsOrNull(projectDir, draftPath);
     if (abs === null) {
-      issues.push({ level: 'warning', code: 'APPLY_DRAFT_KEPT', path: draftPath, message: 'The draft is outside .claude/harness-kit/drafts/, so it was not deleted.' });
+      issues.push(issueAt('warning', 'APPLY_DRAFT_KEPT', draftPath, 'issue.APPLY_DRAFT_KEPT.outside'));
     } else {
       try { io.rmSync(abs, { force: true }); } catch (e) {
-        issues.push({ level: 'warning', code: 'APPLY_DRAFT_KEPT', path: draftPath, message: `The draft could not be deleted: ${msgOf(e)}` });
+        issues.push(issueAt('warning', 'APPLY_DRAFT_KEPT', draftPath, 'issue.APPLY_DRAFT_KEPT.failed', { error: msgOf(e) }));
       }
     }
   }
@@ -334,6 +352,9 @@ export function backupPathOf(rel) {
  * Copies the files an edit replaces or deletes to a new backup folder, `<BACKUPS_DIR>/<stamp>` (`-2`, `-3`, ... when
  * taken), at their paths without the leading `.claude/` (backupPathOf), and writes its `backup.json` and, when missing, the `.gitignore` of the
  * backups folder. Every file goes through `writeLogged`, so a rollback removes all of it again.
+ * `after` in backup.json maps each file this apply writes (replaced or created, records and settings.json included) to
+ * the hash (hashContent) of what it writes. Why: a restore (restore.mjs) puts the backup back only over files that are
+ * still exactly what this apply left; a file that changed since holds a newer change the restore would lose.
  * @param {string} projectDir
  * @param {Target[]} replaced targets that exist on disk now
  * @param {Array<{ rel: string, original: Buffer }>} removals
@@ -362,6 +383,7 @@ function writeBackup(projectDir, replaced, removals, created, now, io, writeLogg
     replaced: replaced.map((t) => t.rel),
     deleted: removals.map((r) => r.rel),
     created: created.map((t) => t.rel),
+    after: Object.fromEntries([...replaced, ...created].map((t) => [t.rel, hashContent(t.content)])),
   };
   const manifestRel = `${dir}/${BACKUP_MANIFEST}`;
   writeLogged(manifestRel, resolveInProject(projectDir, manifestRel), `${JSON.stringify(manifest, null, 2)}\n`, null);

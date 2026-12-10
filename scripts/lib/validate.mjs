@@ -12,7 +12,8 @@ import { agentNameOf, conventionsEvidence, playbookNameOf } from './blueprint.mj
 import { defaultIo, hashContent, isProjectFile, listAgentPaths, listSkillPaths, readTextOrNull } from './fsutil.mjs';
 import { harnessRecordPath, readRecords, ownedPaths } from './records.mjs';
 import { hookScriptPath } from './recipes.mjs';
-import { recordLinksOf } from './links.mjs';
+import { aKindRef, recordLinksOf } from './links.mjs';
+import { issueAt, kindRef } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -63,10 +64,11 @@ function toList(v) {
  * @param {'error' | 'warning'} level
  * @param {string} code
  * @param {string} p
- * @param {string} message
+ * @param {string} key the message key (scripts/lib/messages.mjs)
+ * @param {import('./messages.mjs').MessageParams} [params]
  */
-function add(issues, level, code, p, message) {
-  issues.push({ level, code, path: p, message });
+function add(issues, level, code, p, key, params) {
+  issues.push(issueAt(level, code, p, key, params));
 }
 
 /**
@@ -181,30 +183,30 @@ function checkHooks(hooks, filePath, ctx, issues, source) {
   const kitOnly = source === 'settings';
   /** @param {unknown} v */
   const mentionsKit = (v) => { try { return (JSON.stringify(v) ?? '').includes(KIT_HOOK_MARKER); } catch { return false; } };
-  /** @param {string} msg @param {unknown} v */
-  const bad = (msg, v) => {
-    if (!kitOnly || mentionsKit(v)) add(issues, 'error', 'HOOK_BAD_STRUCTURE', filePath, `The hooks structure is invalid: ${msg}`);
+  /** @param {string} key @param {import('./messages.mjs').MessageParams | undefined} params @param {unknown} v */
+  const bad = (key, params, v) => {
+    if (!kitOnly || mentionsKit(v)) add(issues, 'error', 'HOOK_BAD_STRUCTURE', filePath, key, params);
   };
-  if (!isObject(hooks)) { bad('hooks must be an object of the form {event: [group]}.', hooks); return; }
+  if (!isObject(hooks)) { bad('issue.HOOK_BAD_STRUCTURE.notObject', undefined, hooks); return; }
   for (const [event, groups] of Object.entries(hooks)) {
     /** @type {Record<string, unknown>[]} */
     const handlers = [];
     let flawed = false;
     if (!Array.isArray(groups)) {
       flawed = true;
-      bad(`The value of ${event} must be a list of groups.`, groups);
+      bad('issue.HOOK_BAD_STRUCTURE.eventNotList', { event }, groups);
     } else {
       for (const g of groups) {
-        if (!isObject(g)) { flawed = true; bad(`A group of ${event} must be an object.`, g); continue; }
+        if (!isObject(g)) { flawed = true; bad('issue.HOOK_BAD_STRUCTURE.groupNotObject', { event }, g); continue; }
         if (Array.isArray(g.hooks)) {
           for (const h of g.hooks) {
             if (isObject(h)) handlers.push(h);
-            else { flawed = true; bad(`A handler of ${event} must be an object.`, h); }
+            else { flawed = true; bad('issue.HOOK_BAD_STRUCTURE.handlerNotObject', { event }, h); }
           }
         } else {
           // When a handler sits directly in the group: report a structure error but keep applying the content rules too.
           flawed = true;
-          bad(`A group of ${event} must have a hooks list (a handler placed directly in the group is not applied).`, g);
+          bad('issue.HOOK_BAD_STRUCTURE.noHooksList', { event }, g);
           if (!kitOnly || isKitHandler(g)) handlers.push(g);
         }
       }
@@ -212,17 +214,17 @@ function checkHooks(hooks, filePath, ctx, issues, source) {
     const targets = kitOnly ? handlers.filter(isKitHandler) : handlers;
     const relevant = !kitOnly || targets.length > 0 || (flawed && mentionsKit(groups));
     if (relevant && !HOOK_EVENTS.includes(event)) {
-      add(issues, 'error', 'HOOK_UNKNOWN_EVENT', filePath, `Unknown hook event: ${event}`);
+      add(issues, 'error', 'HOOK_UNKNOWN_EVENT', filePath, 'issue.HOOK_UNKNOWN_EVENT', { event });
     }
     for (const h of targets) {
       if (typeof h.type !== 'string' || !GENERATED_HOOK_TYPES.includes(h.type)) {
-        add(issues, 'error', 'HOOK_BAD_TYPE', filePath, `Disallowed hook type (${event}): ${String(h.type)}. Allowed: ${GENERATED_HOOK_TYPES.join(', ')}`);
+        add(issues, 'error', 'HOOK_BAD_TYPE', filePath, 'issue.HOOK_BAD_TYPE', { event, type: String(h.type), allowed: GENERATED_HOOK_TYPES.join(', ') });
         continue;
       }
       if (Array.isArray(h.args)) {
         for (const a of h.args) {
           if (typeof a === 'string' && UNBRACED_VAR.test(a)) {
-            add(issues, 'error', 'HOOK_UNBRACED_VAR', filePath, `$CLAUDE_PROJECT_DIR in args is not substituted. It must be written as \${CLAUDE_PROJECT_DIR}: ${a}`);
+            add(issues, 'error', 'HOOK_UNBRACED_VAR', filePath, 'issue.HOOK_UNBRACED_VAR', { braced: PROJECT_DIR_PLACEHOLDER, arg: a });
           }
         }
       }
@@ -230,18 +232,18 @@ function checkHooks(hooks, filePath, ctx, issues, source) {
         for (const m of s.matchAll(PROJECT_DIR_PATH)) {
           const rel = m[1];
           if (!ctx.fileExists(rel)) {
-            add(issues, 'error', 'HOOK_SCRIPT_MISSING', filePath, `The file the hook points to does not exist (${event}): ${rel}`);
+            add(issues, 'error', 'HOOK_SCRIPT_MISSING', filePath, 'issue.HOOK_SCRIPT_MISSING', { event, path: rel });
           }
           if (h.type === 'command' && !isUnderHooksDir(rel)) {
-            add(issues, 'error', 'HOOK_SCRIPT_OUTSIDE', filePath, `The hook (${event}) runs a script outside .claude/hooks/, where harness-kit installs its hook scripts: ${rel}`);
+            add(issues, 'error', 'HOOK_SCRIPT_OUTSIDE', filePath, 'issue.HOOK_SCRIPT_OUTSIDE', { event, path: rel });
           }
         }
       }
       if (source === 'agent' && 'once' in h) {
-        add(issues, 'warning', 'HOOK_ONCE_IN_AGENT', filePath, `The hook (${event}) sets once, which works only in skill frontmatter. Agent frontmatter ignores it, so this hook runs every time.`);
+        add(issues, 'warning', 'HOOK_ONCE_IN_AGENT', filePath, 'issue.HOOK_ONCE_IN_AGENT', { event });
       }
       if (ctx.recipes && !isFromRecipe(h, ctx.recipes)) {
-        add(issues, ctx.onDisk ? 'warning' : 'error', 'HOOK_NOT_FROM_RECIPE', filePath, `The hook (${event}) does not match any harness-kit recipe, so harness-kit has not vetted it: ${describeHandler(h)}`);
+        add(issues, ctx.onDisk ? 'warning' : 'error', 'HOOK_NOT_FROM_RECIPE', filePath, 'issue.HOOK_NOT_FROM_RECIPE', { event, handler: describeHandler(h) });
       }
     }
   }
@@ -259,7 +261,7 @@ function checkHooks(hooks, filePath, ctx, issues, source) {
 function checkUnknownKeys(data, known, kind, p, issues) {
   for (const key of Object.keys(data)) {
     if (!known.includes(key)) {
-      add(issues, 'warning', 'FM_UNKNOWN_KEY', p, `'${key}' is not a documented ${kind} frontmatter field, so Claude Code may ignore it. Check the spelling or remove it.`);
+      add(issues, 'warning', 'FM_UNKNOWN_KEY', p, kind === 'agent' ? 'issue.FM_UNKNOWN_KEY.agent' : 'issue.FM_UNKNOWN_KEY.skill', { key });
     }
   }
 }
@@ -280,40 +282,43 @@ function validateOne(file, ctx, issues) {
   try {
     parsed = parseFrontmatter(file.content);
   } catch (e) {
-    const line = e && typeof e === 'object' && 'line' in e ? ` (line ${String(/** @type {{ line: unknown }} */ (e).line)})` : '';
-    const msg = e instanceof Error ? e.message : String(e);
-    add(issues, fmLevel, 'FM_PARSE', p, `The frontmatter could not be parsed${line}: ${msg}`);
+    const error = e instanceof Error ? e.message : String(e);
+    if (e && typeof e === 'object' && 'line' in e) {
+      add(issues, fmLevel, 'FM_PARSE', p, 'issue.FM_PARSE.line', { line: String(/** @type {{ line: unknown }} */ (e).line), error });
+    } else {
+      add(issues, fmLevel, 'FM_PARSE', p, 'issue.FM_PARSE.noLine', { error });
+    }
     return;
   }
   if (!parsed.hasFrontmatter) {
-    add(issues, fmLevel, 'FM_MISSING', p, 'The frontmatter (the header enclosed in ---) is missing.');
+    add(issues, fmLevel, 'FM_MISSING', p, 'issue.FM_MISSING');
     return;
   }
   const { data, body } = parsed;
 
   if (agentMatch) {
     const fileName = agentMatch[1];
-    if (!isNonEmptyString(data.name)) add(issues, fmLevel, 'AGENT_NAME_MISSING', p, 'The agent name is missing.');
-    if (!isNonEmptyString(data.description)) add(issues, fmLevel, 'AGENT_DESCRIPTION_MISSING', p, 'The agent description is missing.');
+    if (!isNonEmptyString(data.name)) add(issues, fmLevel, 'AGENT_NAME_MISSING', p, 'issue.AGENT_NAME_MISSING');
+    if (!isNonEmptyString(data.description)) add(issues, fmLevel, 'AGENT_DESCRIPTION_MISSING', p, 'issue.AGENT_DESCRIPTION_MISSING');
     if (!file.owned) return;
 
     if (isNonEmptyString(data.name)) {
       const name = /** @type {string} */ (data.name);
-      if (!NAME_PATTERN.test(name)) add(issues, 'error', 'AGENT_NAME_INVALID', p, `An agent name must be lowercase letters, digits, and hyphens: ${name}`);
-      if (name !== fileName) add(issues, 'error', 'AGENT_NAME_MISMATCH', p, `The agent name (${name}) differs from the file name (${fileName}).`);
+      if (!NAME_PATTERN.test(name)) add(issues, 'error', 'AGENT_NAME_INVALID', p, 'issue.AGENT_NAME_INVALID', { name });
+      if (name !== fileName) add(issues, 'error', 'AGENT_NAME_MISMATCH', p, 'issue.AGENT_NAME_MISMATCH', { name, file: fileName });
     }
     for (const key of FORBIDDEN_AGENT_KEYS) {
-      if (key in data) add(issues, 'error', 'AGENT_FORBIDDEN_KEY', p, `Disallowed key: ${key}`);
+      if (key in data) add(issues, 'error', 'AGENT_FORBIDDEN_KEY', p, 'issue.AGENT_FORBIDDEN_KEY', { key });
     }
     checkUnknownKeys(data, AGENT_FRONTMATTER_KEYS, 'agent', p, issues);
     for (const s of toList(data.skills)) {
-      if (!ctx.skillNames.has(s)) add(issues, 'error', 'AGENT_SKILL_MISSING', p, `The skill listed in skills does not exist: ${s}`);
+      if (!ctx.skillNames.has(s)) add(issues, 'error', 'AGENT_SKILL_MISSING', p, 'issue.AGENT_SKILL_MISSING', { skill: s });
     }
     for (const tool of toList(data.tools)) {
       const base = tool.replace(/\(.*$/, '').trim();
-      if (base === 'Bash') add(issues, 'warning', 'AGENT_TOOL_BASH', p, 'tools includes Bash, so shell commands can be run. Review it in the preview.');
+      if (base === 'Bash') add(issues, 'warning', 'AGENT_TOOL_BASH', p, 'issue.AGENT_TOOL_BASH');
       if (!KNOWN_TOOLS.includes(base) && !base.startsWith('mcp__')) {
-        add(issues, 'warning', 'AGENT_TOOL_UNKNOWN', p, `Unknown tool name: ${tool}`);
+        add(issues, 'warning', 'AGENT_TOOL_UNKNOWN', p, 'issue.AGENT_TOOL_UNKNOWN', { tool });
       }
     }
     checkHooks(data.hooks, p, ctx, issues, 'agent');
@@ -322,22 +327,22 @@ function validateOne(file, ctx, issues) {
 
   // Skill
   const dirName = /** @type {RegExpExecArray} */ (skillMatch)[1];
-  if (!isNonEmptyString(data.description)) add(issues, fmLevel, 'SKILL_DESCRIPTION_MISSING', p, 'The skill description is missing.');
+  if (!isNonEmptyString(data.description)) add(issues, fmLevel, 'SKILL_DESCRIPTION_MISSING', p, 'issue.SKILL_DESCRIPTION_MISSING');
   // Claude Code truncates description and when_to_use together, so both count toward the one limit.
-  const listingLength = [data.description, data.when_to_use].reduce((n, v) => n + (typeof v === 'string' ? v.length : 0), 0);
+  const listingLength = [data.description, data.when_to_use].reduce((/** @type {number} */ n, v) => n + (typeof v === 'string' ? v.length : 0), 0);
   if (listingLength > SKILL_DESCRIPTION_MAX) {
-    add(issues, 'warning', 'SKILL_DESCRIPTION_TOO_LONG', p, `The skill description and when_to_use together are ${listingLength} characters. Claude Code truncates the two together at ${SKILL_DESCRIPTION_MAX} characters.`);
+    add(issues, 'warning', 'SKILL_DESCRIPTION_TOO_LONG', p, 'issue.SKILL_DESCRIPTION_TOO_LONG', { length: listingLength, max: SKILL_DESCRIPTION_MAX });
   }
   const bodyLines = body.split('\n').length;
   if (bodyLines > SKILL_BODY_WARN_LINES) {
-    add(issues, 'warning', 'SKILL_BODY_TOO_LONG', p, `The skill body is ${bodyLines} lines, over the recommended limit (${SKILL_BODY_WARN_LINES} lines).`);
+    add(issues, 'warning', 'SKILL_BODY_TOO_LONG', p, 'issue.SKILL_BODY_TOO_LONG', { lines: bodyLines, max: SKILL_BODY_WARN_LINES });
   }
   if (!file.owned) return;
   if (isNonEmptyString(data.name) && data.name !== dirName) {
-    add(issues, 'error', 'SKILL_NAME_MISMATCH', p, `The skill name (${String(data.name)}) differs from the directory name (${dirName}).`);
+    add(issues, 'error', 'SKILL_NAME_MISMATCH', p, 'issue.SKILL_NAME_MISMATCH', { name: String(data.name), dir: dirName });
   }
   if (HIDDEN_SKILL_SUFFIXES.some((suffix) => dirName.endsWith(suffix)) && data['user-invocable'] !== false) {
-    add(issues, 'warning', 'SKILL_NOT_HIDDEN', p, `The skill ${dirName} is meant for the harness agents only, but it does not set user-invocable: false, so it shows up as a slash command.`);
+    add(issues, 'warning', 'SKILL_NOT_HIDDEN', p, 'issue.SKILL_NOT_HIDDEN', { name: dirName });
   }
   checkUnknownKeys(data, SKILL_FRONTMATTER_KEYS, 'skill', p, issues);
   checkHooks(data.hooks, p, ctx, issues, 'skill');
@@ -356,7 +361,7 @@ export function validateFiles(files, ctx) {
     try {
       validateOne(f, ctx, issues);
     } catch (e) {
-      add(issues, f.owned ? 'error' : 'warning', 'VALIDATE_INTERNAL', f.path, `An unexpected error occurred during validation: ${e instanceof Error ? e.message : String(e)}`);
+      add(issues, f.owned ? 'error' : 'warning', 'VALIDATE_INTERNAL', f.path, 'issue.VALIDATE_INTERNAL', { error: e instanceof Error ? e.message : String(e) });
     }
   }
   return issues;
@@ -398,11 +403,13 @@ function checkRecordLinks(harnesses, recordIssues) {
       const other = harnesses.get(t.target);
       if (other === undefined) {
         if (unreadable.has(harnessRecordPath(t.target))) continue;
-        add(issues, 'error', 'LINK_TARGET_MISSING', recordPath, `The harness '${name}' is linked to the ${t.kind} harness '${t.target}' (${t.field}), but '${t.target}' is not installed in this project, so the handoff instructions of '${name}' point at /${t.target}, which does not exist.`);
+        add(issues, 'error', 'LINK_TARGET_MISSING', recordPath, 'issue.LINK_TARGET_MISSING', { name, kind: kindRef(t.kind), target: t.target, field: t.field });
       } else if (other.kind !== t.kind) {
-        add(issues, 'warning', 'LINK_ONE_SIDED', recordPath, `The harness '${name}' is linked to '${t.target}' (${t.field}), which should be ${t.kind === 'execution' ? 'an' : 'a'} ${t.kind} harness, but its kind is '${String(other.kind)}'.`);
+        add(issues, 'warning', 'LINK_ONE_SIDED', recordPath, 'issue.LINK_ONE_SIDED.wrongKind', {
+          name, target: t.target, field: t.field, kind: aKindRef(t.kind), actual: String(other.kind),
+        });
       } else if (!t.linksBack(other)) {
-        add(issues, 'warning', 'LINK_ONE_SIDED', recordPath, `The harness '${name}' is linked to '${t.target}' (${t.field}), but '${t.target}' does not link back (its ${t.backField} does not name '${name}').`);
+        add(issues, 'warning', 'LINK_ONE_SIDED', recordPath, 'issue.LINK_ONE_SIDED.noLinkBack', { name, target: t.target, field: t.field, backField: t.backField });
       }
     }
   }
@@ -431,9 +438,9 @@ export function validateProject(projectDir, io = defaultIo, opts = {}) {
   for (const [rel, info] of owned) {
     const text = readTextOrNull(path.join(projectDir, rel), io);
     if (text === null) {
-      add(issues, 'error', 'FILE_MISSING', rel, `The installed file does not exist: ${rel}`);
+      add(issues, 'error', 'FILE_MISSING', rel, 'issue.FILE_MISSING', { path: rel });
     } else if (hashContent(text) !== info.sha256) {
-      add(issues, 'warning', 'FILE_MODIFIED', rel, `The file's content changed after installation: ${rel}`);
+      add(issues, 'warning', 'FILE_MODIFIED', rel, 'issue.FILE_MODIFIED', { path: rel });
     }
   }
 
@@ -463,12 +470,12 @@ export function validateProject(projectDir, io = defaultIo, opts = {}) {
       const rel = `${PATHS.agents}/${agentNameOf(name, step.role)}.md`;
       if (seen.has(rel)) continue;
       seen.add(rel);
-      if (!exists(rel)) add(issues, 'error', 'HARNESS_FLOW_AGENT_MISSING', rel, `The agent file used in the flow of the harness '${name}' does not exist: ${rel}`);
+      if (!exists(rel)) add(issues, 'error', 'HARNESS_FLOW_AGENT_MISSING', rel, 'issue.HARNESS_FLOW_AGENT_MISSING', { name, path: rel });
     }
     for (const role of roles) {
       if (!isObject(role) || typeof role.id !== 'string') continue;
       const rel = `${PATHS.skills}/${playbookNameOf(agentNameOf(name, role.id))}/SKILL.md`;
-      if (!exists(rel)) add(issues, 'error', 'HARNESS_PLAYBOOK_MISSING', rel, `The playbook file for the role '${role.id}' of the harness '${name}' does not exist: ${rel}`);
+      if (!exists(rel)) add(issues, 'error', 'HARNESS_PLAYBOOK_MISSING', rel, 'issue.HARNESS_PLAYBOOK_MISSING', { role: role.id, name, path: rel });
     }
     // Conventions evidence that is gone means the code changed after the analysis. Only a warning: the installed rules
     // still work, they may just be out of date. One warning per file, however many rules cite it.
@@ -478,7 +485,7 @@ export function validateProject(projectDir, io = defaultIo, opts = {}) {
     for (const ev of conventionsEvidence(bp.conventions)) {
       if (missingEvidence.has(ev.file) || isProjectFile(projectDir, ev.file, io)) continue;
       missingEvidence.add(ev.file);
-      add(issues, 'warning', 'CONVENTIONS_EVIDENCE_MISSING', ev.file, `The file ${ev.file}, on which a code convention of the harness '${name}' is based, no longer exists. The code changed after the analysis, so that rule may be out of date.`);
+      add(issues, 'warning', 'CONVENTIONS_EVIDENCE_MISSING', ev.file, 'issue.CONVENTIONS_EVIDENCE_MISSING.validate', { file: ev.file, name });
     }
   }
 
@@ -492,9 +499,9 @@ export function validateProject(projectDir, io = defaultIo, opts = {}) {
     try {
       const parsed = JSON.parse(settingsText);
       if (isObject(parsed)) settings = parsed;
-      else add(issues, 'error', 'SETTINGS_PARSE', PATHS.settings, 'The top level of settings.json is not an object.');
+      else add(issues, 'error', 'SETTINGS_PARSE', PATHS.settings, 'issue.SETTINGS_PARSE.notObject');
     } catch (e) {
-      add(issues, 'error', 'SETTINGS_PARSE', PATHS.settings, `settings.json could not be parsed: ${e instanceof Error ? e.message : String(e)}`);
+      add(issues, 'error', 'SETTINGS_PARSE', PATHS.settings, 'issue.SETTINGS_PARSE.unparsable', { error: e instanceof Error ? e.message : String(e) });
     }
   }
   if (project?.envProtection.enabled) {
@@ -503,7 +510,7 @@ export function validateProject(projectDir, io = defaultIo, opts = {}) {
     const wanted = Array.isArray(project.envProtection.denyRules) ? project.envProtection.denyRules : [];
     const missing = wanted.filter((r) => !deny.includes(r));
     if (missing.length > 0 && !(settingsText !== null && settings === null)) {
-      add(issues, 'warning', 'ENV_RULES_MISSING', PATHS.settings, `The .env protection record is enabled, but these rules are missing from permissions.deny in settings.json: ${missing.join(', ')}`);
+      add(issues, 'warning', 'ENV_RULES_MISSING', PATHS.settings, 'issue.ENV_RULES_MISSING', { rules: missing.join(', ') });
     }
   }
   if (settings) checkHooks(settings.hooks, PATHS.settings, ctx, issues, 'settings');

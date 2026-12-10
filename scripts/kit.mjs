@@ -11,18 +11,21 @@ import { collectStatus } from './lib/status.mjs';
 import { collectScan } from './lib/scan.mjs';
 import { computePlan } from './lib/plan.mjs';
 import { computeProtectionPlan } from './lib/protection.mjs';
-import { formatPreview, formatIssues } from './lib/preview.mjs';
+import { computeRestorePlan, isBackupName } from './lib/restore.mjs';
+import { formatPreview, formatIssues, issueMessage } from './lib/preview.mjs';
 import { applyPlan } from './lib/apply.mjs';
 import { collectShow, plannedFileOf, renderRecordedFile } from './lib/show.mjs';
 import { validateProject } from './lib/validate.mjs';
 import { loadRecipes } from './lib/recipes.mjs';
 import { defaultIo } from './lib/fsutil.mjs';
 import { PROTECTION_LEVELS } from './lib/constants.mjs';
+import { LANGS, t } from './lib/messages.mjs';
 
 /** @typedef {import('./lib/types.mjs').Issue} Issue */
 /** @typedef {import('./lib/types.mjs').ApplyResult} ApplyResult */
 /** @typedef {import('./lib/types.mjs').PlanResult} PlanResult */
 /** @typedef {import('./lib/types.mjs').ProtectionLevel} ProtectionLevel */
+/** @typedef {import('./lib/types.mjs').Lang} Lang */
 /**
  * `out` and `err` print one message (a line break follows it). `write`, when given, prints text exactly as it is: the
  * file that `show --file` and `render` print goes there, so stdout holds the file byte for byte. Without it the file
@@ -46,17 +49,24 @@ const USAGE = [
   '  kit.mjs plan --protection <full|deny-only|off> [--env-exception <name>]... [--project <dir>] [--json]',
   '  kit.mjs apply --protection <full|deny-only|off> [--env-exception <name>]... --approved <approval-code> [--project <dir>]',
   '    (--protection takes no blueprint file, --edit or --remove; without --env-exception the current exceptions are kept)',
+  '  kit.mjs plan --restore <backup> [--project <dir>] [--json]',
+  '  kit.mjs apply --restore <backup> --approved <approval-code> [--project <dir>]',
+  '    (<backup> is a folder name in .claude/harness-kit/backups/; --restore puts back the files of that backed-up change',
+  '    and takes no blueprint file, --edit, --remove or --protection)',
   '  kit.mjs render <blueprint.json> [<blueprint.json>] --file <path> [--project <dir>]',
   '  kit.mjs render --edit [<blueprint.json>...] [--remove <name>]... --file <path> [--project <dir>]',
   '    (show --file prints one agent or skill file as harness-kit rendered it from the install record; render prints it',
   '    as the plan of the same arguments renders it now; both print the file only and write nothing)',
   '  kit.mjs validate [--project <dir>] [--json]',
+  '  (every command also takes --lang <en|ko>, the language of the text for people (default en); JSON output, codes,',
+  '  paths, commands and the approval code line stay the same in every language)',
 ].join('\n');
 
 const COMMANDS = ['status', 'scan', 'show', 'render', 'plan', 'apply', 'validate'];
 
-// Printed when a rollback could not restore everything. SKILL.md tells Claude to relay it verbatim and stop.
-export const ROLLBACK_INCOMPLETE = 'WARNING: Rollback incomplete. Some files may not have been restored to their state before the install. Check these by hand:';
+// Printed when a rollback could not restore everything. SKILL.md tells Claude to relay it verbatim and stop. This is the
+// English line; `--lang ko` prints the Korean one (formatApplyResult).
+export const ROLLBACK_INCOMPLETE = t('en', 'result.rollbackIncomplete');
 
 /** Thrown for bad arguments or unreadable input; mapped to exit code 2. */
 class UsageError extends Error {}
@@ -94,30 +104,34 @@ function readBlueprint(file) {
  * Formats the result of apply for the terminal. Exported so tests can check every branch without breaking the disk.
  * Why the branches: "Everything was rolled back." must only be claimed when the rollback really restored everything, and
  * warnings of a successful install (for example a draft that could not be deleted) must not be dropped silently.
+ * The sentences follow `lang`; the paths, the issue codes and their tags do not.
  * @param {ApplyResult} result
+ * @param {Lang} [lang] default English
  * @returns {{ stream: 'out' | 'err', text: string }}
  */
-export function formatApplyResult(result) {
+export function formatApplyResult(result, lang = 'en') {
   if (result.ok) {
     const warnings = result.issues.filter((i) => i.level === 'warning');
     // An edit (its result has `deleted`) says what it removed and where the previous files are; an install is unchanged.
     const isEdit = result.deleted !== undefined;
-    const lines = [isEdit ? 'Updated.' : 'Installed.', ...result.written.map((w) => `  ${w}`)];
-    if (isEdit && (result.deleted ?? []).length > 0) lines.push('Deleted (moved to the backup):', ...(result.deleted ?? []).map((d) => `  ${d}`));
-    if (isEdit && typeof result.backupDir === 'string') lines.push(`Backup: ${result.backupDir}/ (backup.json lists what changed)`);
-    if (warnings.length > 0) lines.push(formatIssues(warnings));
+    const lines = [t(lang, isEdit ? 'result.updated' : 'result.installed'), ...result.written.map((w) => `  ${w}`)];
+    if (isEdit && (result.deleted ?? []).length > 0) lines.push(t(lang, 'result.deleted'), ...(result.deleted ?? []).map((d) => `  ${d}`));
+    // A restore names the backup it put back, before the backup of the restore itself.
+    if (isEdit && typeof result.restoredFrom === 'string') lines.push(t(lang, 'result.restoredFrom', { dir: result.restoredFrom }));
+    if (isEdit && typeof result.backupDir === 'string') lines.push(t(lang, 'result.backup', { dir: result.backupDir }));
+    if (warnings.length > 0) lines.push(formatIssues(warnings, lang));
     return { stream: 'out', text: lines.join('\n') };
   }
   const rollbackFailures = result.issues.filter((i) => i.code === 'APPLY_ROLLBACK_FAILED');
   /** @type {string[]} */
   let ending;
   if (rollbackFailures.length > 0) {
-    ending = [ROLLBACK_INCOMPLETE, ...rollbackFailures.map((i) => `  - ${i.path ? `${i.path}: ` : ''}${i.message}`)];
+    ending = [t(lang, 'result.rollbackIncomplete'), ...rollbackFailures.map((i) => `  - ${i.path ? `${i.path}: ` : ''}${issueMessage(i, lang)}`)];
   } else {
     // Only claim a rollback when one happened; a refused plan never touched the disk.
-    ending = [result.rolledBack ? 'Everything was rolled back.' : 'Nothing was written.'];
+    ending = [t(lang, result.rolledBack ? 'result.rolledBack' : 'result.nothingWritten')];
   }
-  return { stream: 'err', text: [formatIssues(result.issues), ...ending].join('\n') };
+  return { stream: 'err', text: [formatIssues(result.issues, lang), ...ending].join('\n') };
 }
 
 /**
@@ -193,7 +207,7 @@ async function run(argv, env) {
       options: {
         project: { type: 'string' }, json: { type: 'boolean' }, approved: { type: 'string' }, edit: { type: 'boolean' },
         remove: { type: 'string', multiple: true }, protection: { type: 'string' }, 'env-exception': { type: 'string', multiple: true },
-        file: { type: 'string' },
+        file: { type: 'string' }, lang: { type: 'string' }, restore: { type: 'string' },
       },
     });
   } catch (e) {
@@ -201,14 +215,23 @@ async function run(argv, env) {
   }
   const [command, blueprintArg] = parsed.positionals;
   if (!command || !COMMANDS.includes(command)) throw new UsageError(command ? `Unknown command: ${command}` : 'No command given.');
-  const { project, json, approved, edit, protection, file } = parsed.values;
+  const { project, json, approved, edit, protection, file, restore } = parsed.values;
+  // Every command takes --lang: the caller (the skill) knows the conversation language, so the script never guesses it.
+  // Only text for people follows it; JSON output stays English, so a value that is not a language is refused rather
+  // than silently printing English.
+  const langArg = parsed.values.lang;
+  if (langArg !== undefined && (typeof langArg !== 'string' || !LANGS.includes(/** @type {Lang} */ (langArg)))) {
+    throw new UsageError(`--lang takes one of ${LANGS.join(', ')}.`);
+  }
+  /** @type {Lang} */
+  const lang = langArg === undefined ? 'en' : /** @type {Lang} */ (langArg);
   /** @type {string[]} the harnesses to remove (`--remove`, repeatable) */
   const removals = Array.isArray(parsed.values.remove) ? parsed.values.remove.filter((r) => typeof r === 'string') : [];
   /** @type {string[]} the .env exceptions of a protection plan (`--env-exception`, repeatable) */
   const envExceptions = Array.isArray(parsed.values['env-exception']) ? parsed.values['env-exception'].filter((r) => typeof r === 'string') : [];
-  // --edit, --remove, --protection and --env-exception only change what plan and apply do (render takes the plan's
-  // --edit and --remove, because it prints what that plan renders); anywhere else they would be silently ignored, so
-  // they are refused. --file only says which file show and render print.
+  // --edit, --remove, --protection, --env-exception and --restore only change what plan and apply do (render takes the
+  // plan's --edit and --remove, because it prints what that plan renders); anywhere else they would be silently ignored,
+  // so they are refused. --file only says which file show and render print.
   if (command !== 'plan' && command !== 'apply') {
     if (command !== 'render') {
       if (edit === true) throw new UsageError(`${command} does not take --edit.`);
@@ -216,6 +239,7 @@ async function run(argv, env) {
     }
     if (protection !== undefined) throw new UsageError(`${command} does not take --protection.`);
     if (envExceptions.length > 0) throw new UsageError(`${command} does not take --env-exception.`);
+    if (restore !== undefined) throw new UsageError(`${command} does not take --restore.`);
   }
   if (file !== undefined && command !== 'show' && command !== 'render') throw new UsageError(`${command} does not take --file.`);
   if (file === '') throw new UsageError('--file needs the path of an agent or skill file, such as .claude/agents/<name>.md.');
@@ -226,6 +250,20 @@ async function run(argv, env) {
     if (json === true) throw new UsageError('render takes no --json: it prints the file itself.');
   }
   if (removals.includes('')) throw new UsageError('--remove needs a harness name.');
+  /** @type {string | null} the backup a restore plan puts back (`--restore`), null for any other plan */
+  let restoreStamp = null;
+  if (restore !== undefined) {
+    // One folder name, never a path: the value must not reach any folder but the backups folder.
+    if (!isBackupName(restore)) {
+      throw new UsageError('--restore takes the name of a backup folder in .claude/harness-kit/backups/, such as 20261210-083005 (no slashes, no ..).');
+    }
+    restoreStamp = restore;
+    // A restore puts back exactly the files of one backed-up change, so one approval covers exactly what its preview shows.
+    if (parsed.positionals.length > 1) throw new UsageError('--restore takes no blueprint files: it puts back the files of one backup.');
+    if (edit === true || removals.length > 0 || protection !== undefined) {
+      throw new UsageError('--restore cannot be combined with --edit, --remove or --protection: restore a backup in a plan of its own.');
+    }
+  }
   /** @type {ProtectionLevel | null} the level of a protection plan (`--protection`), null for any other plan */
   let protectionLevel = null;
   if (protection !== undefined) {
@@ -261,23 +299,27 @@ async function run(argv, env) {
 
   if (command === 'show') {
     // Read-only: the recorded blueprint and the state of each file of one installed harness, as JSON; with --file, only
-    // that file as the recorded blueprint renders it, as plain text (stdout is the file).
+    // that file as the recorded blueprint renders it, as plain text (stdout is the file). Both render the recorded
+    // blueprint, to tell whether a file renders differently since it was written (harness-kit was updated).
     const names = parsed.positionals.slice(1);
     if (names.length !== 1 || names[0] === '') throw new UsageError('show needs exactly one harness name.');
+    const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
     if (typeof file === 'string') {
       if (json === true) throw new UsageError('show --file takes no --json: it prints the file itself.');
-      const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
-      const rendered = renderRecordedFile(projectDir, names[0], projectPathOf(projectDir, file), recipes);
+      const filePath = projectPathOf(projectDir, file);
+      const rendered = renderRecordedFile(projectDir, names[0], filePath, recipes);
       if (!rendered.ok) {
-        env.err(formatIssues(rendered.issues));
+        env.err(formatIssues(rendered.issues, lang));
         return 1;
       }
+      // The warning goes to stderr, so stdout stays exactly the file.
+      if (rendered.renderChanged === true) env.err(t(lang, 'show.renderChanged', { path: filePath }));
       printFile(env, rendered.content);
       return 0;
     }
-    const shown = collectShow(projectDir, names[0]);
+    const shown = collectShow(projectDir, names[0], recipes);
     if (!shown.ok) {
-      env.err(formatIssues(shown.issues));
+      env.err(formatIssues(shown.issues, lang));
       return 1;
     }
     env.out(JSON.stringify(shown.report, null, 2));
@@ -290,8 +332,21 @@ async function run(argv, env) {
     const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
     const issues = validateProject(projectDir, defaultIo, { recipes });
     if (json) env.out(JSON.stringify(issues, null, 2));
-    else env.out(issues.length === 0 ? 'No problems found.' : formatIssues(issues));
+    else env.out(issues.length === 0 ? t(lang, 'result.noProblems') : formatIssues(issues, lang));
     return issues.some((i) => i.level === 'error') ? 1 : 0;
+  }
+
+  if ((command === 'plan' || command === 'apply') && restoreStamp !== null) {
+    if (command === 'apply' && (typeof approved !== 'string' || approved === '')) {
+      throw new UsageError('apply needs --approved <approval-code>.');
+    }
+    // The recipes check what the restore writes (hooks only from vetted recipes), as for any plan; it has no blueprint.
+    const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
+    const plan = computeRestorePlan(projectDir, restoreStamp, { recipes });
+    return finishPlanOrApply(command, plan, {
+      json: json === true, approved: typeof approved === 'string' ? approved : undefined, projectDir, now: env.now ?? new Date().toISOString(), env,
+      recipes, bps: [], draftPaths: [], lang,
+    });
   }
 
   if ((command === 'plan' || command === 'apply') && protectionLevel !== null) {
@@ -303,7 +358,9 @@ async function run(argv, env) {
     const plan = computeProtectionPlan(projectDir, {
       level: protectionLevel, ...(envExceptions.length > 0 ? { exceptions: envExceptions } : {}),
     }, { recipes, kitVersion });
-    return finishPlanOrApply(command, plan, { json: json === true, approved, projectDir, now: env.now ?? new Date().toISOString(), env, recipes, bps: [], draftPaths: [] });
+    return finishPlanOrApply(command, plan, {
+      json: json === true, approved, projectDir, now: env.now ?? new Date().toISOString(), env, recipes, bps: [], draftPaths: [], lang,
+    });
   }
 
   if (command === 'plan' || command === 'apply' || command === 'render') {
@@ -331,8 +388,8 @@ async function run(argv, env) {
     const plan = computePlan(projectDir, bps, {
       recipes, homeDir: env.homeDir, now, kitVersion, edit: editMode, remove: removals, withRendered: command === 'render',
     });
-    if (command === 'render') return finishRender(plan, projectPathOf(projectDir, /** @type {string} */ (file)), env);
-    return finishPlanOrApply(command, plan, { json: json === true, approved, projectDir, now, env, recipes, bps, draftPaths: blueprintPaths });
+    if (command === 'render') return finishRender(plan, projectPathOf(projectDir, /** @type {string} */ (file)), env, lang);
+    return finishPlanOrApply(command, plan, { json: json === true, approved, projectDir, now, env, recipes, bps, draftPaths: blueprintPaths, lang });
   }
 
   throw new UsageError(command ? `Unknown command: ${command}` : 'No command given.');
@@ -346,16 +403,17 @@ async function run(argv, env) {
  * @param {PlanResult} plan computed with `withRendered`
  * @param {string} filePath project path
  * @param {CliEnv} env
+ * @param {Lang} lang the language of the issue lines (the file itself is printed as it is)
  * @returns {number}
  */
-function finishRender(plan, filePath, env) {
+function finishRender(plan, filePath, env, lang) {
   if (plan.digest === '') {
-    env.err(formatIssues(plan.issues));
+    env.err(formatIssues(plan.issues, lang));
     return 1;
   }
   const picked = plannedFileOf(plan, filePath);
   if (!picked.ok) {
-    env.err(formatIssues(picked.issues));
+    env.err(formatIssues(picked.issues, lang));
     return 1;
   }
   printFile(env, picked.content);
@@ -368,26 +426,30 @@ function finishRender(plan, filePath, env) {
  * @param {'plan' | 'apply'} command
  * @param {PlanResult} plan
  * @param {{ json: boolean, approved: string | undefined, projectDir: string, now: string, env: CliEnv,
- *   recipes: Map<string, import('./lib/types.mjs').Recipe>, bps: import('./lib/types.mjs').Blueprint[], draftPaths: string[] }} ctx
+ *   recipes: Map<string, import('./lib/types.mjs').Recipe>, bps: import('./lib/types.mjs').Blueprint[], draftPaths: string[], lang: Lang }} ctx
  * @returns {number}
  */
-function finishPlanOrApply(command, plan, { json, approved, projectDir, now, env, recipes, bps, draftPaths }) {
+function finishPlanOrApply(command, plan, { json, approved, projectDir, now, env, recipes, bps, draftPaths, lang }) {
   // An empty digest means a blueprint (or the pair, or the protection request) failed its checks and nothing was
   // rendered. formatPreview assumes valid blueprints, so show the issues instead of crashing.
   if (plan.digest === '' && !(command === 'plan' && json)) {
-    env.err(formatIssues(plan.issues));
+    env.err(formatIssues(plan.issues, lang));
     return 1;
   }
 
   if (command === 'plan') {
     if (json) {
-      // File bodies are dropped: the caller only needs paths, statuses and the digest. The edit context (blueprints and
-      // file contents for the preview) goes too.
-      const { editContext: _editContext, ...rest } = plan;
-      const slim = { ...rest, entries: plan.entries.map(({ content: _content, ...entry }) => entry) };
+      // File bodies are dropped: the caller only needs paths, statuses and the digest. The edit context and a restore's
+      // current file texts (file contents for the preview) go too, and so do the reasons' catalog keys: the JSON is the
+      // same in every language and keeps the English `reason`.
+      const { editContext: _editContext, restoreCurrent: _restoreCurrent, ...rest } = plan;
+      const slim = {
+        ...rest,
+        entries: plan.entries.map(({ content: _content, reasonKey: _reasonKey, reasonParams: _reasonParams, ...entry }) => entry),
+      };
       env.out(JSON.stringify(slim, null, 2));
     } else {
-      env.out(formatPreview(bps, plan, recipes));
+      env.out(formatPreview(bps, plan, recipes, { lang }));
       // formatPreview already lists errors/warnings, so no extra issue output is needed here.
     }
     return plan.ok ? 0 : 1;
@@ -395,11 +457,14 @@ function finishPlanOrApply(command, plan, { json, approved, projectDir, now, env
 
   // apply: the digest is recomputed above, so a changed blueprint or project cannot slip through an old approval.
   if (plan.digest !== approved) {
-    env.err('APPROVAL_MISMATCH: The blueprint or project changed after the preview. Run plan again and review the preview.');
+    // The code stays first and English: the skills react to it in either language.
+    env.err(`APPROVAL_MISMATCH: ${t(lang, 'result.approvalMismatch')}`);
     return 1;
   }
-  const result = applyPlan(projectDir, plan, { draftPaths, now });
-  const { stream, text } = formatApplyResult(result);
+  const applied = applyPlan(projectDir, plan, { draftPaths, now });
+  // A restore that went through also names the backup it put back.
+  const result = applied.ok && plan.restore !== undefined ? { ...applied, restoredFrom: plan.restore.dir } : applied;
+  const { stream, text } = formatApplyResult(result, lang);
   env[stream](text);
   return result.ok ? 0 : 1;
 }

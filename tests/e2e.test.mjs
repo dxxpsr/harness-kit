@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { hashContent } from '../scripts/lib/fsutil.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const blueprintPath = join(repoRoot, 'tests', 'fixtures', 'feature.blueprint.json');
@@ -211,4 +212,23 @@ test('show --file and render --file print the file byte for byte on stdout as a 
   const now = kit(['render', blueprintPath, '--file', agent, '--project', dir]);
   assert.deepEqual([now.status, now.stderr], [0, '']);
   assert.equal(now.stdout, installedText);
+});
+
+test('show --file of a file whose render changed after an update: the warning on stderr, the file alone on stdout', () => {
+  const dir = makeProject();
+  assert.equal(install(dir).status, 0);
+  const agent = '.claude/agents/feature-tester.md';
+  const rendered = readFileSync(join(dir, agent), 'utf8');
+  // What an older harness-kit would have written: the disk and the record agree, the render of this version differs.
+  const older = rendered.replace('\n## Procedure\n', '\n## Steps\n');
+  assert.notEqual(older, rendered);
+  writeFileSync(join(dir, agent), older);
+  const recordPath = join(dir, '.claude/harness-kit/feature.json');
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  record.files.find((/** @type {{ path: string }} */ f) => f.path === agent).sha256 = hashContent(older);
+  writeFileSync(recordPath, JSON.stringify(record, null, 2));
+  const shown = kit(['show', 'feature', '--file', agent, '--project', dir]);
+  assert.equal(shown.status, 0);
+  assert.equal(shown.stdout, rendered);
+  assert.match(shown.stderr, /^Warning: harness-kit was updated after \.claude\/agents\/feature-tester\.md was written, [^\n]*\n$/);
 });

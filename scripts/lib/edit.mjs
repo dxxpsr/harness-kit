@@ -11,10 +11,11 @@ import { outputDirOf, validateBlueprint } from './blueprint.mjs';
 import { NAME_PATTERN } from './constants.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { hashContent } from './fsutil.mjs';
-import { checkGeneratedNameClashes, foldersOverlap, linkedPeerOf, linkTargetsOf, recordLinksOf } from './links.mjs';
+import { aKindRef, checkGeneratedNameClashes, foldersOverlap, linkedPeerOf, linkTargetsOf, recordLinksOf } from './links.mjs';
 import { hookScriptPath } from './recipes.mjs';
 import { harnessRecordPath, mergeScriptUsers, toFileRecord } from './records.mjs';
 import { renderHarness } from './render.mjs';
+import { issue, issueAt, reasonOf, ref, refOf } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
@@ -38,17 +39,10 @@ const HARNESS_FILE_PATH = /^\.claude\/(?:agents\/[a-z0-9-]+\.md|skills\/[a-z0-9-
 // The only paths an edit deletes as shared hook scripts (env-guard is excluded separately: it belongs to the protection).
 const HOOK_SCRIPT_PATH = /^\.claude\/hooks\/harness-kit\/[a-z0-9-]+\.mjs$/;
 
-const NOT_RECORDED_REASON = "This file already exists, but the install record of this harness does not list it, so it is not this harness's file. Move it away or change the role id, then run plan again.";
-const MISSING_REASON = 'This file of the harness was missing, so it is written again.';
-const SKIP_REASON = 'You edited this file after it was installed. This change does not touch it, so it stays as you edited it.';
-const DELETE_REASON = 'The harness no longer has this file, so it moves to the backup.';
-const SCRIPT_DELETE_REASON = 'No harness uses this hook script any more, so it moves to the backup.';
-// Added to the reason of a deleted file the user edited.
-const EDITED_BACKUP_NOTE = 'You edited it after it was installed; the backup keeps your version.';
-const DELETE_EDITED_REASON = `${DELETE_REASON} ${EDITED_BACKUP_NOTE}`;
-// Why a removed harness's files go (said for each of them in the file list of the preview).
-/** @param {string} name @returns {string} */
-const removedFileReason = (name) => `The harness '${name}' is removed, so this file moves to the backup.`;
+// The reasons of the entries below are catalog keys (scripts/lib/messages.mjs): `reason` is their English text, and the
+// preview prints them in the chosen language. A deleted file the user edited gets the `...Edited` reason, which adds
+// that the backup keeps their version.
+
 // The only paths a removal deletes as an install record: a harness record harness-kit names after the harness.
 const HARNESS_RECORD_PATH = /^\.claude\/harness-kit\/[a-z0-9-]+\.json$/;
 
@@ -57,19 +51,15 @@ const HARNESS_RECORD_PATH = /^\.claude\/harness-kit\/[a-z0-9-]+\.json$/;
  * commands that print the file as harness-kit rendered it before (`show --file`) and as it would render it now
  * (`render --file`), and the file's current hash, so Claude can write the override (the user's changes, found by
  * comparing the file with the first, made in the second, plus that baseHash) without guessing any generated text.
- * One line: the preview prints it under the file's `[conflict]` entry.
+ * One line: the preview prints it under the file's `[conflict]` entry. The commands read the same in every language.
  * @param {boolean} edited true when the file changed by hand since it was written; false when only an earlier override wrote it
  * @param {string} harness the name of the harness the file belongs to
  * @param {string} filePath the file's project path
  * @param {string} currentHash
- * @returns {string}
+ * @returns {ReturnType<typeof reasonOf>} the entry's reason fields
  */
 function ownContentReason(edited, harness, filePath, currentHash) {
-  const commands = `Run kit.mjs show ${harness} --file ${filePath} (what harness-kit wrote before) and kit.mjs render <your drafts> --edit --file ${filePath} (what it would write now)`;
-  const finish = `put the full result in overrides with baseHash ${currentHash}, and run plan again.`;
-  return edited
-    ? `You changed this file after it was installed, and this edit changes it too. ${commands}, make your changes (how the file now differs from the first) in the second, ${finish}`
-    : `This file holds the content of an earlier override, and this edit changes it too. ${commands}, make that content's own changes (how the file now differs from the first) in the second, ${finish}`;
+  return reasonOf(edited ? 'reason.ownContentEdited' : 'reason.ownContentOverride', { harness, path: filePath, hash: currentHash });
 }
 
 /**
@@ -91,10 +81,10 @@ export function decideHarnessFile(f, { harness, record, override, disk }) {
   if (record === undefined) {
     if (diskHash === null) return { entry: { ...f, status: 'new' }, fileRecord: toFileRecord(f) };
     if (diskHash === renderedHash) return { entry: { ...f, status: 'same' }, fileRecord: toFileRecord(f) };
-    return { entry: { ...f, status: 'conflict', reason: NOT_RECORDED_REASON }, fileRecord: null };
+    return { entry: { ...f, status: 'conflict', ...reasonOf('reason.notRecorded') }, fileRecord: null };
   }
   // A recorded file that is gone is written again; there is no user content left to keep.
-  if (diskHash === null) return { entry: { ...f, status: 'new', reason: MISSING_REASON }, fileRecord: toFileRecord(f) };
+  if (diskHash === null) return { entry: { ...f, status: 'new', ...reasonOf('reason.missing') }, fileRecord: toFileRecord(f) };
 
   // An override is the user's file content plus the change: written as given, and recorded with the render's hash so
   // the next edit knows whether it touches the file.
@@ -115,13 +105,13 @@ export function decideHarnessFile(f, { harness, record, override, disk }) {
   if (!touched) {
     // The record entry stays as it is (a custom file keeps its renderedSha256).
     if (!edited) return { entry: { ...f, status: 'same' }, fileRecord: { ...record } };
-    return { entry: { ...f, status: 'skip', reason: SKIP_REASON }, fileRecord: { ...record } };
+    return { entry: { ...f, status: 'skip', ...reasonOf('reason.skip') }, fileRecord: { ...record } };
   }
   if (!edited && !custom) {
     if (diskHash === renderedHash) return { entry: { ...f, status: 'same' }, fileRecord: toFileRecord(f) };
     return { entry: { ...f, status: 'update', diskSha256: diskHash }, fileRecord: toFileRecord(f) };
   }
-  return { entry: { ...f, status: 'conflict', reason: ownContentReason(edited, harness, f.path, diskHash) }, fileRecord: null };
+  return { entry: { ...f, status: 'conflict', ...ownContentReason(edited, harness, f.path, diskHash) }, fileRecord: null };
 }
 
 /**
@@ -135,10 +125,9 @@ export function decideHarnessFile(f, { harness, record, override, disk }) {
  */
 export function overridesNotAllowed(bp, edit, installed) {
   if (!Array.isArray(bp.overrides) || bp.overrides.length === 0 || (edit && installed)) return [];
-  const message = !edit
-    ? "Overrides only apply when an installed harness is changed with plan --edit (and the same apply --edit). Remove 'overrides' from this blueprint, or plan it with --edit."
-    : `The harness '${bp.name}' is not installed, so this plan installs it as a new harness, which has no files you edited. Remove 'overrides' and put the content in the blueprint.`;
-  return [{ level: 'error', code: 'OVERRIDE_NOT_IN_EDIT', message, path: 'overrides' }];
+  return [!edit
+    ? issue('error', 'OVERRIDE_NOT_IN_EDIT', 'issue.OVERRIDE_NOT_IN_EDIT.notEdit', undefined, 'overrides')
+    : issue('error', 'OVERRIDE_NOT_IN_EDIT', 'issue.OVERRIDE_NOT_IN_EDIT.notInstalled', { name: bp.name }, 'overrides')];
 }
 
 /**
@@ -159,13 +148,13 @@ export function checkOverrides(bp, harnessFiles, prev, readDisk) {
   const accepted = new Map();
   /** @type {Issue[]} */
   const issues = [];
-  /** @type {(code: string, message: string, path: string) => void} */
-  const err = (code, message, path) => { issues.push({ level: 'error', code, message, path }); };
+  /** @type {(code: string, key: string, params: import('./messages.mjs').MessageParams, path: string) => void} */
+  const err = (code, key, params, path) => { issues.push(issue('error', code, key, params, path)); };
   const renderedPaths = new Set(harnessFiles.map((f) => f.path));
   (bp.overrides ?? []).forEach((o, i) => {
     const base = `overrides[${i}]`;
     if (!renderedPaths.has(o.path)) {
-      err('OVERRIDE_PATH_UNKNOWN', `'${o.path}' is not a file of the '${bp.name}' harness that this blueprint renders, so it cannot have an override. Overrides are only for the harness's agent and skill files, by the paths show lists: check the path, or the role id the file comes from.`, `${base}.path`);
+      err('OVERRIDE_PATH_UNKNOWN', 'issue.OVERRIDE_PATH_UNKNOWN', { path: o.path, name: bp.name }, `${base}.path`);
       return;
     }
     const record = prev.files.find((r) => r.path === o.path);
@@ -174,23 +163,23 @@ export function checkOverrides(bp, harnessFiles, prev, readDisk) {
     const edited = record !== undefined && diskHash !== null && diskHash !== record.sha256;
     const custom = record?.renderedSha256 !== undefined;
     if (!edited && !custom) {
-      const what = record === undefined
-        ? 'is a new file of this harness (no file of it was installed there)'
-        : diskHash === null ? 'does not exist now' : 'was not changed by hand (it is what harness-kit wrote)';
-      err('OVERRIDE_NOT_NEEDED', `'${o.path}' ${what}, so it needs no override: change the blueprint instead, and harness-kit renders the file from it.`, `${base}.path`);
+      const key = record === undefined
+        ? 'issue.OVERRIDE_NOT_NEEDED.new'
+        : diskHash === null ? 'issue.OVERRIDE_NOT_NEEDED.missing' : 'issue.OVERRIDE_NOT_NEEDED.unchanged';
+      err('OVERRIDE_NOT_NEEDED', key, { path: o.path }, `${base}.path`);
       return;
     }
     if (diskHash === null) {
-      err('OVERRIDE_STALE', `'${o.path}' does not exist now, so the override cannot be applied. Remove the override: harness-kit writes the file again from the blueprint.`, `${base}.baseHash`);
+      err('OVERRIDE_STALE', 'issue.OVERRIDE_STALE.missing', { path: o.path }, `${base}.baseHash`);
       return;
     }
     if (o.baseHash !== diskHash) {
-      err('OVERRIDE_STALE', `The baseHash of the override for '${o.path}' is not the hash of the file now (${diskHash}): the file changed after you read it. Read it again, write its full new content from what it holds now, and set baseHash to ${diskHash}.`, `${base}.baseHash`);
+      err('OVERRIDE_STALE', 'issue.OVERRIDE_STALE.hash', { path: o.path, hash: diskHash }, `${base}.baseHash`);
       return;
     }
     const rendered = /** @type {RenderedFile} */ (harnessFiles.find((f) => f.path === o.path));
     if (!sameHooks(o.content, rendered.content)) {
-      err('OVERRIDE_HOOKS_CHANGED', `The override for '${o.path}' has other frontmatter hooks than the file as this blueprint renders it. Hooks change only through the blueprint's hooks list, so keep the file's hooks exactly as rendered (a recipe hook you added by hand goes into hooks[] instead).`, `${base}.content`);
+      err('OVERRIDE_HOOKS_CHANGED', 'issue.OVERRIDE_HOOKS_CHANGED', { path: o.path }, `${base}.content`);
       return;
     }
     accepted.set(o.path, o);
@@ -247,21 +236,18 @@ export function removedHarnessFiles(prev, renderedPaths, readDisk, opts = {}) {
     if (renderedPaths.has(r.path)) continue;
     const kind = /** @type {FileKind} */ (r.kind);
     if (!HARNESS_FILE_PATH.test(r.path)) {
-      entries.push({
-        path: r.path, kind, owner: 'harness', content: '', status: 'conflict',
-        reason: `The install record of '${prev.name}' lists this path, which is not an agent or skill file harness-kit writes, so harness-kit will not delete it. Fix the install record and run plan again.`,
-      });
+      entries.push({ path: r.path, kind, owner: 'harness', content: '', status: 'conflict', ...reasonOf('reason.recordForeignPath', { name: prev.name }) });
       continue;
     }
     const disk = readDisk(r.path);
     if (disk === null) continue;
     const diskHash = hashContent(disk);
     const unchanged = diskHash === r.sha256;
-    /** @type {string} */
-    let reason;
-    if (removed) reason = unchanged ? removedFileReason(prev.name) : `${removedFileReason(prev.name)} ${EDITED_BACKUP_NOTE}`;
-    else reason = unchanged ? DELETE_REASON : DELETE_EDITED_REASON;
-    entries.push({ path: r.path, kind, owner: 'harness', content: '', status: 'delete', diskSha256: diskHash, reason });
+    // Why each file goes, said for each of them in the file list of the preview.
+    const reason = removed
+      ? reasonOf(unchanged ? 'reason.removedFile' : 'reason.removedFileEdited', { name: prev.name })
+      : reasonOf(unchanged ? 'reason.delete' : 'reason.deleteEdited');
+    entries.push({ path: r.path, kind, owner: 'harness', content: '', status: 'delete', diskSha256: diskHash, ...reason });
   }
   return entries;
 }
@@ -278,9 +264,9 @@ export function removedHarnessFiles(prev, renderedPaths, readDisk, opts = {}) {
  */
 export function removedRecordEntry(rec, readDisk) {
   const p = harnessRecordPath(rec.name);
-  /** @type {(reason: string) => PlanEntry} */
-  const conflict = (reason) => ({ path: p, kind: 'record', owner: 'harness', content: '', status: 'conflict', reason });
-  const notStored = `The install record of '${rec.name}' is not stored at ${p}, where harness-kit writes it, so harness-kit cannot remove this harness. Give its record file that name (or fix the name inside it) and run plan again.`;
+  /** @type {(reason: ReturnType<typeof reasonOf>) => PlanEntry} */
+  const conflict = (reason) => ({ path: p, kind: 'record', owner: 'harness', content: '', status: 'conflict', ...reason });
+  const notStored = reasonOf('reason.recordNotStored', { name: rec.name, path: p });
   if (!HARNESS_RECORD_PATH.test(p) || p.endsWith('/_project.json')) return conflict(notStored);
   const disk = readDisk(p);
   if (disk === null) return conflict(notStored);
@@ -291,7 +277,7 @@ export function removedRecordEntry(rec, readDisk) {
   if (name !== rec.name) return conflict(notStored);
   return {
     path: p, kind: 'record', owner: 'harness', content: '', status: 'delete', diskSha256: hashContent(disk),
-    reason: `The harness '${rec.name}' is removed, so its install record moves to the backup.`,
+    ...reasonOf('reason.removedRecord', { name: rec.name }),
   };
 }
 
@@ -320,24 +306,26 @@ export function checkRemovals(names, bps, harnesses, recordIssues) {
     if (seen.has(name)) {
       if (!reported.has(name)) {
         reported.add(name);
-        issues.push({ level: 'error', code: 'EDIT_DUPLICATE', message: `The harness '${name}' is given more than once with --remove. Name each harness once.` });
+        issues.push(issue('error', 'EDIT_DUPLICATE', 'issue.EDIT_DUPLICATE.removeTwice', { name }));
       }
       continue;
     }
     seen.add(name);
     if (planNames.has(name)) {
-      issues.push({ level: 'error', code: 'EDIT_DUPLICATE', message: `The harness '${name}' is both removed (--remove) and given as a blueprint in this plan. Either remove it or change it with its blueprint, not both.` });
+      issues.push(issue('error', 'EDIT_DUPLICATE', 'issue.EDIT_DUPLICATE.removeAndBlueprint', { name }));
       continue;
     }
     const rec = harnesses.get(name);
     if (rec === undefined) {
       const unreadable = NAME_PATTERN.test(name) ? recordIssues.find((i) => i.path === harnessRecordPath(name)) : undefined;
       if (unreadable !== undefined) {
-        issues.push({ level: 'error', code: 'HARNESS_NOT_FOUND', message: `The install record of '${name}' could not be read (${unreadable.message}), so it cannot be removed. Fix or restore the record, or update the plugin when it was written by a newer harness-kit, then run plan again.` });
+        // The record's own issue is part of the message, in the same language.
+        issues.push(issue('error', 'HARNESS_NOT_FOUND', 'issue.HARNESS_NOT_FOUND.removeUnreadable', { name, reason: refOf(unreadable) }));
       } else {
         const installed = [...harnesses.keys()];
-        const known = installed.length > 0 ? ` Installed harnesses: ${installed.join(', ')}.` : ' No harness is installed in this project.';
-        issues.push({ level: 'error', code: 'HARNESS_NOT_FOUND', message: `--remove names '${name}', but no harness of that name is installed in this project.${known}` });
+        issues.push(installed.length > 0
+          ? issue('error', 'HARNESS_NOT_FOUND', 'issue.HARNESS_NOT_FOUND.removeListed', { name, list: installed.join(', ') })
+          : issue('error', 'HARNESS_NOT_FOUND', 'issue.HARNESS_NOT_FOUND.removeNone', { name }));
       }
       continue;
     }
@@ -377,13 +365,10 @@ export function planScriptCleanup(project, rebuilt, users, readDisk) {
     const diskHash = hashContent(disk);
     const recorded = project.files.find((f) => f.path === p);
     if (recorded !== undefined && recorded.sha256 === diskHash) {
-      entries.push({ path: p, kind: 'hook-script', owner: 'project', content: '', status: 'delete', diskSha256: diskHash, reason: SCRIPT_DELETE_REASON });
+      entries.push({ path: p, kind: 'hook-script', owner: 'project', content: '', status: 'delete', diskSha256: diskHash, ...reasonOf('reason.scriptDelete') });
       dropFiles.push(p);
     } else {
-      issues.push({
-        level: 'warning', code: 'HOOK_SCRIPT_KEPT', path: p,
-        message: `No harness uses ${p} any more, but its content is not what harness-kit installed (it was changed by hand), so it was kept. Delete it yourself if nothing else needs it.`,
-      });
+      issues.push(issueAt('warning', 'HOOK_SCRIPT_KEPT', p, 'issue.HOOK_SCRIPT_KEPT.unused', { path: p }));
     }
   }
   return { entries, issues, dropFiles };
@@ -410,17 +395,14 @@ export function checkEditBlueprints(bps) {
         issues.push(...checkGeneratedNameClashes(a, b));
       } else if (!reported.has(a.name)) {
         reported.add(a.name);
-        issues.push({ level: 'error', code: 'EDIT_DUPLICATE', message: `The harness '${a.name}' is named by more than one blueprint of this plan. Give each harness one blueprint.` });
+        issues.push(issue('error', 'EDIT_DUPLICATE', 'issue.EDIT_DUPLICATE.blueprintTwice', { name: a.name }));
       }
     }
   });
   const [first, ...rest] = bps;
   const differing = rest.filter((bp) => !isDeepStrictEqual(bp.projectBaseline, first.projectBaseline)).map((bp) => `'${bp.name}'`);
   if (differing.length > 0) {
-    issues.push({
-      level: 'error', code: 'PROJECT_BASELINE_MISMATCH',
-      message: `The projectBaseline of ${differing.join(', ')} differs from the projectBaseline of '${first.name}'. The project protection is shared by every harness, so give every blueprint of the plan the same projectBaseline.`,
-    });
+    issues.push(issue('error', 'PROJECT_BASELINE_MISMATCH', 'issue.PROJECT_BASELINE_MISMATCH', { names: differing.join(', '), first: first.name }));
   }
   return issues;
 }
@@ -444,15 +426,12 @@ const otherEndOf = (field) => (field === 'links.planFrom'
   : { kind: 'execution', backField: 'links.planFrom' });
 
 /**
- * How the other end of a link names this harness back, as an instruction (`add "a" to links.feeds`).
+ * How the other end of a link names this harness back, as an instruction (`add "a" to links.feeds`), for a message.
  * @param {LinkField} backField
  * @param {string} name
- * @returns {string}
+ * @returns {import('./messages.mjs').MessageRef}
  */
-const linkBackFix = (backField, name) => (backField === 'links.feeds' ? `add "${name}" to links.feeds` : `set links.planFrom to "${name}"`);
-
-/** @param {string} kind @returns {string} the kind with its article */
-const aKind = (kind) => `${kind === 'execution' ? 'an' : 'a'} ${kind}`;
+const linkBackFix = (backField, name) => (backField === 'links.feeds' ? ref('phrase.linkBackFeeds', { name }) : ref('phrase.linkBackPlanFrom', { name }));
 
 /**
  * Whether `other` is the harness a link of `name` in `field` needs: of the right kind, and naming `name` back.
@@ -540,13 +519,13 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
   const issues = bps.map(() => []);
   bps.forEach((bp, i) => {
     for (const { path, target } of linkTargetsOf(bp)) {
-      /** @type {(code: string, message: string) => void} */
-      const err = (code, message) => { issues[i].push({ level: 'error', code, message, path }); };
+      /** @type {(code: string, key: string, params: import('./messages.mjs').MessageParams) => void} */
+      const err = (code, key, params) => { issues[i].push(issue('error', code, key, params, path)); };
       const other = after(target);
       if (other === null) {
-        if (removed.has(target)) err('LINK_TARGET_UNKNOWN', `'${path}' links to '${target}', which this plan removes. Remove the link, or do not remove '${target}'.`);
-        else if (!harnesses.has(target)) err('LINK_TARGET_UNKNOWN', `'${path}' links to '${target}', but the harness '${target}' does not exist and is not in this plan. Install it first, add its blueprint to this plan, or remove the link.`);
-        else err('LINK_TARGET_UNKNOWN', `'${path}' links to '${target}', which is installed, but its install record does not hold a valid blueprint, so it cannot be linked. Add its blueprint to this plan, or remove the link.`);
+        const key = removed.has(target) ? 'issue.LINK_TARGET_UNKNOWN.removed'
+          : !harnesses.has(target) ? 'issue.LINK_TARGET_UNKNOWN.missing' : 'issue.LINK_TARGET_UNKNOWN.invalid';
+        err('LINK_TARGET_UNKNOWN', key, { path, target });
         continue;
       }
       peers[i].set(target, other);
@@ -557,11 +536,13 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
       if (linksBack(other, bp.name, field)) continue;
       const inPlan = planned.has(target);
       if (other.kind !== want.kind) {
-        err('LINK_NOT_MUTUAL', `'${path}' of '${bp.name}' links to '${target}', which ${inPlan ? 'is in this plan as' : 'is installed as'} ${aKind(other.kind)} harness, but ${field} must name ${aKind(want.kind)} harness. Change or remove the link of '${bp.name}'.`);
-      } else if (inPlan) {
-        err('LINK_NOT_MUTUAL', `'${path}' of '${bp.name}' links to '${target}', but '${target}' does not link back: its ${want.backField} in this plan does not name '${bp.name}'. To link them, ${linkBackFix(want.backField, bp.name)} in the blueprint of '${target}'; otherwise remove the link from '${bp.name}'.`);
+        err('LINK_NOT_MUTUAL', inPlan ? 'issue.LINK_NOT_MUTUAL.wrongKindInPlan' : 'issue.LINK_NOT_MUTUAL.wrongKindInstalled', {
+          path, name: bp.name, target, field, otherKind: aKindRef(other.kind), wantKind: aKindRef(want.kind),
+        });
       } else {
-        err('LINK_NOT_MUTUAL', `'${path}' of '${bp.name}' links to the installed harness '${target}', but '${target}' does not link back: its ${want.backField} does not name '${bp.name}'. To link them, add the blueprint of '${target}' to this plan (kit.mjs show ${target} prints it) and ${linkBackFix(want.backField, bp.name)} there; otherwise remove the link from '${bp.name}'.`);
+        err('LINK_NOT_MUTUAL', inPlan ? 'issue.LINK_NOT_MUTUAL.noLinkBackInPlan' : 'issue.LINK_NOT_MUTUAL.noLinkBackInstalled', {
+          path, name: bp.name, target, backField: want.backField, fix: linkBackFix(want.backField, bp.name),
+        });
       }
     }
   });
@@ -581,18 +562,17 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
     const touched = targets.filter((t) => planned.has(t.target) || removed.has(t.target));
     if (touched.length === 0) continue;
     const own = recorded(name);
-    // What to add: the blueprint of this harness, which show prints as the starting point.
-    const ownBlueprint = `the blueprint of '${name}' to this plan (kit.mjs show ${name} prints its current one)`;
-    /** @type {string[]} */
+    // Each reason names what to add: the blueprint of this harness, which show prints as the starting point.
+    /** @type {import('./messages.mjs').MessageRef[]} */
     const reasons = [];
     let invalidReported = false;
     for (const { field, target } of touched) {
       if (removed.has(target)) {
-        reasons.push(`The installed harness '${name}' links to '${target}' (${field}), which this plan removes. To keep '${name}' working, add ${ownBlueprint} without that link, or do not remove '${target}'.`);
+        reasons.push(ref('issue.LINKED_PEER_NOT_IN_PLAN.removed', { name, target, field }));
         continue;
       }
       if (own === null) {
-        if (!invalidReported) reasons.push(`The installed harness '${name}' links to '${target}' (${field}), which this plan changes, but the install record of '${name}' does not hold a valid blueprint, so harness-kit cannot check its links. Add a valid blueprint of '${name}' to this plan.`);
+        if (!invalidReported) reasons.push(ref('issue.LINKED_PEER_NOT_IN_PLAN.invalid', { name, target, field }));
         invalidReported = true;
         continue;
       }
@@ -601,14 +581,14 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
       if (other.kind === want.kind) notePair(own, other);
       if (linksBack(other, name, field)) continue;
       reasons.push(other.kind !== want.kind
-        ? `The installed harness '${name}' links to '${target}' (${field}), but the blueprint of '${target}' in this plan makes it ${aKind(other.kind)} harness, and ${field} must name ${aKind(want.kind)} harness. Add ${ownBlueprint} without that link, or keep '${target}' ${aKind(want.kind)} harness.`
-        : `The installed harness '${name}' links to '${target}' (${field}), but the blueprint of '${target}' in this plan no longer links back (its ${want.backField} does not name '${name}'). Add ${ownBlueprint} without that link, or keep the link in the blueprint of '${target}' (${linkBackFix(want.backField, name)}).`);
+        ? ref('issue.LINKED_PEER_NOT_IN_PLAN.wrongKind', { name, target, field, otherKind: aKindRef(other.kind), wantKind: aKindRef(want.kind) })
+        : ref('issue.LINKED_PEER_NOT_IN_PLAN.noLinkBack', { name, target, field, backField: want.backField, fix: linkBackFix(want.backField, name) }));
     }
     if (reasons.length === 0 && own !== null) {
-      const change = renderedChange(own, planned, recorded, recipes);
-      if (change !== null) reasons.push(`The installed harness '${name}' is not in this plan, but ${change}. Add ${ownBlueprint}, even unchanged, so its files are planned with it.`);
+      const change = renderedChange(name, own, planned, recorded, recipes);
+      if (change !== null) reasons.push(change);
     }
-    for (const message of reasons) planIssues.push({ level: 'error', code: 'LINKED_PEER_NOT_IN_PLAN', message });
+    for (const reason of reasons) planIssues.push(issue('error', 'LINKED_PEER_NOT_IN_PLAN', reason.key, reason.params));
   }
 
   // 3. Linked harnesses keep their own output folders.
@@ -617,10 +597,9 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
     const dirB = outputDirOf(b);
     if (!foldersOverlap(dirA, dirB)) continue;
     const field = (/** @type {Blueprint} */ bp) => (bp.kind === 'planning' ? 'outputsDir' : 'workDir');
-    planIssues.push({
-      level: 'error', code: 'LINK_FOLDERS_OVERLAP',
-      message: `The output folders of the linked harnesses '${a.name}' and '${b.name}' overlap: '${dirA}' (${field(a)} of '${a.name}') and '${dirB}' (${field(b)} of '${b.name}'). Give each harness its own folder, neither inside the other, such as docs/<planning name> and work/<execution name>.`,
-    });
+    planIssues.push(issue('error', 'LINK_FOLDERS_OVERLAP', 'issue.LINK_FOLDERS_OVERLAP', {
+      a: a.name, b: b.name, dirA, fieldA: field(a), dirB, fieldB: field(b),
+    }));
   }
   return { peers, issues, planIssues };
 }
@@ -632,17 +611,19 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
  * when the files are the same, or when the linked harness is not in the plan. When there is nothing to compare with
  * (the linked harness was not installed, or its record holds no valid blueprint) the files count as changed: the plan
  * would write the link sections from a blueprint they were never rendered with.
+ * @param {string} name the installed harness's name
  * @param {Blueprint} own the installed harness's recorded blueprint (valid)
  * @param {Map<string, Blueprint>} planned the blueprints of the plan, by name
  * @param {(name: string) => Blueprint | null} recorded the valid recorded blueprint of an installed harness
  * @param {Map<string, Recipe>} recipes
- * @returns {string | null} the reason, worded to follow "but"
+ * @returns {import('./messages.mjs').MessageRef | null} the LINKED_PEER_NOT_IN_PLAN message that says why
  */
-function renderedChange(own, planned, recorded, recipes) {
+function renderedChange(name, own, planned, recorded, recipes) {
   const link = linkedPeerOf(own, planned);
   if (link === null || link.peer === undefined) return null;
+  const params = { name, link: link.name };
   const before = recorded(link.name);
-  if (before === null) return `its files name '${link.name}' in their link sections, and '${link.name}' has no valid install record to compare the blueprint in this plan with (it is not installed, or its record does not hold a valid blueprint), so they may change`;
+  if (before === null) return ref('issue.LINKED_PEER_NOT_IN_PLAN.renderNoRecord', params);
   try {
     const was = renderHarness(own, recipes, new Map([[link.name, before]]));
     const now = renderHarness(own, recipes, new Map([[link.name, link.peer]]));
@@ -650,5 +631,5 @@ function renderedChange(own, planned, recorded, recipes) {
   } catch {
     // Defensive: a recorded blueprint that validates renders; if it does not, the files cannot be shown to stay.
   }
-  return `its files would change: their link sections name '${link.name}', and the blueprint of '${link.name}' in this plan changes what they say (such as its output folder)`;
+  return ref('issue.LINKED_PEER_NOT_IN_PLAN.renderChanged', params);
 }

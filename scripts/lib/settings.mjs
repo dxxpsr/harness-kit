@@ -2,6 +2,7 @@
 // Additive merge of harness additions (deny rules, hooks) into the text of .claude/settings.json. Pure: string in, string out.
 import { isDeepStrictEqual } from 'node:util';
 import { ENV_DENY_RULES } from './constants.mjs';
+import { ref, t } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').SettingsAdditions} SettingsAdditions */
 /** @typedef {import('./types.mjs').HookGroup} HookGroup */
@@ -17,18 +18,27 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
  * @typedef {'syntax' | 'shape' | 'lossy'} SettingsProblem
  */
 
-/** Thrown when the existing settings.json cannot be safely merged. Callers must leave the file untouched. */
+/**
+ * Thrown when the existing settings.json cannot be safely merged. Callers must leave the file untouched.
+ * The message is the English catalog text of `key`; `key` and `params` let the SETTINGS_PARSE issue that reports it
+ * print it in the chosen language (see settingsParseIssue in plan.mjs).
+ */
 export class SettingsParseError extends Error {
   /**
-   * @param {string} message
    * @param {SettingsProblem} kind
+   * @param {string} key the catalog key of the message
+   * @param {import('./messages.mjs').MessageParams} [params]
    * @param {string} [snippet] for 'lossy': the missing entries as paste-ready settings.json JSON
    */
-  constructor(message, kind, snippet) {
-    super(message);
+  constructor(kind, key, params, snippet) {
+    super(t('en', key, params));
     this.name = 'SettingsParseError';
     /** @type {SettingsProblem} */
     this.kind = kind;
+    /** @type {string} */
+    this.key = key;
+    /** @type {import('./messages.mjs').MessageParams | undefined} */
+    this.params = params;
     /** @type {string | undefined} */
     this.snippet = snippet;
   }
@@ -123,10 +133,10 @@ function parseSettingsRoot(originalText) {
       parsed = JSON.parse(/** @type {string} */ (originalText));
     } catch (e) {
       // JSON with comments, trailing commas or a byte-order mark lands here; rewriting it would destroy the user's comments, so refuse.
-      throw new SettingsParseError(`settings.json is not valid JSON: ${e instanceof Error ? e.message : String(e)}`, 'syntax');
+      throw new SettingsParseError('syntax', 'settingsError.notJson', { error: e instanceof Error ? e.message : String(e) });
     }
   }
-  if (!isObject(parsed)) throw new SettingsParseError('The top level of settings.json must be a JSON object.', 'shape');
+  if (!isObject(parsed)) throw new SettingsParseError('shape', 'settingsError.topLevel');
   // Snapshot before the caller changes the parsed tree (used by the lossless-rewrite check).
   return { blank, root: parsed, canonicalOriginal: JSON.stringify(parsed) };
 }
@@ -138,9 +148,9 @@ function parseSettingsRoot(originalText) {
  */
 function denyOf(root) {
   const permissionsRaw = root.permissions;
-  if (permissionsRaw !== undefined && !isObject(permissionsRaw)) throw new SettingsParseError('"permissions" in settings.json must be an object.', 'shape');
+  if (permissionsRaw !== undefined && !isObject(permissionsRaw)) throw new SettingsParseError('shape', 'settingsError.permissions');
   const denyRaw = permissionsRaw?.deny;
-  if (denyRaw !== undefined && !Array.isArray(denyRaw)) throw new SettingsParseError('"permissions.deny" in settings.json must be an array.', 'shape');
+  if (denyRaw !== undefined && !Array.isArray(denyRaw)) throw new SettingsParseError('shape', 'settingsError.deny');
   return { permissionsRaw, denyRaw };
 }
 
@@ -151,7 +161,7 @@ function denyOf(root) {
  */
 function hooksOf(root) {
   const hooksRaw = root.hooks;
-  if (hooksRaw !== undefined && !isObject(hooksRaw)) throw new SettingsParseError('"hooks" in settings.json must be an object.', 'shape');
+  if (hooksRaw !== undefined && !isObject(hooksRaw)) throw new SettingsParseError('shape', 'settingsError.hooks');
   return hooksRaw;
 }
 
@@ -163,7 +173,7 @@ function hooksOf(root) {
  */
 function groupsOf(hooksRoot, event) {
   const existing = hooksRoot[event];
-  if (existing !== undefined && !Array.isArray(existing)) throw new SettingsParseError(`"hooks.${event}" in settings.json must be an array.`, 'shape');
+  if (existing !== undefined && !Array.isArray(existing)) throw new SettingsParseError('shape', 'settingsError.event', { event });
   return existing ?? [];
 }
 
@@ -184,8 +194,9 @@ function serializeLike(root, originalText, blank) {
   return crlf ? text.replace(/\n/g, '\r\n') : text;
 }
 
-// Why a rewrite is refused (both mergeSettings and editSettings): re-serializing is only safe when it changes whitespace alone.
-const LOSSY_CAUSE = 'settings.json contains values that cannot be re-written without changing them (large integers, numbers like 1.0 or 1e2, duplicate keys, or escaped characters).';
+// Why a rewrite is refused (both mergeSettings and editSettings): re-serializing is only safe when it changes whitespace
+// alone. The sentence starts the message of both refusals.
+const LOSSY_CAUSE = ref('settingsError.lossyCause');
 
 /**
  * Whether re-serializing the original changes more than whitespace. Big integers (precision loss), 1.0 / 1e2
@@ -244,12 +255,7 @@ export function mergeSettings(originalText, additions) {
   // Refuse a lossy rewrite and let the user apply the additions by hand.
   if (isLossy(originalText, blank, canonicalOriginal)) {
     const snippet = settingsSnippet(added);
-    throw new SettingsParseError(
-      `${LOSSY_CAUSE} `
-      + `Add these entries by hand instead, merging them into the existing keys of .claude/settings.json, then run again: ${snippet}`,
-      'lossy',
-      snippet,
-    );
+    throw new SettingsParseError('lossy', 'settingsError.lossyAdd', { cause: LOSSY_CAUSE, snippet }, snippet);
   }
 
   // Assign (new keys land after existing ones; existing keys keep their position).
@@ -336,13 +342,12 @@ export function editSettings(originalText, { add, remove }) {
   }
 
   if (isLossy(originalText, blank, canonicalOriginal)) {
-    const removeSnippet = removed.denyRules.length > 0 || removed.hooks.length > 0 ? ` Remove: ${settingsSnippet(removed)}` : '';
-    const addSnippet = added.denyRules.length > 0 || added.hooks.length > 0 ? ` Add: ${settingsSnippet(added)}` : '';
-    throw new SettingsParseError(
-      `${LOSSY_CAUSE} Change .claude/settings.json by hand instead, then run again.${removeSnippet}${addSnippet}`,
-      'lossy',
-      settingsSnippet(added),
-    );
+    // What to remove and what to add by hand; at least one of them, since this is only reached with a change.
+    const removing = removed.denyRules.length > 0 || removed.hooks.length > 0;
+    const adding = added.denyRules.length > 0 || added.hooks.length > 0;
+    const snippets = { cause: LOSSY_CAUSE, remove: settingsSnippet(removed), add: settingsSnippet(added) };
+    const key = removing && adding ? 'settingsError.lossyEdit' : removing ? 'settingsError.lossyEditRemove' : 'settingsError.lossyEditAdd';
+    throw new SettingsParseError('lossy', key, snippets, settingsSnippet(added));
   }
 
   // Assign in place, so existing keys keep their position and new keys land after them.

@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { PATHS, PROTECTION_LEVELS, SCHEMA_VERSION } from './constants.mjs';
 import { defaultIo, hashContent } from './fsutil.mjs';
+import { issueAt } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -44,12 +45,13 @@ function isScriptUsers(v) {
 }
 
 /**
+ * A RECORD_PARSE issue. Each key says why the record could not be read (`issue.RECORD_PARSE.<why>`).
  * @param {string} relPath
- * @param {string} reason
+ * @param {string} key
  * @returns {Issue}
  */
-function parseIssue(relPath, reason) {
-  return { level: 'error', code: 'RECORD_PARSE', path: relPath, message: `The install record could not be parsed (${reason}): ${relPath}` };
+function parseIssue(relPath, key) {
+  return issueAt('error', 'RECORD_PARSE', relPath, key, { path: relPath });
 }
 
 /**
@@ -93,7 +95,7 @@ export function readRecords(projectDir, io = defaultIo) {
   try {
     if (io.existsSync(dir)) names = io.readdirSync(dir).map(String).sort();
   } catch {
-    issues.push(parseIssue(PATHS.kit, 'folder unreadable'));
+    issues.push(parseIssue(PATHS.kit, 'issue.RECORD_PARSE.folderUnreadable'));
     return { harnesses, project, issues };
   }
 
@@ -106,35 +108,32 @@ export function readRecords(projectDir, io = defaultIo) {
       if (!io.statSync(path.join(dir, file)).isFile()) continue;
       data = JSON.parse(/** @type {string} */ (io.readFileSync(path.join(dir, file), 'utf8')));
     } catch {
-      issues.push(parseIssue(rel, 'JSON error'));
+      issues.push(parseIssue(rel, 'issue.RECORD_PARSE.jsonError'));
       continue;
     }
     if (isObject(data) && isNewerVersion(data.schemaVersion)) {
-      issues.push({
-        level: 'error', code: 'RECORD_TOO_NEW', path: rel,
-        message: `The install record was written by a newer harness-kit; update the plugin to read it (its schemaVersion is ${String(data.schemaVersion)}, this plugin knows ${SCHEMA_VERSION}): ${rel}`,
-      });
+      issues.push(issueAt('error', 'RECORD_TOO_NEW', rel, 'issue.RECORD_TOO_NEW', { version: String(data.schemaVersion), known: SCHEMA_VERSION, path: rel }));
       continue;
     }
     if (!isObject(data) || data.schemaVersion !== SCHEMA_VERSION) {
-      issues.push(parseIssue(rel, 'format mismatch'));
+      issues.push(parseIssue(rel, 'issue.RECORD_PARSE.format'));
       continue;
     }
     data = migrateRecord(data);
     if (!isFileRecordList(data.files)) {
-      issues.push(parseIssue(rel, 'format mismatch'));
+      issues.push(parseIssue(rel, 'issue.RECORD_PARSE.format'));
       continue;
     }
     if (file === PROJECT_RECORD_FILE) {
-      if (!isObject(data.envProtection)) { issues.push(parseIssue(rel, 'envProtection missing')); continue; }
+      if (!isObject(data.envProtection)) { issues.push(parseIssue(rel, 'issue.RECORD_PARSE.envProtection')); continue; }
       // Optional (set by `plan --protection`), but an unknown level cannot be followed, so the record is not read at all.
       const { choice } = data.envProtection;
-      if (choice !== undefined && !PROTECTION_LEVELS.includes(/** @type {string} */ (choice))) { issues.push(parseIssue(rel, 'envProtection.choice malformed')); continue; }
+      if (choice !== undefined && !PROTECTION_LEVELS.includes(/** @type {string} */ (choice))) { issues.push(parseIssue(rel, 'issue.RECORD_PARSE.choice')); continue; }
       // Optional (records written before shared harness scripts have none), but a malformed one cannot be merged safely.
-      if (data.scriptUsers !== undefined && !isScriptUsers(data.scriptUsers)) { issues.push(parseIssue(rel, 'scriptUsers malformed')); continue; }
+      if (data.scriptUsers !== undefined && !isScriptUsers(data.scriptUsers)) { issues.push(parseIssue(rel, 'issue.RECORD_PARSE.scriptUsers')); continue; }
       project = /** @type {ProjectRecord} */ (/** @type {unknown} */ (data));
     } else {
-      if (typeof data.name !== 'string' || data.name === '') { issues.push(parseIssue(rel, 'name missing')); continue; }
+      if (typeof data.name !== 'string' || data.name === '') { issues.push(parseIssue(rel, 'issue.RECORD_PARSE.name')); continue; }
       harnesses.set(data.name, /** @type {HarnessRecord} */ (/** @type {unknown} */ (data)));
     }
   }
