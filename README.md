@@ -18,6 +18,7 @@ What you get:
 
 - **One agent per role** (who it is) paired with **a playbook skill** (how it works: procedure, checklist, output format).
 - **An entry command** `/<name>` that runs the roles in order and passes files between them.
+- **Planning teams and linked pairs**: a planning harness interviews you first, then its roles write the domain analysis, spec, design and work plan under `docs/<name>/<topic>/`, ending in a fixed-format `handoff.md`. Installed together with an execution harness as a linked pair (for example `/blog-plan` and `/blog`), the execution team builds from that handoff.
 - **Code conventions from your own code** (code projects): rules found in the project, each with the files it is based on, which the roles that read or change code follow.
 - **Hooks built only from vetted recipes**, for example Claude Code asking you before a role runs a dangerous command, written files formatted and linted with the project's own tools, or a check that sends a role back to work when its checklist is not done.
 - **`.env` protection by default**: Claude is blocked from reading secret env files in the project.
@@ -59,12 +60,14 @@ The flow:
 
 1. **Status check**: existing agents, skills, harnesses and `.env` files are listed (for `.env` files, file names only: their contents are never read), along with project signals such as `package.json`, a `src/` folder or a `test` script, and the formatters, linters, lockfiles and migration folders the project has.
 2. **Code analysis** (code projects whose team will read or change code): a read-only agent reads part of the code and returns the project's conventions. See "Code analysis and conventions" below.
-3. **Design**: Claude starts from a template when one fits the goal, or derives the roles from the deliverable, and asks multiple-choice questions, each with a default, about anything that would change the design.
+3. **Design**: Claude decides whether you need a team that does the work, a planning team, or both as a linked pair, and asks when the request does not say. It starts from a template when one fits the goal, or derives the roles from the deliverable, and asks multiple-choice questions, each with a default, about anything that would change the design.
 4. **Preview**: the exact roles, tools, workflow, code conventions with their evidence files, hook commands, `settings.json` additions and file list, ending with an approval code.
 5. **Approval**: you choose approve, request changes, or cancel.
 6. **Install**: the script writes the files only if the approved preview still matches; then Claude explains how to use the team.
 
-This version builds execution harnesses (a team that does the work). Design/planning harnesses and editing an installed harness are planned for later versions.
+This version builds execution harnesses (teams that do the work), planning harnesses (teams that write the plan documents for a later build) and linked pairs of the two. See "Planning harnesses and linked pairs" below.
+
+Editing an installed harness, including linking it to another harness, is planned for a later version.
 
 ## Code analysis and conventions
 
@@ -78,16 +81,49 @@ When the project has code and the team will read or change it, harness-kit learn
 
 Why the reading list matters: the analysis runs before anything is installed, so in a project without it the `.env` protection is not in place yet. The list the script made and the agent's limited tools are what keep secret files out of the analysis.
 
-## Template: code review
+## Planning harnesses and linked pairs
 
-When the goal is reviewing code changes (a pull request, a branch, a commit range or some files), harness-kit starts from the ready-made `code-review` template instead of designing the team from scratch. The harness is named `change-review`, so it does not clash with Claude Code's own review commands, and you run it as `/change-review`:
+A planning harness is a team that writes documents instead of doing the work: the plan for something you build later. You can build one on its own, or together with an execution harness as a linked pair, installed with one preview and one approval.
+
+A run of a planning harness:
+
+1. **Interview**: the entry command first asks you its key questions in the conversation (the roles cannot talk to you) and saves the answers to `interview.md`. You see the questions in the preview before install.
+2. **Documents**: each role writes one document under `docs/<name>/<topic>/`, for example `domain.md` (glossary, core concepts, business rules), `spec.md` (requirements and scope), `design.md` (architecture, data model and interfaces; code projects only) and `plan.md` (ordered tasks with completion criteria). Each of these documents ends with its decision rationale and open items, and a check hook sends a role back when an item of its checklist, such as one of these sections, is not done.
+3. **Handoff**: the last role checks the documents against each other and writes `handoff.md` in a fixed format: confirmed decisions, tasks, open items and references.
+
+The two harnesses of a linked pair are named `<domain>-plan` and `<domain>`:
+
+```text
+/harness-kit:new a blog from planning to publishing, with a separate planning team
+
+/blog-plan spring release notes   # interview, then docs/blog-plan/spring-release-notes/ up to handoff.md
+/blog                             # offers that handoff and writes the post from it in work/blog/spring-release-notes/
+```
+
+- Each run of `/blog` looks for the handoffs `/blog-plan` wrote. It uses the only one, or asks which one and offers the most recent first, and gives it to every role. The roles follow its confirmed decisions and tasks, and report a conflict as an open question instead of reopening a decision.
+- Without a handoff, `/blog` says you can make a plan first with `/blog-plan`, and goes on without one only if you want.
+- The documents under `docs/` are meant to be kept; whether to commit them is your call (see "What to commit").
+- A link joins only the two harnesses installed together. Linking a harness you installed earlier comes with the edit command of a later version.
+
+## Templates
+
+When the goal matches one, harness-kit starts from a ready-made template instead of designing the team from scratch:
+
+| Template | Command | Kind | What the team does |
+|---|---|---|---|
+| `code-review` | `/change-review` | execution | Reviews changes (a pull request, a branch, a commit range or some files), ranks the findings by severity, and fixes only the ones you choose |
+| `domain-planning` | `/domain-plan` | planning | Interviews you, then writes the domain analysis, the spec (which you confirm), the design (code projects only), the work plan and the handoff |
+| `content-production` | `/content` | execution | Plans an outline you confirm, then writes the draft and edits it into the final text, with the edit notes in its report |
+| `research` | `/research` | execution | Collects sources on the web, cross-checks their claims, and writes a report that answers the question with citations |
+
+The `code-review` harness is named `change-review`, so it does not clash with Claude Code's own review commands. A run of `/change-review`:
 
 1. The **change analyst** maps what changed in each file and where the risk is, with read-only git commands (`scope.md`).
 2. The **reviewer** ranks the findings by severity, each with its file and line, why it matters and the direction of the fix (`review.md`).
 3. `/change-review` shows the findings and asks which to fix (by default every high and medium finding). If you choose none, the run ends with the review.
 4. The **fixer** applies only the findings you chose, edits only the files they name, and records what it changed or why it could not (`fixes.md`).
 
-The template is adapted to your project like any other design: its texts are written in your language, the code conventions go to the reviewer and the fixer, and the format, lint and protected-path hooks are added to the fixer when the project has what they need. Ask for a review-only team and the fixer is left out. You still see the full preview and approve it before anything is installed.
+A template is adapted to your project like any other design: its texts are written in your language, a name that is already taken is changed, the code conventions go to the roles that read code (the reviewer and the fixer, or the designer), and the format, lint and protected-path hooks are added to the `change-review` fixer when the project has what they need. Ask for a review-only team and the fixer is left out; in a project without code, the `domain-plan` designer is left out. Two templates can also form a linked pair, for example `domain-planning` as `/blog-plan` with `content-production` as `/blog`. You still see the full preview and approve it before anything is installed.
 
 ## Checking a harness
 
@@ -97,7 +133,7 @@ The template is adapted to your project like any other design: its texts are wri
 check my harness
 ```
 
-`/harness-kit:check` checks the harnesses harness-kit installed in this project: the role agents, the playbook, entry and conventions skills, the hooks, the `.env` protection and the install records. It explains each problem in plain words with how to fix it, errors first, then warnings. For example: a harness file that was deleted or changed by hand, a hook that no vetted recipe produced, missing `.env` deny rules, or a code convention whose evidence file no longer exists.
+`/harness-kit:check` checks the harnesses harness-kit installed in this project: the role agents, the playbook, entry and conventions skills, the hooks, the `.env` protection and the install records. It explains each problem in plain words with how to fix it, errors first, then warnings. For example: a harness file that was deleted or changed by hand, a hook that no vetted recipe produced, missing `.env` deny rules, a code convention whose evidence file no longer exists, or a linked harness that is no longer installed.
 
 It only reads and changes no files. If you ask it to fix something, it tells you the exact change to make instead. Problems in your own agents and skills are explained too, but whether to fix them is up to you.
 
@@ -135,6 +171,7 @@ work/feature/<topic>/                      # outputs the roles hand to each othe
 - The entry command runs only when you type it (`disable-model-invocation: true`), so a team never starts by accident.
 - Agents inherit your main model. Generated agents never get `permissionMode` or `mcpServers`.
 - Playbooks and the conventions skill are hidden from the `/` menu and loaded into their agents automatically.
+- A planning harness has the same parts. Its documents go to `docs/<name>/<topic>/` instead of `work/<name>/<topic>/`, and its entry skill also holds the interview questions.
 - The conventions skill exists only when the code was analyzed, and a hook script only when a hook uses its recipe. Each script is copied once into `.claude/hooks/harness-kit/` and shared by every harness and role that uses it; what differs per hook (for example `--formatter prettier`) is passed as arguments, which the preview shows.
 
 ## Hook recipes
@@ -144,7 +181,7 @@ Claude only picks recipes and their parameters; the script builds each hook from
 | Recipe | What it does | When it runs | Where it goes |
 |---|---|---|---|
 | `env-guard` | Asks before a Bash command that mentions a secret env file and is not already blocked by the deny rules (see "Protection settings") | Before every Bash command | The whole project, in `.claude/settings.json`, installed with the `.env` protection |
-| `output-check` | Checks that the role finished every item of its playbook checklist, and sends it back to work if not | When the role finishes | The agent file of the role that produces the final output, and of any role whose gaps would break the next step |
+| `output-check` | Checks that the role finished every item of its playbook checklist, and sends it back to work if not | When the role finishes | The agent file of the role that produces the final output, of any role whose gaps would break the next step, and of every role of a planning harness |
 | `bash-confirm` | Asks before a command that deletes files recursively or by force, discards or rewrites git history, pushes, publishes a package, deploys or drops data, and before project commands named for it (such as `npm run deploy`) | Before each Bash command of the role | The agent file of every role that can run commands |
 | `auto-format` | Formats the file with the project's formatter (Prettier, Biome, Black, Ruff, gofmt or rustfmt) | Right after the role writes or edits a file | The agent files of roles that write code, when the project has a formatter |
 | `lint-feedback` | Runs the project's linter (ESLint, Biome or Ruff) on the file and tells the role about any problems, so it fixes them before going on | Right after the role writes or edits a file | The agent files of roles that write code, when the project has a linter |
@@ -190,6 +227,7 @@ harness-kit never commits and never edits your `.gitignore`.
 | `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | Yes: records which files belong to which harness. The record includes your original request text |
 | `.claude/harness-kit/drafts/` | No: temporary drafts |
 | `work/<name>/` | Your call |
+| `docs/<name>/` (planning harness documents) | Your call: they are meant to be kept and reviewed, like other project documents |
 
 If your project runs a lint or format check over the whole folder (`eslint .`, `prettier --check .`), add `.claude/` (and `work/` if you commit it) to that tool's ignore list: the generated files follow Claude Code's formats, not your project's style. harness-kit does not change those tool settings.
 
@@ -201,11 +239,11 @@ If a new entry command does not appear in the `/` menu, run `/reload-skills`.
 
 | Folder | What it is | When it is used | Copied into your project? |
 |---|---|---|---|
-| `references/` | Guidance documents for Claude: designing roles (`role-design`), analyzing the code (`codebase-analysis`), starting from a template (`templates`), choosing hooks (`hook-selection`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`) and explaining the result (`usage-guide`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide | No |
+| `references/` | Guidance documents for Claude: designing roles (`role-design`), analyzing the code (`codebase-analysis`), starting from a template (`templates`), choosing hooks (`hook-selection`), planning teams and linked pairs (`planning-harness`), filling in the blueprint (`blueprint-schema`), writing agents and skills (`writing-agents`, `writing-skills`) and explaining the result (`usage-guide`) | `/harness-kit:new` reads each one at its stage: during design, and after install for the usage guide | No |
 | `agents/` | The read-only analysis agent `codebase-analyst`. It reads only files from the list `kit.mjs scan` made, has only the Read and Glob tools, and returns the project's conventions with their evidence files | `/harness-kit:new` starts it in a code project, before the design | No: its rules reach your project only as the conventions skill you approved in the preview |
-| `templates/` | Ready-made blueprints for common teams, with roles, playbooks, workflow and hooks already written and checked. There is one: `code-review` (the `/change-review` team) | `/harness-kit:new` starts from a template when the goal fits it, then adapts it to your project and language | No: a harness built from it is installed like any other, after the preview |
+| `templates/` | Ready-made blueprints for common teams, with roles, playbooks, workflow and hooks already written and checked. There are four: `code-review` (`/change-review`), `domain-planning` (`/domain-plan`), `content-production` (`/content`) and `research` (`/research`) | `/harness-kit:new` starts from a template when the goal fits it, then adapts it to your project and language | No: a harness built from it is installed like any other, after the preview |
 | `recipes/` | Vetted hook templates. Each recipe fixes the event, the hook type and the parameters it accepts. There are six, listed in "Hook recipes" above | The blueprint only names a recipe and its parameters; the script builds the actual hook from the recipe, so Claude never writes hook commands freely | Partly: the script of each recipe in use is copied once to `.claude/hooks/harness-kit/`, and the hook entries go into the agent files (`env-guard` into `settings.json`). `output-check` has no script and becomes a hook entry in the agent file |
-| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has five commands (`status`, `scan`, `plan`, `apply`, `validate`); `lib/` holds tooling detection and the analysis file list, validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the code analysis (`scan`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once). `/harness-kit:check` runs only `validate` | No |
+| `scripts/` | The Node.js part that must behave the same way every time. `kit.mjs` has five commands (`status`, `scan`, `plan`, `apply`, `validate`), and `plan` and `apply` take one blueprint, or two for a linked pair; `lib/` holds tooling detection and the analysis file list, validation, file rendering, the preview and approval code, the `settings.json` merge, and install with rollback | `/harness-kit:new` runs `kit.mjs` through Bash at the status check (`status`), the code analysis (`scan`), the preview (`plan`) and the install (`apply`, which checks the written files and rolls back on errors, then `validate` once). `/harness-kit:check` runs only `validate` | No |
 
 In short: `references/` guides Claude's judgment, `templates/` gives it a checked starting point, the agent in `agents/` can only read, `recipes/` limits what a hook can be, and `scripts/` does every file write and check. The safety rules therefore do not depend on Claude following instructions.
 
@@ -228,8 +266,8 @@ Layout:
 skills/new/          the /harness-kit:new skill
 skills/check/        the /harness-kit:check skill
 agents/              the read-only codebase-analyst agent
-references/          guidance the skill reads (role design, code analysis, templates, blueprint schema, writing agents and skills, hooks, usage)
-templates/           ready-made blueprints (code-review)
+references/          guidance the skill reads (role design, planning harnesses, code analysis, templates, blueprint schema, writing agents and skills, hooks, usage)
+templates/           ready-made blueprints (code-review, domain-planning, content-production, research)
 recipes/             vetted hook recipes (env-guard, output-check, bash-confirm, auto-format, lint-feedback, protect-paths)
 scripts/kit.mjs      the command-line script: status | scan | plan | apply | validate
 scripts/lib/         tooling detection and scan, validation, rendering, planning, settings merge, install with rollback

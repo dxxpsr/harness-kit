@@ -9,7 +9,7 @@ The analysis reads part of the project's code with a read-only agent and turns w
 Analyze when both are true:
 
 - **The project has code**: `status` shows a code manifest (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml` and the like), a language in `signals.tooling.languages`, or a source folder such as `src/` or `app/`.
-- **The team will read or change code**: feature development, bug fixing, code review, tests, refactoring, documentation of the code.
+- **The team will read or change code**: feature development, bug fixing, code review, tests, refactoring, documentation of the code, or a planning team whose designer designs around the existing code (`planning-harness.md`).
 
 Otherwise (a research, writing or content team, or an empty folder) skip this step and leave `conventions` out of the blueprint. Do not ask the user whether to analyze: the analysis only reads, and the user reviews its result in the preview.
 
@@ -34,7 +34,7 @@ Otherwise (a research, writing or content team, or an empty folder) skip this st
 5. **Write `conventions` into the blueprint** (Step 5 of `/harness-kit:new`):
    - `analyzedAt`: today's date as `YYYY-MM-DD`;
    - `commit`: `git.head` from the scan output, as printed; `null` when it is `null`;
-   - `roles`: the ids of the roles that read or change code, for example the planner, the implementer, the tester and the reviewer, but not a role that only writes a summary from other output files;
+   - `roles`: the ids of the roles that read or change code, for example the planner, the implementer, the tester and the reviewer, but not a role that only writes a summary from other output files. In a planning harness, that is the designer;
    - `sections`: the agent's sections after step 4.
 
    The field and its checks are described under "Code conventions" in `blueprint-schema.md`.

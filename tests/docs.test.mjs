@@ -11,8 +11,11 @@ import { parseFrontmatter } from '../scripts/lib/frontmatter.mjs';
 import { validateBlueprint } from '../scripts/lib/blueprint.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
+import {
+  renderFlowSection, renderInterviewSection, renderHandoffFormatSection, renderPlanHandoffSection, renderAfterHandoffSection,
+} from '../scripts/lib/render.mjs';
 import { SKILL_DESCRIPTION_MAX, SKILL_BODY_WARN_LINES } from '../scripts/lib/constants.mjs';
-import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { makeTempProject, removeTempProject, loadBlogPair } from './helpers.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const recipes = loadRecipes(join(ROOT, 'recipes'));
@@ -24,6 +27,7 @@ const readJson = (rel) => JSON.parse(read(rel));
 
 const REFERENCE_DOCS = [
   'role-design', 'blueprint-schema', 'writing-agents', 'writing-skills', 'hook-selection', 'usage-guide', 'codebase-analysis', 'templates',
+  'planning-harness',
 ];
 const ANALYST_AGENT = 'agents/codebase-analyst.md';
 // Hangul syllables and jamo. Docs are English; Korean is allowed only for trigger phrases in the skill description.
@@ -74,7 +78,11 @@ test('SKILL.md frontmatter', () => {
   assert.equal(data['argument-hint'], '[goal for the team you want]');
   // Model invocation must stay allowed so a plain-language request ("build me an agent team") can trigger the skill.
   assert.equal('disable-model-invocation' in data, false);
-  for (const phrase of ['build me an agent team', 'set up a harness team', '하네스 만들어줘', '하네스 팀 구성해줘', '에이전트 팀 구성해줘']) {
+  for (const phrase of [
+    'build me an agent team', 'set up a harness team', '하네스 만들어줘', '하네스 팀 구성해줘', '에이전트 팀 구성해줘',
+    // Planning harnesses and linked pairs must be reachable in plain language too.
+    'make a planning team', 'a team from planning to implementation', '기획 팀 만들어줘', '설계 팀 만들어줘', '기획부터 구현까지 팀 만들어줘',
+  ]) {
     assert.ok(description.includes(phrase), `description must list the trigger phrase: ${phrase}`);
   }
   assert.ok(body.split('\n').length <= SKILL_BODY_WARN_LINES, 'SKILL.md body must stay within the recommended line limit');
@@ -100,6 +108,24 @@ test('SKILL.md drives kit.mjs through the plugin root with an explicit project a
   assert.match(body, /--approved <approval-code>/);
   assert.match(body, /APPROVAL_MISMATCH/);
   assert.ok(body.includes('.claude/harness-kit/drafts/<name>.blueprint.json'), 'the draft path must be stated');
+  // A linked pair: both drafts, the planning draft first, in the same order for plan and apply (the approval code
+  // depends on the order).
+  const drafts = '"<project-root>/.claude/harness-kit/drafts/<p>.blueprint.json" "<project-root>/.claude/harness-kit/drafts/<e>.blueprint.json"';
+  assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" plan ${drafts} --project "<project-root>"`), 'the pair plan form must be given exactly');
+  assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" apply ${drafts} --approved <approval-code> --project "<project-root>"`), 'the pair apply form must be given exactly');
+  // Cancel deletes both drafts of a pair.
+  assert.ok(body.includes(`rm -f ${drafts}`), 'cancel must delete both drafts of a pair');
+});
+
+test('SKILL.md builds planning harnesses and linked pairs, and never links to an installed harness', () => {
+  const { body } = parseFrontmatter(read('skills/new/SKILL.md'));
+  // Phase 3: planning harnesses are no longer "planned for a later version".
+  assert.doesNotMatch(body, /planning harness(?:es)? (?:are|is) planned|offer an execution harness for the same goal/i);
+  assert.ok(body.includes('`kind: "planning"`') && body.includes('`kind: "execution"`'), 'Step 2 must name both kinds');
+  assert.ok(body.includes('the kind is the first question of Step 3'), 'an unclear kind is the first design question');
+  assert.ok(body.includes('${CLAUDE_PLUGIN_ROOT}/references/planning-harness.md'), 'Step 2 must read planning-harness.md');
+  assert.ok(body.includes('Never put a link to an already installed harness in a blueprint'), 'Rule 5 must forbid links to installed harnesses');
+  assert.ok(body.includes('`<p>.blueprint.json`') && body.includes('`<e>.blueprint.json`'), 'Step 5 must name the two pair drafts');
 });
 
 test('I1: SKILL.md uses no dynamic-context commands; the Node check is a normal Bash call', () => {
@@ -174,10 +200,111 @@ test('hook-selection.md and the schema no longer call the phase-2 features plann
   for (const text of ['HOOK_PARAM_NOT_DETECTED', 'signals.tooling.formatters', 'signals.tooling.linters', 'signals.tooling.lockfiles', 'signals.tooling.migrationDirs']) {
     assert.ok(md.includes(text), `hook-selection.md must mention ${text}`);
   }
-  // `conventions` is supported now; only `links` and `sharedSkills` remain unsupported.
+  // `conventions`, `kind: "planning"` and `links` are supported now; only `sharedSkills` remains unsupported.
   const schema = read('references/blueprint-schema.md');
   assert.doesNotMatch(schema, /`conventions`[^\n]*NOT_SUPPORTED_YET/);
-  assert.match(schema, /`links`, `sharedSkills`[^\n]*NOT_SUPPORTED_YET/);
+  assert.doesNotMatch(schema, /`links`[^\n]*NOT_SUPPORTED_YET/);
+  assert.doesNotMatch(schema, /"planning"[^\n]*NOT_SUPPORTED_YET/);
+  assert.match(schema, /^\| `sharedSkills` \|[^\n]*NOT_SUPPORTED_YET/m);
+});
+
+/**
+ * Every upper-case code literal in the given source files.
+ * @param {string[]} files
+ * @returns {Set<string>}
+ */
+function codesIn(files) {
+  const literal = /'([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)'/g;
+  return new Set(files.flatMap((f) => [...read(f).matchAll(literal)].map((m) => m[1])));
+}
+
+// The codes phase 3 added for planning blueprints and linked pairs.
+const PLANNING_BLUEPRINT_CODES = [
+  'BP_FIELD_NOT_FOR_KIND', 'BP_OUTPUTSDIR_UNSAFE', 'BP_INTERVIEW_INVALID', 'BP_HANDOFF_MISSING', 'BP_FLOW_OUTPUT_RESERVED',
+  'BP_HANDOFF_UNCHECKED', 'BP_LINKS_INVALID',
+];
+const PLAN_LEVEL_CODES = ['LINK_TARGET_NOT_IN_PLAN', 'PAIR_INVALID', 'NAME_COLLISION'];
+
+test('blueprint-schema.md names every blueprint and plan-level code the code emits', () => {
+  // Why: Claude looks each [error] code up in this file to fix the draft. blueprint.mjs holds the per-blueprint checks,
+  // links.mjs the checks of a plan as a whole (links and pairs).
+  const emitted = codesIn(['scripts/lib/blueprint.mjs', 'scripts/lib/links.mjs']);
+  for (const code of [...PLANNING_BLUEPRINT_CODES, ...PLAN_LEVEL_CODES, 'BP_NOT_OBJECT']) {
+    assert.ok(emitted.has(code), `the code collector missed ${code}`);
+  }
+  const schema = read('references/blueprint-schema.md');
+  assert.deepEqual([...emitted].filter((c) => !schema.includes(c)).sort(), [], 'codes missing from blueprint-schema.md');
+});
+
+test('SKILL.md says how to fix every planning and pair code', () => {
+  // Why: Step 6 is the table Claude follows on exit 1 (and on the BP_HANDOFF_UNCHECKED warning before approval).
+  const { body } = parseFrontmatter(read('skills/new/SKILL.md'));
+  const emitted = codesIn(['scripts/lib/blueprint.mjs', 'scripts/lib/links.mjs']);
+  for (const code of [...PLANNING_BLUEPRINT_CODES, ...codesIn(['scripts/lib/links.mjs'])]) {
+    assert.ok(emitted.has(code), `the code is no longer emitted: ${code}`);
+    assert.ok(body.includes(`\`${code}\``), `SKILL.md must name ${code}`);
+  }
+});
+
+test('the docs name the sections the renderer generates for planning harnesses and pairs, as rendered', () => {
+  // Why: Claude must recognize these sections as generated (and never write or translate them), so the docs have to
+  // quote the exact headings. They are read from the renderer, not copied, so a renamed heading fails here.
+  const [planning, execution] = loadBlogPair();
+  const firstLine = (/** @type {string} */ text) => text.split('\n')[0];
+  const headings = [
+    renderFlowSection(planning), renderInterviewSection(planning), renderHandoffFormatSection(),
+    renderPlanHandoffSection(planning), renderAfterHandoffSection(execution),
+  ].map(firstLine);
+  for (const h of headings) assert.match(h, /^## .+ \(generated by harness-kit\)$/);
+  // The four fixed headings of handoff.md, from the rendered format.
+  const handoffHeadings = [...renderHandoffFormatSection().matchAll(/^## (?!.*generated by harness-kit).+$/gm)].map((m) => m[0]);
+  assert.deepEqual(handoffHeadings, ['## Confirmed decisions', '## Tasks', '## Open items', '## References']);
+  for (const file of ['references/planning-harness.md', 'references/writing-skills.md']) {
+    const md = read(file);
+    for (const h of headings) assert.ok(md.includes(h), `${file} must name ${h}`);
+  }
+  const guide = read('references/planning-harness.md');
+  for (const h of handoffHeadings) assert.ok(guide.includes(h), `planning-harness.md must name the handoff heading ${h}`);
+  // The schema lists the generated files and sections too.
+  const schema = read('references/blueprint-schema.md');
+  for (const h of headings.slice(1)) assert.ok(schema.includes(h), `blueprint-schema.md must name ${h}`);
+});
+
+test('the planning checklist items the docs prescribe are the ones the domain-planning template uses', () => {
+  // Why: hook-selection.md and planning-harness.md tell Claude which items every planning checklist carries; the
+  // checked template must agree, or Claude would copy wording that no playbook uses.
+  const template = /** @type {{ hooks: Array<{ recipe: string, scope: string, params: { checklist?: string[] } }>, flow: Array<{ role: string }> }} */ (readJson('templates/domain-planning.json'));
+  const lastRole = template.flow[template.flow.length - 1].role;
+  const checklistOf = (/** @type {string} */ role) => template.hooks.find((h) => h.recipe === 'output-check' && h.scope === `role:${role}`)?.params.checklist ?? [];
+  const documentItems = ['Decision rationale section filled in', 'Open items section filled in'];
+  const handoffItems = ['Confirmed decisions section filled in', 'Tasks section filled in', 'Open items section filled in', 'References section filled in'];
+  for (const { role } of template.flow) {
+    const items = checklistOf(role);
+    for (const item of role === lastRole ? handoffItems : documentItems) assert.ok(items.includes(item), `${role}: ${item}`);
+  }
+  for (const file of ['references/hook-selection.md', 'references/planning-harness.md']) {
+    const md = read(file);
+    for (const item of [...documentItems, ...handoffItems]) assert.ok(md.includes(`\`${item}\``), `${file} must name the checklist item ${item}`);
+  }
+});
+
+test('every template file a reference doc points to exists', () => {
+  const docs = REFERENCE_DOCS.map((name) => read(`references/${name}.md`)).join('\n');
+  const paths = [...docs.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/templates\/([a-z0-9-]+\.json)/g)].map((m) => m[1]);
+  assert.ok(paths.includes('domain-planning.json'), 'the schema points to the planning template as the complete planning example');
+  for (const file of paths) assert.ok(existsSync(join(ROOT, 'templates', file)), `templates/${file} is referenced but missing`);
+});
+
+test('templates.md explains the designer removal and the linked pair the way the templates support them', () => {
+  const md = read('references/templates.md');
+  // The inputs after removing the designer, as tests/templates.test.mjs plans them.
+  for (const text of ['"domain.md and spec.md"', '"domain.md, spec.md, and plan.md"']) assert.ok(md.includes(text), text);
+  const start = md.indexOf('## Linked pair from two templates\n');
+  assert.ok(start >= 0, 'templates.md must have the linked pair section');
+  const pair = md.slice(start);
+  for (const text of ['`<domain>-plan`', '"links": { "feeds": ["<domain>"] }', '"links": { "planFrom": "<domain>-plan" }', '`docs/<domain>-plan`', 'projectBaseline']) {
+    assert.ok(pair.includes(text), `the linked pair section must mention ${text}`);
+  }
 });
 
 test('blueprint-schema.md names every conventions and hook parameter code the code emits', () => {
@@ -316,14 +443,51 @@ function readmeStructure(md) {
   return result;
 }
 
+// The section headings of the tables the README tests read, per language.
+const README_SECTIONS = {
+  'README.md': { recipes: '## Hook recipes', templates: '## Templates', kinds: { execution: 'execution', planning: 'planning' } },
+  'README.ko.md': { recipes: '## Hook 레시피', templates: '## 템플릿', kinds: { execution: '실행', planning: '기획' } },
+};
+
 test('both READMEs list every hook recipe in a table, and no other id', () => {
   // Why: the READMEs tell users which automatic rules a harness can have. A recipe added or removed in recipes/ must
   // show up in both languages, and the README must not promise a hook that does not exist.
   const folders = readdirSync(join(ROOT, 'recipes'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
   for (const file of READMES) {
-    const ids = [...read(file).matchAll(/^\| `([a-z0-9-]+)` \|/gm)].map((m) => m[1]);
+    const ids = tableIds(read(file), README_SECTIONS[/** @type {'README.md' | 'README.ko.md'} */ (file)].recipes);
     assert.deepEqual([...ids].sort(), folders, `${file}: recipe table`);
   }
+});
+
+test('both READMEs list every template with its real command and kind, and no other', () => {
+  // Why: users pick a team by these rows. A template added to templates/ must show up in both languages, and the
+  // command and kind shown must be the ones the template installs.
+  const files = readdirSync(join(ROOT, 'templates')).filter((f) => f.endsWith('.json')).sort();
+  for (const file of READMES) {
+    const { templates: heading, kinds } = README_SECTIONS[/** @type {'README.md' | 'README.ko.md'} */ (file)];
+    const md = read(file);
+    assert.deepEqual(tableIds(md, heading).map((id) => `${id}.json`).sort(), files, `${file}: templates table`);
+    for (const f of files) {
+      const bp = /** @type {{ name: string, kind: 'execution' | 'planning' }} */ (readJson(`templates/${f}`));
+      const id = f.replace(/\.json$/, '');
+      const row = new RegExp(`^\\| \`${id}\` \\| \`/${bp.name}\` \\| ${kinds[bp.kind]} \\|`, 'm');
+      assert.match(md, row, `${file}: the ${id} row must show /${bp.name} and its kind`);
+    }
+  }
+});
+
+test('both READMEs describe planning harnesses and linked pairs as available', () => {
+  for (const file of READMES) {
+    const md = read(file);
+    for (const text of ['/blog-plan', '/blog', 'handoff.md', 'interview.md', '`docs/<name>/`', 'planning-harness', 'domain-planning', '/domain-plan']) {
+      assert.ok(md.includes(text), `${file} must mention ${text}`);
+    }
+  }
+  // Only editing (and linking) an installed harness is still planned; planning harnesses are not.
+  const plannedEn = read('README.md').split('\n').filter((l) => /planned|not yet/i.test(l));
+  for (const line of plannedEn) assert.doesNotMatch(line, /planning|design/i, `README.md: ${line}`);
+  const plannedKo = read('README.ko.md').split('\n').filter((l) => /예정|아직 지원/.test(l));
+  for (const line of plannedKo) assert.doesNotMatch(line, /기획|설계/, `README.ko.md: ${line}`);
 });
 
 test('README.md and README.ko.md stay structurally parallel', () => {

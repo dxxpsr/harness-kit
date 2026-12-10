@@ -35,6 +35,7 @@ Each command recipe's script is copied once into `.claude/hooks/harness-kit/` an
 - **The checklist comes from that role's playbook.** Copy the items of the playbook's `## Checklist` section into `params.checklist` verbatim: the same wording, the same order, at most 10 items.
 - Why verbatim: the hook does not open any files. It reads only the agent's final message (`last_assistant_message`) and checks it against the checklist. The playbook's completion report repeats every checklist item with done or not done, so the hook can judge it. If the wording differs, the hook may send the agent back for work it already did.
 - Good items are short phrases that the agent can report as done or not done: `Changed files listed`, `Tests pass`, `Acceptance criteria checked`. Do not use file paths, commands or multi-line text.
+- **In a planning harness, put an `output-check` on every role.** Each document feeds the later documents and the handoff, so a gap is cheapest to catch where it is written. The checklist of each role that writes a document other than `handoff.md` includes `Decision rationale section filled in` and `Open items section filled in`. The checklist of the role that writes `handoff.md` covers its four sections (`Confirmed decisions section filled in`, `Tasks section filled in`, `Open items section filled in`, `References section filled in`), together with its review items. Without an `output-check` on that role, `plan` warns `BP_HANDOFF_UNCHECKED` (`planning-harness.md`, "Hooks").
 - Avoid scope `entry`. It judges the main conversation's final message, and it can fire whenever the main conversation stops while `/<name>` is active, including at user checkpoints, which pushes Claude to continue instead of waiting for the user. Use role scope.
 
 Example (`hooks[]` entry for the feature reviewer):
@@ -43,6 +44,8 @@ Example (`hooks[]` entry for the feature reviewer):
 { "recipe": "output-check", "scope": "role:reviewer",
   "params": { "checklist": ["Every changed file reviewed", "Acceptance criteria checked", "Findings ranked by severity"] } }
 ```
+
+Planning roles have no `Bash` and change no code, so the recipes below do not apply to them. The execution harness of a linked pair gets its hooks by the same rules as any execution harness.
 
 ## `bash-confirm` goes on every role that can run commands
 

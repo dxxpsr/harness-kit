@@ -1,12 +1,12 @@
 ---
 name: new
-description: "Designs and installs a project-scoped AI work team (a harness) from a goal stated in plain language: role agents, each with its own playbook skill, an entry command that runs them in order, vetted hooks, and .env protection. No harness file is installed until the user approves the exact preview. Use when the user asks to build an agent team, a harness, or a multi-agent workflow, with or without a goal, for example 'set up a harness team', 'set up an agent team', 'build me an agent team for feature development', 'make a team that fixes failing tests'. Users may also ask in Korean, for example '하네스 팀 구성해줘', '에이전트 팀 구성해줘', '하네스 만들어줘', '하네스 구성해줘', '에이전트 팀 만들어줘', '기능 개발 팀 만들어줘'."
+description: "Designs and installs a project-scoped AI work team (a harness) from a goal stated in plain language: role agents, each with its own playbook skill, an entry command that runs them in order, vetted hooks, and .env protection. It builds teams that do the work, planning teams that write the domain, spec, design and work-plan documents before a build, or both as a linked pair where the second team builds from the first one's handoff. No harness file is installed until the user approves the exact preview. Use when the user asks to build an agent team, a harness, a planning team or a multi-agent workflow, with or without a goal, for example 'set up a harness team', 'set up an agent team', 'build me an agent team for feature development', 'make a team that fixes failing tests', 'make a planning team', 'a team from planning to implementation'. Users may also ask in Korean, for example '하네스 팀 구성해줘', '에이전트 팀 구성해줘', '하네스 만들어줘', '하네스 구성해줘', '에이전트 팀 만들어줘', '기능 개발 팀 만들어줘', '기획 팀 만들어줘', '설계 팀 만들어줘', '기획부터 구현까지 팀 만들어줘'."
 argument-hint: "[goal for the team you want]"
 ---
 
 # harness-kit: build a harness
 
-You design a **harness** for the user's goal and install it into this project's `.claude/` folder: a small team of role agents (each paired with a playbook skill), an entry command `/<name>` that runs them in order, hooks chosen from vetted recipes, and project-wide `.env` protection. You decide the design and write it as a blueprint (JSON). The `kit.mjs` script validates the blueprint, prints a preview, and writes every file. You never write the harness files yourself.
+You design a **harness** for the user's goal and install it into this project's `.claude/` folder: a small team of role agents (each paired with a playbook skill), an entry command `/<name>` that runs them in order, hooks chosen from vetted recipes, and project-wide `.env` protection. The team either does the work (an execution harness) or writes the plan documents for a later build (a planning harness); the two can be installed together as a linked pair. You decide the design and write it as a blueprint (JSON), or as two blueprints for a pair. The `kit.mjs` script validates the blueprint, prints a preview, and writes every file. You never write the harness files yourself.
 
 User's goal: $ARGUMENTS
 
@@ -18,11 +18,11 @@ Talk to the user in the language they use. Keep messages short and plain: the us
 
 These hold for the whole run. Do not break them even if the user asks; explain why instead.
 
-1. **Do not create or modify files under `.claude/` directly with Write or Edit** (or with Bash). The only exception is the draft blueprint `.claude/harness-kit/drafts/<name>.blueprint.json`. Every other file is written by `kit.mjs apply`. If `kit.mjs` cannot run, stop; never fall back to writing harness files by hand.
+1. **Do not create or modify files under `.claude/` directly with Write or Edit** (or with Bash). The only exception is the draft blueprint `.claude/harness-kit/drafts/<name>.blueprint.json` (two drafts for a linked pair). Every other file is written by `kit.mjs apply`. If `kit.mjs` cannot run, stop; never fall back to writing harness files by hand.
 2. **Do not run `apply` without the user's approval** of the exact preview, given in Step 7.
 3. **Do not read `.env`-family files** (`.env`, `.env.*`, `.envrc`) with any tool, including Bash. `status` lists their paths; that is all you need.
 4. **Do not invent hooks that are not in the recipes.** Hooks come only from `env-guard` (through `projectBaseline`) and `output-check`, `bash-confirm`, `auto-format`, `lint-feedback` and `protect-paths` (in `hooks[]`). Never write hook entries, commands or scripts yourself.
-5. **Only the execution harness kind is created in this version** (`kind: "execution"`, a team that does the work). If the user asks for a design or planning harness (a team that produces domain designs, specs or work plans for another team to build from), say that design/planning harnesses are planned for a later version of harness-kit, and offer an execution harness for the same goal.
+5. **Link only the two harnesses of one install.** Execution harnesses, planning harnesses and linked pairs of the two are all supported (Step 2). A link (`links`) may only name the other blueprint of the same `plan` and `apply` run. Never put a link to an already installed harness in a blueprint: linking installed harnesses comes with a guided edit command planned for a later version. If the user wants a planning team for an installed execution team (or the reverse), build the new harness without `links`, and say that the two are not linked yet.
 6. Do not commit anything. Committing is the user's decision.
 
 ## Running kit.mjs
@@ -35,6 +35,13 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" scan --project "<project-root>"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" plan "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json" --project "<project-root>"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" apply "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json" --approved <approval-code> --project "<project-root>"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" validate --project "<project-root>"
+```
+
+For a linked pair, `plan` and `apply` take both drafts, the planning draft `<p>` first and the execution draft `<e>` second, always in this order (the approval code depends on it):
+
+```text
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" plan "<project-root>/.claude/harness-kit/drafts/<p>.blueprint.json" "<project-root>/.claude/harness-kit/drafts/<e>.blueprint.json" --project "<project-root>"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.mjs" apply "<project-root>/.claude/harness-kit/drafts/<p>.blueprint.json" "<project-root>/.claude/harness-kit/drafts/<e>.blueprint.json" --approved <approval-code> --project "<project-root>"
 ```
 
 - `<project-root>` is the absolute path of the directory Claude Code was started in (your primary working directory), even if the shell has moved elsewhere. Always pass it explicitly, and keep every path in double quotes: paths may contain spaces.
@@ -54,7 +61,7 @@ Run `node --version` with the Bash tool.
 
 Run `status`. It prints JSON. Use it like this:
 
-- `harnesses`: names already installed. A new harness needs a different name. This version cannot modify an existing harness: if the user wants to change one, say a guided edit command is planned; for now they can edit its files directly, or build a new harness under a new name.
+- `harnesses`: the installed harnesses, each with its `name`, `kind` (`execution` or `planning`), `roles`, `hooks` and `links` (`{ "planFrom": "<planning harness>" }`, `{ "feeds": ["<execution harness>"] }`, or `null`). A new harness needs a different name. This version cannot modify an existing harness or link a new harness to it (Rule 5): if the user wants to change one, say a guided edit command is planned; for now they can edit its files directly, or build a new harness under a new name.
 - `agents`, `skills`: names already taken in `.claude/`. Do not reuse them.
 - `commands.project`, `commands.personal`: names of existing command files (`.claude/commands/`, in the project and in the user's home). The harness name must not equal any of these: the new entry skill would replace or collide with that command, and `plan` reports `NAME_COLLISION`.
 - `personalSkills`: the entry command name must not equal any of these (a personal skill would hide it).
@@ -67,7 +74,15 @@ Run `status`. It prints JSON. Use it like this:
 
 ### Step 2. Analyze the goal
 
-Once you have a goal (if there is none, first see "When there is no goal" below), read `${CLAUDE_PLUGIN_ROOT}/references/templates.md` before you design roles. When the goal matches a template, start from it as that file describes.
+Once you have a goal (if there is none, first see "When there is no goal" below), decide the kind of harness first:
+
+- **Execution** (`kind: "execution"`): a team that does the work, such as code changes, a review, a text or a research report. Most requests are this kind.
+- **Planning** (`kind: "planning"`): a team that writes domain, spec, design and work-plan documents for a later build, ending in a handoff document. The user wants the plan, not the work itself ("a team that writes the spec and the design first").
+- **Both** (a linked pair): a planning harness and an execution harness installed together, where the execution team builds from the planning team's handoff ("from planning to implementation", "with a separate planning team").
+
+If the request alone does not make the kind clear (it talks about planning or design as well as doing the work, or it is ambiguous), the kind is the first question of Step 3: multiple choice with these three options and a recommended default (the kind closest to the request's wording). Ask it now, before you design the roles, because the answer changes them; ask the other design questions after it. For planning or both, read `${CLAUDE_PLUGIN_ROOT}/references/planning-harness.md` and follow it together with the files below.
+
+Then read `${CLAUDE_PLUGIN_ROOT}/references/templates.md` before you design roles. When the goal matches a template, start from it as that file describes (for a pair, from one template for each harness, or from one template and a designed team).
 
 Otherwise, read `${CLAUDE_PLUGIN_ROOT}/references/role-design.md` and follow it. Decide the final deliverable, the roles, the workflow (one output file per step) and the harness name. Either way, read the "Name derivation" section of `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md` now, before choosing the name (you read the whole file in Step 5).
 
@@ -83,11 +98,11 @@ Ask with AskUserQuestion: one question with one option per team. Each option say
 
 ### Step 2b. Analyze the codebase (code projects only)
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/codebase-analysis.md` and follow it. In a code project whose team will read or change code, you run `scan`, start the read-only `harness-kit:codebase-analyst` agent, and turn the rules it finds into the blueprint's `conventions`. Otherwise skip this step.
+Read `${CLAUDE_PLUGIN_ROOT}/references/codebase-analysis.md` and follow it. In a code project whose team will read or change code, you run `scan`, start the read-only `harness-kit:codebase-analyst` agent, and turn the rules it finds into the blueprint's `conventions`. This includes a planning harness in a code project when one of its roles reads the code (the designer, who designs around it). For a linked pair, analyze once and link the conventions in each blueprint to its own roles that read or change code. Otherwise skip this step.
 
 ### Step 3. Ask what the design needs
 
-- Ask only what would change the design: the form of the deliverable, whether an independent review step is wanted, the scope, or the name when it is ambiguous. Skip anything the request already answers. Zero questions is fine.
+- Ask only what would change the design: the kind of harness when Step 2 left it open (always the first question), the form of the deliverable, whether an independent review step is wanted, the scope, or the name when it is ambiguous. Skip anything the request already answers. Zero questions is fine.
 - Ask with AskUserQuestion. One call holds up to 4 questions; when you need more, or an answer raises a new decision, ask again in another call. There is no limit on the number of questions or rounds. Every question is multiple choice and has a default: put the recommended option first and mark it as recommended. If AskUserQuestion is not available, ask the same questions as numbered options in plain text and wait for the answer (the same applies in Step 7).
 - Do not ask about tools, hooks or protection. You decide them (Step 4), and the user reviews them in the preview.
 
@@ -100,26 +115,31 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/hook-selection.md` and follow it.
 Read `${CLAUDE_PLUGIN_ROOT}/references/blueprint-schema.md`, `${CLAUDE_PLUGIN_ROOT}/references/writing-agents.md` and `${CLAUDE_PLUGIN_ROOT}/references/writing-skills.md`, and follow them.
 
 - Write the draft with the Write tool to `<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json`. Overwrite the same file for every revision.
+- **Linked pair**: write two drafts in the same folder, `<p>.blueprint.json` for the planning harness and `<e>.blueprint.json` for the execution harness (names as in "Linked pairs" of `planning-harness.md`). Each links to the other, both have the same `projectBaseline`, and their output folders do not overlap.
 - Claude Code treats `.claude/` as a sensitive folder and may ask the user to allow this write. Before the first write, tell the user in one line that you are saving a draft for the preview and nothing is installed yet. If the write is refused, explain that the preview needs the draft, show the planned roles in plain words, and stop; never write the draft anywhere else.
-- **Language**: write the role descriptions and bodies, the playbooks, and the entry description and body in the user's request language, and set `language` accordingly: `"ko"` for Korean, `"en"` for English. For any other language, write them in English, set `"en"`, and tell the user. The text the script inserts (`## Procedure`, `## Workflow (generated by harness-kit)`, the playbook description prefix) stays in English; do not translate it or write it yourself.
-- Put the user's original request in `goal.request` verbatim. It is stored in the harness record.
+- **Language**: write the role descriptions and bodies, the playbooks, and the entry description and body in the user's request language, and set `language` accordingly: `"ko"` for Korean, `"en"` for English. For any other language, write them in English, set `"en"`, and tell the user. The text the script inserts (`## Procedure`, `## Workflow (generated by harness-kit)`, the playbook description prefix, and for planning harnesses and pairs the `Interview`, `Handoff format`, `Plan handoff` and `After the handoff` sections) stays in English; do not translate it or write it yourself.
+- Put the user's original request in `goal.request` verbatim. It is stored in the harness record. For a pair, put the same request in both drafts.
 
 ### Step 6. Preview with plan
 
-Run `plan`.
+Run `plan` (for a pair, with both drafts, the planning draft first).
 
-- **Exit 0**: show the printed preview to the user **as is**: the whole output in one code block, every line, untranslated and unshortened, including the hook commands, the settings additions, the file list and the `Approval code:` line. After it, add a short explanation in the user's language: what each role does, what each hook does in plain words, what the code conventions are when the preview lists them (`codebase-analysis.md`), and any `[warning]` lines. Never replace the preview with a summary.
-- **Exit 1**: the output lists `[error] CODE (path): message` lines and/or `[conflict]` files. Fix the blueprint (never files on disk) and run `plan` again. Do not show a preview with errors and do not ask for approval.
+- **Exit 0**: show the printed preview to the user **as is**: the whole output in one code block, every line, untranslated and unshortened, including the hook commands, the settings additions, the file list and the `Approval code:` line. After it, add a short explanation in the user's language: what each role does, what each hook does in plain words, what the code conventions are when the preview lists them (`codebase-analysis.md`), for a planning harness what the interview asks and where the documents go, for a pair the order of use (`[Links]`, `planning-harness.md`), and any `[warning]` lines. Never replace the preview with a summary.
+  - A `BP_HANDOFF_UNCHECKED` warning means the role that writes `handoff.md` has no `output-check` hook. Add one with that role's playbook checklist (`hook-selection.md`) and run `plan` again before you ask for approval.
+- **Exit 1**: the output lists `[error] CODE (path): message` lines and/or `[conflict]` files. Fix the blueprint (never files on disk) and run `plan` again. Do not show a preview with errors and do not ask for approval. For a pair, a path that starts with `[<name>]` names the draft to fix; a line without a path is about both drafts.
 
   | Problem | Fix |
   |---|---|
   | `BP_*`, `HOOK_PARAM_*`, `NOT_SUPPORTED_YET` | Fix the named field (see `blueprint-schema.md`) |
+  | `BP_FIELD_NOT_FOR_KIND`, `BP_OUTPUTSDIR_UNSAFE`, `BP_INTERVIEW_INVALID`, `BP_HANDOFF_MISSING`, `BP_FLOW_OUTPUT_RESERVED`, `BP_LINKS_INVALID` | Fix the named field (see `blueprint-schema.md` and `planning-harness.md`) |
+  | `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan. Links only point to the other blueprint of the same plan: correct the name, or remove `links` (an installed harness cannot be linked, Rule 5) |
+  | `PAIR_INVALID` | The two drafts do not form a linked pair. Fix them as the message says (see "Linked pairs" in `planning-harness.md`) |
   | `CONVENTIONS_EVIDENCE_MISSING`, `BP_CONVENTIONS_*` | Fix or remove the rule the line names (see "Errors from `plan`" in `codebase-analysis.md`). Never invent evidence |
   | `HOOK_PARAM_NOT_DETECTED` | The project does not have that formatter or linter. Use a detected one (the message names them), or remove the hook |
   | `HOOK_PARAM_CHOICE` | Use one of the allowed values the message lists |
   | `[conflict]` file, or "A harness with the same name already exists." | Choose another harness name or role id |
   | `ENTRY_SHADOWED` | Choose another harness name |
-  | `NAME_COLLISION` | An existing command, agent or skill already uses a generated name. Choose another harness name (or role id, if the line names a playbook or an agent) |
+  | `NAME_COLLISION` | An existing command, agent or skill already uses a generated name, or both harnesses of a pair would install the same one. Choose another harness name (or role id, if the line names a playbook or an agent) |
   | `SETTINGS_PARSE` | The blueprint cannot fix this. Show the `SETTINGS_PARSE` line to the user verbatim. It says either that the file could not be parsed (the user fixes the file), or that it is valid JSON the script cannot rewrite safely, or that it is valid JSON with an unexpected structure (for example `permissions` is not an object; the user fixes the file). For the cannot-rewrite case it ends with entries to add by hand (`Add these entries by hand instead, ...: {...}`) in the shape of `settings.json`: relay that JSON as is, so the user can merge it into `.claude/settings.json` and run `/harness-kit:new` again. Then stop. Never edit `settings.json` yourself |
   | `RECORD_PARSE`, or a conflict on `.claude/harness-kit/_project.json` | A harness-kit record is broken. Tell the user which file, and stop |
 
@@ -138,18 +158,18 @@ Ask with AskUserQuestion, one question, three options:
 
 - **Approve**: go to Step 8.
 - **Request changes**: get the change (from the free-text answer or a follow-up message), update the draft, and go back to Step 6: new preview shown as is, new approval code, ask again. If the user wants `.env` protection off, explain what it protects first, and set `projectBaseline.envProtection` to `false` only if they confirm.
-- **Cancel**: delete the draft with Bash: `rm -f "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json"`. Tell the user nothing was installed, and stop.
+- **Cancel**: delete the draft with Bash: `rm -f "<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json"`. For a pair, delete both drafts in the same command: `rm -f "<project-root>/.claude/harness-kit/drafts/<p>.blueprint.json" "<project-root>/.claude/harness-kit/drafts/<e>.blueprint.json"`. Tell the user nothing was installed, and stop.
 - Anything else (no answer, an unclear answer) is not approval. Ask again.
 
 ### Step 8. Install with apply
 
-Run `apply` with `--approved <approval-code>`, where the code is the `Approval code:` line of the preview the user just approved. Never use a code from an older preview, from memory, or a guess.
+Run `apply` with `--approved <approval-code>`, where the code is the `Approval code:` line of the preview the user just approved. Never use a code from an older preview, from memory, or a guess. For a pair, pass both drafts in the same order as in `plan`, the planning draft first; one approval installs both harnesses, or neither.
 
-- **`Installed.`** (exit 0): the written files are listed and the draft is deleted. If `[warning]` lines follow the list (for example `APPLY_DRAFT_KEPT`: the draft could not be deleted), mention them. Then run `validate` once. The expected result is `No problems found.` or warnings only. Any error there is about files outside this harness (apply already checked its own files): mention it, and do not fix the user's files. Go to Step 9.
+- **`Installed.`** (exit 0): the written files are listed and the draft is deleted (both drafts for a pair). If `[warning]` lines follow the list (for example `APPLY_DRAFT_KEPT`: the draft at the path it names could not be deleted), mention them. Then run `validate` once. The expected result is `No problems found.` or warnings only. Any error there is about files outside this harness (apply already checked its own files): mention it, and do not fix the user's files. Go to Step 9.
 - **`APPROVAL_MISMATCH`**: the blueprint or the project changed after the preview, and nothing was written. Run `plan` again, show the new preview as is, and ask for approval again (Step 7). Never retry `apply` with a different code.
 - **Output contains `WARNING: Rollback incomplete.`** (exit 1): the install failed and some files could not be restored. Show the whole output to the user verbatim in a code block, say that some files may not be in their state before the install and that the listed files must be checked by hand, and stop. Do not retry and do not fix files yourself.
 - **`APPLY_WRITE_FAILED`** (exit 1): a file could not be read or written (for example a full disk or a missing permission). The blueprint is not the cause. Show the error lines as is, say whether the output ends with `Everything was rolled back.` or `Nothing was written.`, and stop. Do not change the blueprint and do not retry.
-- **Any other failure** (exit 1; the output usually ends with `Everything was rolled back.` or `Nothing was written.`; if it only lists `[error]` lines, the draft no longer validates, so treat it like a Step 6 exit 1): nothing was installed. Fix the blueprint from the error lines and go back to Step 6; the user must approve the new preview. Do this at most 2 times. If it still fails, show the error lines as is, say that nothing was installed and that the draft is kept at its path, and stop.
+- **Any other failure** (exit 1; the output usually ends with `Everything was rolled back.` or `Nothing was written.`; if it only lists `[error]` lines, the draft no longer validates, so treat it like a Step 6 exit 1): nothing was installed. Fix the blueprint from the error lines and go back to Step 6; the user must approve the new preview. Do this at most 2 times. If it still fails, show the error lines as is, say that nothing was installed and that the draft is kept at its path (both drafts for a pair), and stop.
 - **Exit 2**: if the output says `Blueprint file is not valid JSON`, the draft changed after the preview: rewrite it as valid JSON and go back to Step 6 (new preview, new approval). Otherwise check the command and run it once more; if it fails again, report the message and stop.
 
 ### Step 9. Explain the result

@@ -27,7 +27,9 @@ Before you start, follow the procedure and checklist in the `<name>-<id>-playboo
 
 For the roles listed in `conventions.roles`, the same section also says: "Also follow the code conventions in the `<name>-conventions` skill whenever you write or review code."
 
-So do not write your own `## Procedure` section, and do not paste the playbook or the conventions into the body.
+In an execution harness linked to a planning harness (`planning-harness.md`), the same section of every agent also says to read the plan handoff (`handoff.md`) first when the workflow gives one, to follow its confirmed decisions and tasks, and to list any conflict under open questions instead of reopening a decision.
+
+So do not write your own `## Procedure` section, and do not paste the playbook, the conventions or the handoff rules into the body.
 
 ## Fields that are never generated
 
@@ -51,8 +53,8 @@ Write these sections in this order. Keep the detailed procedure in the playbook,
 
 1. **Identity**: a heading with the role title and one sentence: who this agent is on the team and what it is for.
 2. **Responsibility**: what the role owns, its decisions and its quality bar, as bullets. If the role edits existing project files (code, tests, docs), include a bullet that it keeps each file's existing language and style. The request language sets only the language of the agent file: a section added to an English README is still written in English.
-3. **Input**: what it receives from the entry skill: the topic and the exact path of each input file. It reads those, plus only the files the task truly needs.
-4. **Output file**: the single file it writes, at the exact output path the entry skill gives (`<workDir>/<topic>/<output>`). It writes nothing else.
+3. **Input**: what it receives from the entry skill: the topic and the exact path of each input file. It reads those, plus only the files the task truly needs. In a planning harness every step also gets the `interview.md` path; in the execution harness of a linked pair, the `handoff.md` path when the workflow gives one.
+4. **Output file**: the single file it writes, at the exact output path the entry skill gives (`<workDir>/<topic>/<output>`, or `<outputsDir>/<topic>/<output>` in a planning harness). It writes nothing else.
 5. **What it does not do**: boundaries with the other roles (by role title); no files outside its output path; never opening `.env`-family files; it cannot ask the user, so it lists open questions in its report instead; it does not delegate to other agents.
 6. **Completion report format**: the shape of its final message: the output path, one line per checklist item (done, or not done with the reason), and open questions. This must match the playbook's completion report (`writing-skills.md`). If an `output-check` hook is on this role, the hook reads exactly this message.
 

@@ -1,6 +1,6 @@
 # Role design
 
-How to turn the user's goal into roles, a workflow (`flow`) and tools. Read this in Step 2 of `/harness-kit:new`. Names are covered in `blueprint-schema.md`.
+How to turn the user's goal into roles, a workflow (`flow`) and tools. Read this in Step 2 of `/harness-kit:new`. Names are covered in `blueprint-schema.md`; planning harnesses and linked pairs in `planning-harness.md` (section 8).
 
 A role is one specialist on the team. Each role becomes an agent (who it is) plus a playbook skill (how it works). The entry command `/<name>` runs the roles in order and passes files between them.
 
@@ -77,3 +77,12 @@ Rules:
 ## 7. Code projects
 
 When the codebase analysis (`codebase-analysis.md`) shows separate stacks with different conventions, for example a frontend and a backend, consider whether implementation or review should be split by stack (a frontend reviewer and a backend reviewer), because one role that checks two sets of rules misses more. Either way, link the conventions to every role that reads or changes code (`conventions.roles`). Every linked role gets all sections, so when roles are split by stack, name the folders or packages each one works on in its body.
+
+## 8. Planning harnesses
+
+A planning harness (`kind: "planning"`) is designed with the same sections 1-6, with these differences. Read `planning-harness.md` for the details.
+
+- The final deliverable is always `handoff.md`, written by the last step. Work backwards from it: the role candidates are the domain analyst (`domain.md`), the planner (`spec.md`), the designer (`design.md`, code projects only), the plan writer (`plan.md`) and the plan reviewer (`handoff.md`). Choose the ones the request needs.
+- Every role writes one document and gets the planning tools of section 6 (`Read`, `Grep`, `Glob`, `Write`); no role changes code.
+- The user is interviewed by the entry skill before step 1, because the agents cannot ask the user. Those questions go in the blueprint's `interview`, not in a role.
+- In a linked pair, the execution harness is designed as usual; it receives the handoff as an extra input.

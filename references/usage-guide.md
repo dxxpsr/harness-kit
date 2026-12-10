@@ -6,8 +6,8 @@ What to tell the user after `apply` prints `Installed.`. Read this in Step 9 of 
 
 Fill in each part for the installed harness. Leave out a part only when it does not apply (for example the hook part when `hooks[]` is empty).
 
-1. **Ready**: one line: `/<name>` is installed, with its roles (by title) and the output folder `<workDir>/<topic>/`.
-2. **Try it**: 2-3 real example commands for the user's own goal, each with one line on what happens. For a feature harness: `/feature password reset API`, `/feature export orders as CSV`.
+1. **Ready**: one line: `/<name>` is installed, with its roles (by title) and the output folder `<workDir>/<topic>/` (for a planning harness `<outputsDir>/<topic>/`, and say that `/<name>` first asks the interview questions). For a linked pair, one line per harness, then the order of use from "Planning harnesses and linked pairs" below.
+2. **Try it**: 2-3 real example commands for the user's own goal, each with one line on what happens. For a feature harness: `/feature password reset API`, `/feature export orders as CSV`. For a pair, show the order: `/blog-plan spring release notes` (the interview, then the documents and `handoff.md`), then `/blog` (it offers that handoff and builds from it).
 3. **Automatic rules**: one plain sentence per installed rule (roles with the same rule can share one sentence):
    - each `output-check`: "When the <role> finishes, Claude checks that its report covers <checklist items>. If something is missing, the <role> is sent back to finish it."
    - each `bash-confirm`: "Before the <role> runs a command that deletes files recursively or by force, discards or rewrites git history, pushes, publishes a package, deploys or drops data, Claude Code asks you first." With `extra`, add: "It also asks before <the extra commands>."
@@ -17,7 +17,7 @@ Fill in each part for the installed harness. Leave out a part only when it does 
    - project protection (whether installed now or already there): "Claude cannot read `.env`, `.env.*` or `.envrc` files anywhere in this project (`.env.example` stays readable). Simple commands that read one of those files, such as `cat .env`, are blocked outright. For other Bash commands that mention one, such as a `node -e` one-liner or a script, Claude Code asks you before running it."
 4. **Code conventions** (only when the harness has them): one or two sentences from "Code conventions" below: the <roles> follow the rules found in the code, kept in `.claude/skills/<name>-conventions/SKILL.md`; `CLAUDE.md` wins where they differ; a wrong rule can be edited or deleted in that file.
 5. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences.
-6. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below.
+6. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below. When a role has `WebSearch` or `WebFetch`, add one sentence from "Roles that use the web" below.
 7. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
 8. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text.
 9. **Checking later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing."
@@ -83,6 +83,18 @@ The two kinds of hooks behave differently. Do not merge them into one rule.
 - Without the tool installed they do nothing, silently; the same on native Windows (outside WSL) in this version. If the user expects formatting and sees none, the first thing to check is that the project's dependencies are installed.
 - `auto-format` prints nothing; the file simply comes out formatted. `lint-feedback` speaks only when the linter finds problems, and then the role fixes them before it goes on.
 
+### Planning harnesses and linked pairs
+
+- **Order of use for a pair**: first `/<p> <topic>` makes a plan; then `/<e>` builds from it. Each run of `/<e>` looks for the handoffs in `<outputsDir of p>/*/handoff.md`: with one, it uses it; with several, it asks which one and offers the most recently changed one first. Without any, it says a plan can be made first with `/<p>`, and goes on without a handoff only if the user wants.
+- **The interview**: `/<p>` (or a planning harness alone) asks its questions in the conversation before the first role starts, because the roles cannot ask the user. The answers are saved to `interview.md` in the topic folder and given to every role.
+- **Where the documents go**: `docs/<p>/<topic>/` holds `interview.md`, one document per role and `handoff.md`. They are meant to be kept and reviewed, like other project documents; whether to commit them is the user's decision.
+- **The handoff**: `handoff.md` always has the same four sections: confirmed decisions, tasks, open items and references. The execution team follows its confirmed decisions and tasks, and reports a conflict as an open question instead of reopening a decision.
+- **Already installed harnesses**: a harness that was installed earlier cannot be linked to a new one yet; that comes with the guided edit command.
+
+### Roles that use the web
+
+Roles with `WebSearch` or `WebFetch` (for example in the `research` template) look things up on the web. Depending on the user's permission settings, Claude Code may ask before a web search or a page fetch; allowing it lets the role continue.
+
 ### Code conventions
 
 - The `<name>-conventions` skill holds the rules the analysis found in the code, each with the files it is based on. It is hidden from the `/` menu and loaded into the roles listed in the preview, which follow it when they write or review code.
@@ -112,12 +124,13 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | Yes | Records which files belong to which harness, so later versions of harness-kit can update them safely. **The record contains the user's original request text verbatim**: tell the user so they can check they are comfortable sharing it |
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
 | `work/<name>/` | The user's call | It is the user's own content produced by the harness |
+| `docs/<name>/` (planning harness) | The user's call | The planning documents and handoffs are meant to be kept and reviewed like other project documents, so they are often committed; the user decides |
 
 If the project runs a lint or format check over the whole folder (for example `eslint .` or `prettier --check .`), the files under `.claude/` are written in Claude Code's formats, not in the project's style, so the check may list them. Tell the user they can add `.claude/` (and `work/` if they commit it) to that tool's ignore list (for example `.prettierignore`, or `ignores` in `eslint.config.js`). harness-kit does not change those files.
 
 ### Changing the harness later
 
-This version installs new harnesses only. To change an installed one, the user can edit its files directly; a guided edit command is planned. `/harness-kit:check` explains any problem it finds in the installed files, with how to fix it, and changes nothing. Running `/harness-kit:new` again with the same name stops with a conflict, so a new harness needs a new name.
+This version installs new harnesses only. To change an installed one, the user can edit its files directly; a guided edit command is planned, and linking an installed harness to another one waits for it too. `/harness-kit:check` explains any problem it finds in the installed files, with how to fix it, and changes nothing. Running `/harness-kit:new` again with the same name stops with a conflict, so a new harness needs a new name.
 
 ### If the entry command does not appear
 

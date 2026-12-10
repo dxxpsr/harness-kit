@@ -9,6 +9,7 @@ You write only text and choices. The script builds all frontmatter, hook configu
 - Write the blueprint with the Write tool to `<project-root>/.claude/harness-kit/drafts/<name>.blueprint.json`, where `<name>` is the harness `name` below.
 - This draft is the only file under `.claude/` you may create or change yourself. Overwrite it for each revision.
 - Pass its absolute path to `plan` and `apply`. A successful `apply` deletes it; on cancel, delete it yourself.
+- **Linked pair** (`planning-harness.md`): write two drafts in the same folder, `<p>.blueprint.json` (the planning harness) and `<e>.blueprint.json` (the execution harness). Pass both to `plan` and `apply`, the planning draft first, in the same order both times. A successful `apply` deletes both; on cancel, delete both.
 
 ## Fields
 
@@ -18,11 +19,13 @@ Every field below is required unless marked optional. An empty or missing requir
 |---|---|---|---|
 | `schemaVersion` | number | `1` | Must be `1` (`BP_SCHEMA_VERSION`) |
 | `name` | string | Harness name; also the entry command `/<name>` | Lowercase letters, digits, hyphens; 2-40 characters; must not end with `-playbook` or `-conventions`, the endings of the skills the script generates (`BP_NAME_INVALID`). See "Name derivation" |
-| `kind` | string | `"execution"` | `"planning"` is `NOT_SUPPORTED_YET` in this version; anything else is `BP_KIND_INVALID` |
+| `kind` | string | `"execution"` (a team that does the work) or `"planning"` (a team that writes plan documents, see `planning-harness.md`) | Anything else is `BP_KIND_INVALID`. The kind decides which of `workDir`, `outputsDir`, `interview` and `links` belong to the blueprint |
 | `language` | string | `"ko"` or `"en"`: the language of the bodies you write | `BP_LANGUAGE_INVALID` otherwise |
 | `goal.request` | string | The user's original request, verbatim, in their language | It is stored in the harness record, which is committed |
 | `goal.summary` | string | One sentence: the refined goal | |
-| `workDir` | string | Where run outputs go. Default `work/<name>` | Relative path inside the project: no leading `/`, no `..`, no backslash, no drive letter (`BP_WORKDIR_UNSAFE`) |
+| `workDir` | string (execution only) | Where run outputs go. Default `work/<name>` | Required on an execution blueprint. Relative path inside the project: no leading `/`, no `..`, no backslash, no drive letter (`BP_WORKDIR_UNSAFE`). On a planning blueprint: `BP_FIELD_NOT_FOR_KIND` |
+| `outputsDir` | string (planning only) | Where the planning documents go. Default `docs/<name>` | Required on a planning blueprint (`BP_FIELD_MISSING`). Same path rule as `workDir` (`BP_OUTPUTSDIR_UNSAFE`). On an execution blueprint: `BP_FIELD_NOT_FOR_KIND` |
+| `interview` | string[] (planning only) | The key questions the entry skill asks the user before step 1 (`planning-harness.md`, "The interview") | Required on a planning blueprint: at least one item, each a non-empty question on a single line (`BP_INTERVIEW_INVALID`); no dynamic-context commands (`BP_DYNAMIC_COMMAND`). No upper limit. On an execution blueprint: `BP_FIELD_NOT_FOR_KIND` |
 | `roles` | array | One or more roles (see `role-design.md`) | Empty: `BP_ROLES_EMPTY` |
 | `roles[].id` | string | Short job name: `planner`, `writer`, `reviewer` | Same pattern as `name` (`BP_ROLE_ID_INVALID`); unique (`BP_ROLE_ID_DUPLICATE`); `<name>-<id>-playbook` must be 40 characters or fewer (`BP_AGENT_NAME_TOO_LONG`) |
 | `roles[].title` | string | Display name in the request language | Kept in the record |
@@ -36,20 +39,21 @@ Every field below is required unless marked optional. An empty or missing requir
 | `flow[].step` | number | `1`, `2`, `3`, ... matching the array order | Must equal the position in the array, starting at 1 (`BP_FLOW_STEP_INVALID`) |
 | `flow[].role` | string | A role `id` | Must exist in `roles` (`BP_FLOW_ROLE_UNKNOWN`) |
 | `flow[].input` | string | Plain words: `the feature request the user gave` for the first step, otherwise the earlier output file name (`plan.md`) | Printed into the entry skill body, so no dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
-| `flow[].output` | string | Output file name, created under `<workDir>/<topic>/` (`changes.md`) | Relative, no `..` (`BP_FLOW_OUTPUT_UNSAFE`). The step's role needs `Write` in its tools to create it (warning `BP_ROLE_CANNOT_WRITE`) |
+| `flow[].output` | string | Output file name, created under `<workDir>/<topic>/` (planning: `<outputsDir>/<topic>/`) (`changes.md`) | Relative, no `..` (`BP_FLOW_OUTPUT_UNSAFE`). The step's role needs `Write` in its tools to create it (warning `BP_ROLE_CANNOT_WRITE`). Planning: the last step must write exactly `handoff.md` (`BP_HANDOFF_MISSING`); no other step may write `handoff.md`, and no step may write `interview.md`, which the entry skill writes (`BP_FLOW_OUTPUT_RESERVED`) |
 | `entry.description` | string | What `/<name>` does and what to pass; shown in the `/` menu | See `writing-skills.md` |
 | `entry.argumentHint` | string (optional) | Placeholder shown after the command, e.g. `"[feature request]"` | If present, a non-empty string (`BP_FIELD_MISSING`); leave the field out otherwise |
 | `entry.body` | string | Entry skill body: coordination rules and user checkpoints (not the step list) | See `writing-skills.md`. No dynamic-context commands (`BP_DYNAMIC_COMMAND`) |
-| `hooks` | array | Harness-owned hooks; `[]` if none | See `hook-selection.md` |
+| `hooks` | array | Harness-owned hooks; `[]` if none | See `hook-selection.md`. Planning: without an `output-check` scoped to the role of the last step (the one that writes `handoff.md`), `plan` warns `BP_HANDOFF_UNCHECKED` |
 | `hooks[].recipe` | string | `"output-check"`, `"bash-confirm"`, `"auto-format"`, `"lint-feedback"` or `"protect-paths"` | Unknown recipe: `BP_HOOK_RECIPE_UNKNOWN` |
 | `hooks[].scope` | string | `"role:<id>"` (or `"entry"`) | Must name a defined role, and the recipe must allow the scope (`BP_HOOK_SCOPE_INVALID`) |
 | `hooks[].params` | object | The recipe's parameters; see "Hook parameters" below | `HOOK_PARAM_MISSING`, `HOOK_PARAM_TYPE`, `HOOK_PARAM_PATTERN`, `HOOK_PARAM_CHOICE`, `HOOK_PARAM_NOT_DETECTED` (see below) |
 | `projectBaseline.envProtection` | boolean | `true` | `false` only when the user explicitly turns protection off |
 | `projectBaseline.envExceptions` | string[] | `[".env.example"]`; `[]` is allowed | Only template files with no real values: each name starts with `.env`, uses only letters, digits, `.`, `_`, `-`, and ends with `.example`, `.sample`, `.template` or `.dist` (any case) (`BP_ENV_EXCEPTION_INVALID`). At most 10 (`BP_ENV_EXCEPTIONS_TOO_MANY`). `.env`, `.envrc`, `.env.local` and the like are always rejected |
 | `conventions` | object (optional) | The code conventions from the codebase analysis; leave it out when the code was not analyzed | See "Code conventions" below (`BP_CONVENTIONS_*`, `CONVENTIONS_EVIDENCE_MISSING`) |
-| `links`, `sharedSkills` | (optional) | Leave them out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
+| `links` | object (optional) | Only in a linked pair: `{ "planFrom": "<p>" }` on the execution blueprint, `{ "feeds": ["<e>"] }` on the planning blueprint. Leave it out otherwise | An object with only these keys; each name follows the `name` rule and is not this harness's own name; `feeds` is a non-empty list without duplicates (`BP_LINKS_INVALID`). `planFrom` on a planning blueprint or `feeds` on an execution blueprint: `BP_FIELD_NOT_FOR_KIND`. The linked harness must be the other blueprint of the same plan (`LINK_TARGET_NOT_IN_PLAN`, see "Linked pairs") |
+| `sharedSkills` | (optional) | Leave it out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
 
-`plan` reports every problem at once as `[error] CODE (path): message` or `[warning] CODE (path): message`. The `path` names the blueprint field to fix.
+`plan` reports every problem at once as `[error] CODE (path): message` or `[warning] CODE (path): message`. The `path` names the blueprint field to fix. A draft whose JSON is not an object gives `BP_NOT_OBJECT`. For a pair, each path starts with the harness name in brackets (`[blog] links.planFrom`) so you know which draft to fix, and a line without a path is about both drafts.
 
 ## Hook parameters
 
@@ -102,6 +106,57 @@ Error codes:
 - The preview shows every rule with its confidence and evidence, and the install record keeps the date and the commit.
 - How to fix each error: "Errors from `plan`" in `codebase-analysis.md`. Never invent evidence.
 
+## Linked pairs
+
+Two blueprints passed to one `plan` form a linked pair: one planning and one execution harness installed together (`planning-harness.md`, "Linked pairs"). After each blueprint passes the checks above, `plan` checks them as a whole, and every error stops the plan before any file is rendered:
+
+| Code | When | Fix |
+|---|---|---|
+| `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan, including any link in a single blueprint | Name the other blueprint of the pair, or remove `links`. A link to an installed harness is not possible in this version |
+| `PAIR_INVALID` | The two blueprints have the same name; are not one planning and one execution blueprint; the planning `links.feeds` does not name the execution harness, or the execution blueprint has no `links.planFrom`; their `projectBaseline` values differ; or their output folders (`outputsDir`, `workDir`) are the same or one lies inside the other | Fix it as the message says: different names (`<domain>-plan`, `<domain>`), one blueprint of each kind, links on both sides, the same `projectBaseline`, separate folders such as `docs/<p>` and `work/<e>` |
+| `NAME_COLLISION` | Both harnesses would install an agent or skill of the same name (role `writer` of `blog-plan` and role `plan-writer` of `blog` both make `blog-plan-writer`) | Change one of the role ids, or a harness name |
+
+## Planning example
+
+A complete, checked planning blueprint is `${CLAUDE_PLUGIN_ROOT}/templates/domain-planning.json`; read it for the bodies and playbooks. What differs from the execution example below, for a planning harness `blog-plan` linked to an execution harness `blog`:
+
+```text
+{
+  "schemaVersion": 1,
+  "name": "blog-plan",
+  "kind": "planning",
+  "language": "en",
+  "goal": { "request": "<the user's words>", "summary": "A blog planning harness that interviews the user and writes the domain notes, the spec, the plan and a handoff" },
+  "outputsDir": "docs/blog-plan",
+  "interview": [
+    "Who is the post for, and what should a reader be able to do after reading it?",
+    "What is the one point the post must get across?",
+    "Which sources, examples or earlier posts should it build on?"
+  ],
+  "links": { "feeds": ["blog"] },
+  "roles": [ analyst, planner, plan-writer, reviewer: each as in the execution example, with tools Read, Grep, Glob, Write ],
+  "flow": [
+    { "step": 1, "role": "analyst", "input": "the blog topic the user gave", "output": "domain.md" },
+    { "step": 2, "role": "planner", "input": "domain.md", "output": "spec.md" },
+    { "step": 3, "role": "plan-writer", "input": "domain.md and spec.md", "output": "plan.md" },
+    { "step": 4, "role": "reviewer", "input": "domain.md, spec.md, and plan.md", "output": "handoff.md" }
+  ],
+  "entry": { ... },
+  "hooks": [ one "output-check" per role, each with its playbook checklist; the reviewer's covers the four handoff sections ],
+  "projectBaseline": { "envProtection": true, "envExceptions": [".env.example"] }
+}
+```
+
+The execution blueprint of the pair differs from the feature example only in its texts (`planning-harness.md`, "The execution side of a pair") and in two fields:
+
+```text
+  "name": "blog",
+  "workDir": "work/blog",
+  "links": { "planFrom": "blog-plan" },
+```
+
+Its `projectBaseline` is the same as the planning blueprint's.
+
 ## Name derivation
 
 - **Harness `name`**: the domain or deliverable as a short English noun in kebab-case, ideally one or two words, because the user types it as `/<name>`: `feature`, `newsletter`, `api-docs`, `market-research`. Translate or romanize a non-English request (a Korean request about feature development still gives `feature`).
@@ -109,7 +164,9 @@ Error codes:
 - **The name must be free.** Check the `status` output: it must not be the name of an installed harness (`harnesses`), an existing skill or agent in `.claude/` (`skills`, `agents`: compare both the file names and the `name` values), an existing command file (`commands.project`, `commands.personal`; the new skill would replace that command, and `plan` reports `NAME_COLLISION`), or a personal skill (`personalSkills`; a personal skill with the same name would hide the entry command, and `plan` reports `ENTRY_SHADOWED`). Also avoid Claude Code's built-in command names such as `help`, `init`, `review`, `status`, `agents` or `config`. If the obvious name is taken, add a qualifier: `feature-team`, `feature-ko`.
 - **Role `id`**: the job in one English word or short kebab-case: `planner`, `researcher`, `writer`, `implementer`, `tester`, `reviewer`. Do not repeat the harness name; the script adds it.
 - **Derived names** (built by the script): agent `<name>-<id>` (`feature-reviewer`), playbook skill `<name>-<id>-playbook` (`feature-reviewer-playbook`), entry skill `<name>`, and, when there are conventions, the conventions skill `<name>-conventions` (`feature-conventions`). Because the playbook name has a 40-character limit, the harness name and the role id together may have at most 30 characters.
+- **Planning harness and pairs**: a planning harness is named `<domain>-plan` (`blog-plan`, `checkout-plan`). In a linked pair, the execution harness is `<domain>` (`blog`), so the user runs `/blog-plan` first and `/blog` next. Check both names against `status`.
 - **`workDir`**: `work/<name>` unless the user asked for another folder.
+- **`outputsDir`** (planning): `docs/<name>` unless the user asked for another folder.
 - **Output file names**: short kebab-case names for the artifact: `plan.md`, `changes.md`, `test-report.md`, `findings.md`, `review.md`.
 
 ## What gets generated
@@ -125,6 +182,8 @@ For the example below, `plan` lists these files (the preview shows each with its
 | `.claude/hooks/harness-kit/bash-confirm.mjs` (one per command recipe used in `hooks[]`) | The recipe's script, shared by every harness and role that uses the recipe |
 | `.claude/hooks/harness-kit/env-guard.mjs` and additions to `.claude/settings.json` | `projectBaseline` (project protection, shared by all harnesses) |
 | `.claude/harness-kit/feature.json`, `.claude/harness-kit/_project.json` | Install records (the blueprint, owned files and their hashes) |
+
+A planning harness generates the same kinds of files. The script also adds the sections listed in "Sections the script generates" of `planning-harness.md`: the entry skill gets `## Interview (generated by harness-kit)` before the workflow section, and the playbook of the role in the last step gets `## Handoff format (generated by harness-kit)`. In a linked pair, the execution entry skill gets `## Plan handoff (generated by harness-kit)` before its workflow section and each of its agents one more sentence in `## Procedure`, and the planning entry skill gets `## After the handoff (generated by harness-kit)` after its workflow section. A pair writes one install record per harness, each with its `links`, and files the two share, such as `env-guard.mjs`, once.
 
 ## Complete example (feature)
 
