@@ -26,8 +26,8 @@ const USAGE = [
   'Usage:',
   '  kit.mjs status [--project <dir>]',
   '  kit.mjs scan [--project <dir>]',
-  '  kit.mjs plan <blueprint.json> [--project <dir>] [--json]',
-  '  kit.mjs apply <blueprint.json> --approved <approval-code> [--project <dir>]',
+  '  kit.mjs plan <blueprint.json> [<blueprint.json>] [--project <dir>] [--json]',
+  '  kit.mjs apply <blueprint.json> [<blueprint.json>] --approved <approval-code> [--project <dir>]',
   '  kit.mjs validate [--project <dir>] [--json]',
 ].join('\n');
 
@@ -148,7 +148,7 @@ async function run(argv, env) {
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
-  const [command, blueprintArg, ...extra] = parsed.positionals;
+  const [command, blueprintArg] = parsed.positionals;
   if (!command || !COMMANDS.includes(command)) throw new UsageError(command ? `Unknown command: ${command}` : 'No command given.');
   const { project, json, approved } = parsed.values;
   const projectDir = path.resolve(env.cwd, typeof project === 'string' ? project : '.');
@@ -178,19 +178,25 @@ async function run(argv, env) {
   }
 
   if (command === 'plan' || command === 'apply') {
-    if (!blueprintArg || extra.length > 0) throw new UsageError(`${command} needs exactly one blueprint file.`);
+    // One blueprint, or two that form a linked planning and execution pair (planned and installed together).
+    const blueprintArgs = parsed.positionals.slice(1);
+    if (blueprintArgs.length === 0 || blueprintArgs.length > 2 || blueprintArgs.includes('')) {
+      throw new UsageError(`${command} needs one blueprint file, or two for a linked planning and execution pair.`);
+    }
     if (command === 'apply' && (typeof approved !== 'string' || approved === '')) {
       throw new UsageError('apply needs --approved <approval-code>.');
     }
-    const blueprintPath = path.resolve(env.cwd, blueprintArg);
-    const bp = /** @type {import('./lib/types.mjs').Blueprint} */ (readBlueprint(blueprintPath));
+    const blueprintPaths = blueprintArgs.map((arg) => path.resolve(env.cwd, arg));
+    // Always an array, even for one file: a file whose JSON is itself an array is then one (invalid) blueprint, never
+    // mistaken for a pair. An array of one plans and previews exactly like the blueprint alone.
+    const bps = /** @type {import('./lib/types.mjs').Blueprint[]} */ (blueprintPaths.map(readBlueprint));
     const recipes = loadRecipes(path.join(PLUGIN_ROOT, 'recipes'));
-    const plan = computePlan(projectDir, bp, {
+    const plan = computePlan(projectDir, bps, {
       recipes, homeDir: env.homeDir, now: env.now ?? new Date().toISOString(), kitVersion,
     });
 
-    // An empty digest means the blueprint failed schema validation and nothing was rendered. formatPreview assumes a
-    // valid blueprint, so show the validation issues instead of crashing.
+    // An empty digest means a blueprint (or the pair) failed its checks and nothing was rendered. formatPreview assumes
+    // valid blueprints, so show the issues instead of crashing.
     if (plan.digest === '' && !(command === 'plan' && json)) {
       env.err(formatIssues(plan.issues));
       return 1;
@@ -202,7 +208,7 @@ async function run(argv, env) {
         const slim = { ...plan, entries: plan.entries.map(({ content: _content, ...rest }) => rest) };
         env.out(JSON.stringify(slim, null, 2));
       } else {
-        env.out(formatPreview(bp, plan, recipes));
+        env.out(formatPreview(bps, plan, recipes));
         // formatPreview already lists errors/warnings, so no extra issue output is needed here.
       }
       return plan.ok ? 0 : 1;
@@ -213,7 +219,7 @@ async function run(argv, env) {
       env.err('APPROVAL_MISMATCH: The blueprint or project changed after the preview. Run plan again and review the preview.');
       return 1;
     }
-    const result = applyPlan(projectDir, plan, { draftPath: blueprintPath });
+    const result = applyPlan(projectDir, plan, { draftPaths: blueprintPaths });
     const { stream, text } = formatApplyResult(result);
     env[stream](text);
     return result.ok ? 0 : 1;

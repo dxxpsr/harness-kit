@@ -10,12 +10,14 @@ import {
 } from './constants.mjs';
 import { agentNameOf, conventionsEvidence, playbookNameOf } from './blueprint.mjs';
 import { defaultIo, hashContent, isProjectFile, listAgentPaths, listSkillPaths, readTextOrNull } from './fsutil.mjs';
-import { readRecords, ownedPaths } from './records.mjs';
+import { harnessRecordPath, readRecords, ownedPaths } from './records.mjs';
 import { hookScriptPath } from './recipes.mjs';
+import { recordLinksOf } from './links.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Recipe} Recipe */
+/** @typedef {import('./types.mjs').HarnessRecord} HarnessRecord */
 /** @typedef {{ path: string, content: string, owned: boolean }} ValidateFile */
 /**
  * `recipes`: the vetted hook recipes. Without them the recipe check (HOOK_NOT_FROM_RECIPE) is skipped.
@@ -361,6 +363,53 @@ export function validateFiles(files, ctx) {
 }
 
 /**
+ * Checks the links between installed harnesses: a planning harness that feeds an execution harness, which builds from
+ * it. Each linked harness must be installed (LINK_TARGET_MISSING, an error: the generated handoff instructions point at
+ * a command that does not exist) and must link back with the expected kind (LINK_ONE_SIDED, a warning: both harnesses
+ * still run). Both are reported at the record of the harness that holds the link. Malformed link data is skipped, never
+ * thrown on; a linked harness whose record exists but cannot be read is left to its RECORD_PARSE issue.
+ * @param {Map<string, HarnessRecord>} harnesses
+ * @param {Issue[]} recordIssues the issues of readRecords
+ * @returns {Issue[]}
+ */
+function checkRecordLinks(harnesses, recordIssues) {
+  /** @type {Issue[]} */
+  const issues = [];
+  const unreadable = new Set(recordIssues.map((i) => i.path));
+  for (const [name, rec] of harnesses) {
+    const links = recordLinksOf(rec.blueprint);
+    if (links === null) continue;
+    const recordPath = harnessRecordPath(name);
+    /** @type {Array<{ field: string, target: string, kind: 'planning' | 'execution', backField: string, linksBack: (other: HarnessRecord) => boolean }>} */
+    const targets = [];
+    if (links.planFrom !== undefined) {
+      targets.push({
+        field: 'links.planFrom', target: links.planFrom, kind: 'planning', backField: 'links.feeds',
+        linksBack: (other) => recordLinksOf(other.blueprint)?.feeds?.includes(name) === true,
+      });
+    }
+    for (const target of links.feeds ?? []) {
+      targets.push({
+        field: 'links.feeds', target, kind: 'execution', backField: 'links.planFrom',
+        linksBack: (other) => recordLinksOf(other.blueprint)?.planFrom === name,
+      });
+    }
+    for (const t of targets) {
+      const other = harnesses.get(t.target);
+      if (other === undefined) {
+        if (unreadable.has(harnessRecordPath(t.target))) continue;
+        add(issues, 'error', 'LINK_TARGET_MISSING', recordPath, `The harness '${name}' is linked to the ${t.kind} harness '${t.target}' (${t.field}), but '${t.target}' is not installed in this project, so the handoff instructions of '${name}' point at /${t.target}, which does not exist.`);
+      } else if (other.kind !== t.kind) {
+        add(issues, 'warning', 'LINK_ONE_SIDED', recordPath, `The harness '${name}' is linked to '${t.target}' (${t.field}), which should be ${t.kind === 'execution' ? 'an' : 'a'} ${t.kind} harness, but its kind is '${String(other.kind)}'.`);
+      } else if (!t.linksBack(other)) {
+        add(issues, 'warning', 'LINK_ONE_SIDED', recordPath, `The harness '${name}' is linked to '${t.target}' (${t.field}), but '${t.target}' does not link back (its ${t.backField} does not name '${name}').`);
+      }
+    }
+  }
+  return issues;
+}
+
+/**
  * Validates the project state on disk (after installation, `kit.mjs validate`).
  * @param {string} projectDir
  * @param {Io} [io]
@@ -432,6 +481,8 @@ export function validateProject(projectDir, io = defaultIo, opts = {}) {
       add(issues, 'warning', 'CONVENTIONS_EVIDENCE_MISSING', ev.file, `The file ${ev.file}, on which a code convention of the harness '${name}' is based, no longer exists. The code changed after the analysis, so that rule may be out of date.`);
     }
   }
+
+  issues.push(...checkRecordLinks(harnesses, recordIssues));
 
   // settings.json: parse failure, missing .env deny rules, harness-kit hook policy
   const settingsText = readTextOrNull(path.join(projectDir, PATHS.settings), io);

@@ -6,6 +6,7 @@ import { PATHS } from './constants.mjs';
 import { commandNameOf, defaultIo, listAgentPaths, listCommandFiles, listSkillPaths, readTextOrNull } from './fsutil.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { readRecords, ownedPaths } from './records.mjs';
+import { recordLinksOf } from './links.mjs';
 import { readEnvProtection } from './settings.mjs';
 import { detectTooling } from './tooling.mjs';
 
@@ -222,6 +223,8 @@ export function collectStatus(projectDir, homeDir, opts) {
     kind: h.kind,
     roles: recordList(h.name, h.blueprint, 'roles', 'id', issues),
     hooks: recordList(h.name, h.blueprint, 'hooks', 'recipe', issues),
+    // Which harness it builds from or feeds; null for an unlinked harness or malformed link data.
+    links: recordLinksOf(h.blueprint),
   }));
 
   const exists = (/** @type {string} */ rel) => { try { return io.existsSync(path.join(projectDir, rel)); } catch { return false; } };

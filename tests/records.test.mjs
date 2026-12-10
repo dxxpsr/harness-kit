@@ -128,16 +128,31 @@ test('buildProjectRecord: scriptUsers merges harness names per script path, sort
   const A = '.claude/hooks/harness-kit/a.mjs';
   const B = '.claude/hooks/harness-kit/b.mjs';
   // No harness scripts: the key is absent, so protection-only records keep their old text.
-  const plain = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', harness: 'feature', scriptPaths: [] });
+  const plain = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', users: [{ harness: 'feature', scriptPaths: [] }] });
   assert.equal('scriptUsers' in plain, false);
-  const first = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', harness: 'zeta', scriptPaths: [B, A] });
+  const first = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', users: [{ harness: 'zeta', scriptPaths: [B, A] }] });
   assert.deepEqual(first.scriptUsers, { [A]: ['zeta'], [B]: ['zeta'] });
   assert.deepEqual(Object.keys(first.scriptUsers ?? {}), [A, B]);
-  const second = buildProjectRecord(first, [], adds, { kitVersion: '0.1.0', harness: 'alpha', scriptPaths: [A, A] });
+  const second = buildProjectRecord(first, [], adds, { kitVersion: '0.1.0', users: [{ harness: 'alpha', scriptPaths: [A, A] }] });
   assert.deepEqual(second.scriptUsers, { [A]: ['alpha', 'zeta'], [B]: ['zeta'] });
-  // The same harness again changes nothing; no harness name keeps the previous map as it is.
-  assert.deepEqual(buildProjectRecord(second, [], adds, { kitVersion: '0.1.0', harness: 'alpha', scriptPaths: [A] }).scriptUsers, second.scriptUsers);
+  // The same harness again changes nothing; no users (or an empty list) keeps the previous map as it is.
+  assert.deepEqual(buildProjectRecord(second, [], adds, { kitVersion: '0.1.0', users: [{ harness: 'alpha', scriptPaths: [A] }] }).scriptUsers, second.scriptUsers);
   assert.deepEqual(buildProjectRecord(second, [], adds, { kitVersion: '0.1.0' }).scriptUsers, second.scriptUsers);
+  assert.deepEqual(buildProjectRecord(second, [], adds, { kitVersion: '0.1.0', users: [] }).scriptUsers, second.scriptUsers);
+});
+
+test('buildProjectRecord: every user of a pair is recorded for its own scripts, a shared script lists both', () => {
+  const adds = renderSettingsAdditions(bp, recipes);
+  const A = '.claude/hooks/harness-kit/a.mjs';
+  const B = '.claude/hooks/harness-kit/b.mjs';
+  const C = '.claude/hooks/harness-kit/c.mjs';
+  const users = [{ harness: 'blog-plan', scriptPaths: [A, B] }, { harness: 'blog', scriptPaths: [B, C] }];
+  const rec = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', users });
+  assert.deepEqual(rec.scriptUsers, { [A]: ['blog-plan'], [B]: ['blog', 'blog-plan'], [C]: ['blog'] });
+  // The order of the users does not change the record text.
+  assert.deepEqual(buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', users: [...users].reverse() }), rec);
+  // A user without a harness name is ignored.
+  assert.deepEqual(buildProjectRecord(null, files, adds, { kitVersion: '0.1.0', users: [{ harness: '', scriptPaths: [A] }] }).scriptUsers, undefined);
 });
 
 test('readRecords: a project record with a malformed scriptUsers is RECORD_PARSE; a valid or absent one reads fine', () => {

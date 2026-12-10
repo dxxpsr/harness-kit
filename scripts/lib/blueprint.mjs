@@ -4,6 +4,7 @@
 import {
   SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
   KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES, CONVENTIONS_CONFIDENCES,
+  HANDOFF_FILE, INTERVIEW_FILE,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
@@ -12,6 +13,7 @@ import { isSecretPath } from './secrets.mjs';
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Recipe} Recipe */
 /** @typedef {import('./types.mjs').Tooling} Tooling */
+/** @typedef {import('./types.mjs').Blueprint} Blueprint */
 
 /**
  * @param {unknown} v
@@ -42,6 +44,21 @@ export function playbookNameOf(/** @type {string} */ agentName) {
 /** Code conventions skill name: `<harness>-conventions` */
 export function conventionsNameOf(/** @type {string} */ harnessName) {
   return `${harnessName}-conventions`;
+}
+
+/**
+ * The folder a harness writes its topic folders under: `outputsDir` for a planning harness, `workDir` for an execution
+ * harness. Why one helper: the renderer and the preview must print the same folder for both kinds.
+ * @param {Blueprint} bp a blueprint that passed validateBlueprint
+ * @returns {string} e.g. `docs/blog-plan` or `work/feature`
+ */
+export function outputDirOf(bp) {
+  const dir = bp.kind === 'planning' ? bp.outputsDir : bp.workDir;
+  // Defensive: validation requires the field of the blueprint's kind, so a missing one means validation was skipped.
+  if (typeof dir !== 'string' || dir === '') {
+    throw new Error(`The ${bp.kind} blueprint has no ${bp.kind === 'planning' ? 'outputsDir' : 'workDir'} (the blueprint must pass validation first)`);
+  }
+  return dir;
 }
 
 /**
@@ -151,6 +168,16 @@ const toolBase = (tool) => tool.replace(/\(.*$/, '').trim();
 function isValidName(name) {
   return name.length >= NAME_MIN_LENGTH && name.length <= NAME_MAX_LENGTH && NAME_PATTERN.test(name);
 }
+
+// Harness names may not end like the skills harness-kit generates (hidden playbooks and conventions skills).
+const RESERVED_NAME_ENDING = /-(?:playbook|conventions)$/;
+
+/**
+ * A value that counts as "not given" for an optional field.
+ * @param {unknown} v
+ * @returns {v is undefined | null}
+ */
+const isAbsent = (v) => v === undefined || v === null;
 
 /**
  * Checks the parameters of one hook that are tied to the project's tooling (`detected`): every item must be a tool the
@@ -306,6 +333,84 @@ function checkConventions(conv, roleIds, name) {
 }
 
 /**
+ * Checks the shape of `links`: an object whose only keys are `planFrom` (on an execution blueprint, one planning harness
+ * name) and `feeds` (on a planning blueprint, a non-empty list of execution harness names).
+ * Whether a named harness really is the other blueprint of the same plan is checked by plan, which sees both blueprints.
+ * @param {unknown} links a value that is neither undefined nor null
+ * @param {'execution' | 'planning' | null} kind the blueprint kind, or null when it is invalid (the kind checks are skipped)
+ * @param {string} name the harness name, for the self-link check
+ * @returns {Issue[]}
+ */
+function checkLinks(links, kind, name) {
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {(path: string, message: string) => void} */
+  const invalid = (path, message) => { issues.push({ level: 'error', code: 'BP_LINKS_INVALID', message, path }); };
+  /** @type {(path: string, message: string) => void} */
+  const notForKind = (path, message) => { issues.push({ level: 'error', code: 'BP_FIELD_NOT_FOR_KIND', message, path }); };
+
+  if (!isPlainObject(links)) {
+    invalid('links', `'links' must be an object: { "planFrom": "<planning harness>" } on an execution blueprint, or { "feeds": ["<execution harness>"] } on a planning blueprint (current value: ${JSON.stringify(links)}). Remove the field if the harness is not linked.`);
+    return issues;
+  }
+
+  /**
+   * Reports a linked name that breaks the harness name rule or points back at this harness.
+   * @param {unknown} target
+   * @param {string} path
+   * @returns {boolean} whether the name is usable
+   */
+  const checkTarget = (target, path) => {
+    if (typeof target !== 'string' || !isValidName(target) || RESERVED_NAME_ENDING.test(target)) {
+      invalid(path, `The linked harness name ${JSON.stringify(target)} at '${path}' is not a valid harness name. Use the other harness's name: lowercase letters, digits and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters, not ending in -playbook or -conventions.`);
+      return false;
+    }
+    if (target === name) {
+      invalid(path, `'${path}' links the harness '${name}' to itself. Name the other harness of the pair instead.`);
+      return false;
+    }
+    return true;
+  };
+
+  for (const [key, value] of Object.entries(links)) {
+    const path = `links.${key}`;
+    if (key === 'planFrom') {
+      if (kind === 'planning') {
+        notForKind(path, "'links.planFrom' is only for execution blueprints. On a planning blueprint, name the execution harnesses that build from its handoff with links.feeds instead.");
+      } else {
+        checkTarget(value, path);
+      }
+    } else if (key === 'feeds') {
+      if (kind === 'execution') {
+        notForKind(path, "'links.feeds' is only for planning blueprints. On an execution blueprint, name the planning harness it builds from with links.planFrom instead.");
+      } else if (!Array.isArray(value) || value.length === 0) {
+        invalid(path, `'links.feeds' must be a non-empty array of execution harness names, such as ["blog"] (current value: ${JSON.stringify(value)}). Remove it if no execution harness builds from this plan.`);
+      } else {
+        /** @type {Set<string>} */
+        const seen = new Set();
+        value.forEach((target, i) => {
+          const p = `${path}[${i}]`;
+          if (!checkTarget(target, p)) return;
+          if (seen.has(target)) invalid(p, `The harness '${target}' is listed more than once in links.feeds. List each harness once.`);
+          seen.add(target);
+        });
+      }
+    } else {
+      invalid(path, `'links' has an unknown key '${key}'. Use only 'planFrom' (on an execution blueprint) or 'feeds' (on a planning blueprint).`);
+    }
+  }
+  return issues;
+}
+
+/**
+ * How a flow output is compared with the reserved file names of a planning topic folder: `.` and empty segments are
+ * dropped and case is ignored. Why: `./interview.md`, or `Interview.md` on a case-insensitive file system, is the same file.
+ * @param {string} output
+ * @returns {string}
+ */
+const topicFileKey = (output) => output.split('/').filter((s) => s !== '' && s !== '.').join('/').toLowerCase();
+
+/**
  * Validates a blueprint and returns the list of problems. An empty array if there are none.
  * @param {unknown} bp The blueprint to validate (the JSON-parsed result)
  * @param {{ recipes: Map<string, Recipe>, tooling?: Tooling }} ctx Available hook recipes (the result of loadRecipes) and,
@@ -350,26 +455,28 @@ export function validateBlueprint(bp, ctx) {
   const name = typeof bp.name === 'string' ? bp.name : '';
   if (!isValidName(name)) {
     err('BP_NAME_INVALID', `The harness name '${String(bp.name)}' cannot be used. Use only lowercase letters, digits, and hyphens, ${NAME_MIN_LENGTH}-${NAME_MAX_LENGTH} characters long (e.g. feature-team).`, 'name');
-  } else if (/-(?:playbook|conventions)$/.test(name)) {
+  } else if (RESERVED_NAME_ENDING.test(name)) {
     // The entry skill is named after the harness, and skills ending in these suffixes are the hidden per-role and
     // conventions skills: such an entry would be mistaken for one of them (validate warns that it is not hidden).
     err('BP_NAME_INVALID', `The harness name '${name}' cannot end with -playbook or -conventions: those endings are reserved for the skills harness-kit generates. Choose another name.`, 'name');
   }
 
-  // --- Kind and not-yet-supported fields ---
-  if (bp.kind !== 'execution' && bp.kind !== 'planning') {
+  // --- Kind, links and not-yet-supported fields ---
+  // The kind decides which fields belong to the blueprint. With an invalid kind those checks are skipped (only the
+  // fields that are present are checked for safety), so a typo in kind is reported once instead of as missing fields.
+  /** @type {'execution' | 'planning' | null} */
+  const kind = bp.kind === 'execution' || bp.kind === 'planning' ? bp.kind : null;
+  if (kind === null) {
     err('BP_KIND_INVALID', `kind must be 'execution' or 'planning' (current value: ${JSON.stringify(bp.kind)}).`, 'kind');
-  } else if (bp.kind === 'planning') {
-    err('NOT_SUPPORTED_YET', "kind 'planning' is not supported yet. Change it to 'execution'.", 'kind');
   }
+  // Only the shape of links is checked here; plan checks that a linked harness is the other blueprint of the same run.
+  if (!isAbsent(bp.links)) issues.push(...checkLinks(bp.links, kind, name));
   // `conventions` is supported and checked below with the roles it links.
-  for (const key of ['links', 'sharedSkills']) {
-    const v = bp[key];
-    const isEmpty = v === undefined || v === null
-      || (Array.isArray(v) && v.length === 0)
-      || (isPlainObject(v) && Object.keys(v).length === 0);
-    if (!isEmpty) err('NOT_SUPPORTED_YET', `'${key}' is not supported yet. Leave it empty or remove it.`, key);
-  }
+  const shared = bp.sharedSkills;
+  const sharedEmpty = isAbsent(shared)
+    || (Array.isArray(shared) && shared.length === 0)
+    || (isPlainObject(shared) && Object.keys(shared).length === 0);
+  if (!sharedEmpty) err('NOT_SUPPORTED_YET', "'sharedSkills' is not supported yet. Leave it empty or remove it.", 'sharedSkills');
   if (bp.language !== 'ko' && bp.language !== 'en') {
     err('BP_LANGUAGE_INVALID', `language must be 'ko' or 'en' (current value: ${JSON.stringify(bp.language)}).`, 'language');
   }
@@ -392,14 +499,60 @@ export function validateBlueprint(bp, ctx) {
     err('BP_FIELD_MISSING', "'entry' is missing. Fill in description and body.", 'entry');
   }
 
-  // --- workDir ---
-  if (!isNonEmptyString(bp.workDir)) {
-    err('BP_FIELD_MISSING', "'workDir' is empty. Give the relative path where outputs go (e.g. work/feature).", 'workDir');
-  } else if (!isSafeRelativePath(bp.workDir)) {
-    err('BP_WORKDIR_UNSAFE', `workDir '${bp.workDir}' is not safe. Only relative paths inside the project are allowed (no absolute paths, '..', or backslashes).`, 'workDir');
-  } else {
-    // workDir is printed into the entry skill body by the generated workflow section.
-    rejectDynamicCommand(bp.workDir, 'workDir');
+  // --- Output folder: workDir (execution) or outputsDir (planning) ---
+  /**
+   * Checks one output folder field. On the kind that owns it, it is required and must be a safe relative path; on the
+   * other kind it must be absent. With an invalid kind, only a value that is present is checked.
+   * @param {'workDir' | 'outputsDir'} field
+   * @param {'execution' | 'planning'} owner the kind the field belongs to
+   * @param {string} unsafeCode
+   * @param {string} missingMessage
+   * @param {string} otherKindMessage
+   */
+  const checkOutputDir = (field, owner, unsafeCode, missingMessage, otherKindMessage) => {
+    const value = bp[field];
+    if (kind !== null && kind !== owner) {
+      if (!isAbsent(value)) err('BP_FIELD_NOT_FOR_KIND', otherKindMessage, field);
+      return;
+    }
+    if (kind === null && isAbsent(value)) return;
+    if (!isNonEmptyString(value)) {
+      err('BP_FIELD_MISSING', missingMessage, field);
+    } else if (!isSafeRelativePath(value)) {
+      err(unsafeCode, `${field} '${value}' is not safe. Only relative paths inside the project are allowed (no absolute paths, '..', or backslashes).`, field);
+    } else {
+      // The folder is printed into the entry skill body by the generated sections.
+      rejectDynamicCommand(value, field);
+    }
+  };
+  checkOutputDir('workDir', 'execution', 'BP_WORKDIR_UNSAFE',
+    "'workDir' is empty. Give the relative path where outputs go (e.g. work/feature).",
+    "'workDir' is only for execution blueprints. A planning harness writes its documents under outputsDir: put the folder there (e.g. docs/<name>) and remove workDir.");
+  checkOutputDir('outputsDir', 'planning', 'BP_OUTPUTSDIR_UNSAFE',
+    "'outputsDir' is empty. Give the relative path where the planning documents go (e.g. docs/blog-plan).",
+    "'outputsDir' is only for planning blueprints. An execution harness writes its outputs under workDir, so remove outputsDir.");
+
+  // --- Interview (planning only) ---
+  // The agents cannot talk to the user, so a planning harness always asks these questions in the main conversation first.
+  // No upper limit on the question count: how much to ask is a design decision.
+  if (kind === 'execution') {
+    if (!isAbsent(bp.interview)) {
+      err('BP_FIELD_NOT_FOR_KIND', "'interview' is only for planning blueprints. Remove it from this execution blueprint.", 'interview');
+    }
+  } else if (kind === 'planning' || !isAbsent(bp.interview)) {
+    if (!Array.isArray(bp.interview) || bp.interview.length === 0) {
+      err('BP_INTERVIEW_INVALID', `'interview' must list at least one question: the key questions the entry skill asks the user before step 1, one string per question (current value: ${JSON.stringify(bp.interview)}).`, 'interview');
+    } else {
+      bp.interview.forEach((question, i) => {
+        const p = `interview[${i}]`;
+        // Each question becomes one numbered line of the entry skill, so a line break would split it.
+        if (!isSingleLine(question)) {
+          err('BP_INTERVIEW_INVALID', `'${p}' must be a non-empty question on a single line (current value: ${JSON.stringify(question)}). Split a question that needs several lines into separate items.`, p);
+        } else {
+          rejectDynamicCommand(question, p);
+        }
+      });
+    }
   }
 
   // --- Roles ---
@@ -459,6 +612,7 @@ export function validateBlueprint(bp, ctx) {
   if (!Array.isArray(bp.flow) || bp.flow.length === 0) {
     err('BP_FIELD_MISSING', "'flow' is empty. Add at least one workflow step.", 'flow');
   } else {
+    const lastIndex = bp.flow.length - 1;
     bp.flow.forEach((step, i) => {
       const base = `flow[${i}]`;
       if (!isPlainObject(step)) {
@@ -480,6 +634,20 @@ export function validateBlueprint(bp, ctx) {
       } else {
         rejectDynamicCommand(step.output, `${base}.output`);
         if (typeof step.role === 'string' && !firstOutputOf.has(step.role)) firstOutputOf.set(step.role, step.output);
+        // A planning flow ends with the handoff the execution team reads, and the entry skill owns the interview file.
+        // Why exact for the last step: the execution side looks for `<outputsDir>/<topic>/handoff.md` by that name.
+        if (kind === 'planning') {
+          const file = topicFileKey(step.output);
+          if (i === lastIndex) {
+            if (step.output !== HANDOFF_FILE) {
+              err('BP_HANDOFF_MISSING', `The last step of a planning flow must write the handoff: set '${base}.output' to "${HANDOFF_FILE}" (current value: ${JSON.stringify(step.output)}). The execution team reads <outputsDir>/<topic>/${HANDOFF_FILE}, and harness-kit adds its format to the playbook of that step's role.`, `${base}.output`);
+            }
+          } else if (file === HANDOFF_FILE) {
+            err('BP_FLOW_OUTPUT_RESERVED', `Step ${i + 1} writes '${step.output}', but only the last step of a planning flow may write ${HANDOFF_FILE} (the execution team reads it as the finished plan). Give this step another output file name.`, `${base}.output`);
+          } else if (file === INTERVIEW_FILE) {
+            err('BP_FLOW_OUTPUT_RESERVED', `Step ${i + 1} writes '${step.output}', but ${INTERVIEW_FILE} holds the user's interview answers, which the entry skill writes, so no step may write it. Give this step another output file name.`, `${base}.output`);
+          }
+        }
       }
     });
     // A role that writes a step's output file needs the Write tool: Edit only changes files that already exist.
@@ -537,6 +705,17 @@ export function validateBlueprint(bp, ctx) {
         }
       }
     });
+  }
+
+  // --- Planning: the handoff should be checked before the execution team builds from it ---
+  if (kind === 'planning' && Array.isArray(bp.flow) && bp.flow.length > 0 && Array.isArray(bp.hooks)) {
+    const last = bp.flow[bp.flow.length - 1];
+    const lastRole = isPlainObject(last) && typeof last.role === 'string' && roleIds.has(last.role) ? last.role : null;
+    const checked = lastRole !== null
+      && bp.hooks.some((h) => isPlainObject(h) && h.recipe === 'output-check' && h.scope === `role:${lastRole}`);
+    if (lastRole !== null && !checked) {
+      add('warning', 'BP_HANDOFF_UNCHECKED', `No output-check hook is scoped to 'role:${lastRole}', the role of the last step, which writes ${HANDOFF_FILE}. Add an output-check hook with scope 'role:${lastRole}' and that role's playbook checklist, so an incomplete handoff is sent back before the execution team builds from it.`, 'hooks');
+    }
   }
 
   // --- Code conventions (optional; null counts as absent) ---

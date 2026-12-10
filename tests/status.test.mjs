@@ -11,7 +11,7 @@ import { detectTooling } from '../scripts/lib/tooling.mjs';
 import { applyPlan } from '../scripts/lib/apply.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
-import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { loadBlogPair, makeTempProject, removeTempProject } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
@@ -191,4 +191,40 @@ test('signals.tooling is the detectTooling object for the same project', () => {
   } finally {
     removeTempProject(dir);
   }
+});
+
+// --- Linked pairs (phase 3) ---
+
+test('each harness entry carries the links of its record: the pair both ways, null for an unlinked harness', () => {
+  const dir = makeTempProject({});
+  installFeature(dir);
+  const r = applyPlan(dir, computePlan(dir, loadBlogPair(), { recipes, homeDir: makeTempProject({}), now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0' }));
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
+  assert.deepEqual(s.harnesses.map((h) => [h.name, h.kind, h.links]), [
+    ['blog-plan', 'planning', { feeds: ['blog'] }],
+    ['blog', 'execution', { planFrom: 'blog-plan' }],
+    ['feature', 'execution', null],
+  ]);
+  assert.deepEqual(Object.keys(s.harnesses[0]), ['name', 'kind', 'roles', 'hooks', 'links']);
+  assert.deepEqual(s.issues, []);
+  removeTempProject(dir);
+});
+
+test('malformed links in a harness record give null, never a crash', () => {
+  const base = { schemaVersion: 1, kitVersion: '0.1.0', kind: 'execution', files: [] };
+  /** @type {Array<[unknown, unknown]>} [blueprint, expected links] */
+  const cases = [
+    [undefined, null], ['x', null], [{}, null], [{ links: null }, null], [{ links: [] }, null], [{ links: 'blog-plan' }, null],
+    [{ links: {} }, null], [{ links: { planFrom: 3 } }, null], [{ links: { planFrom: '' } }, null], [{ links: { feeds: 'blog' } }, null],
+    [{ links: { feeds: ['blog', 1] } }, null], [{ links: { feeds: [] } }, { feeds: [] }],
+    [{ links: { planFrom: 'p', feeds: ['e'], other: true } }, { planFrom: 'p', feeds: ['e'] }],
+  ];
+  /** @type {Record<string, string>} */
+  const files = {};
+  cases.forEach(([blueprint], i) => { files[`.claude/harness-kit/h${String(i).padStart(2, '0')}.json`] = JSON.stringify({ ...base, name: `h${String(i).padStart(2, '0')}`, blueprint }); });
+  const dir = makeTempProject(files);
+  const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
+  assert.deepEqual(s.harnesses.map((h) => h.links), cases.map(([, expected]) => expected));
+  removeTempProject(dir);
 });

@@ -6,11 +6,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   validateBlueprint, agentNameOf, playbookNameOf, conventionsNameOf, isSafeRelativePath, isSafeEvidence, evidenceFileOf,
-  conventionsEvidence,
+  conventionsEvidence, outputDirOf,
 } from '../scripts/lib/blueprint.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { ENV_DENY_RULES, envExceptionRule, HOOK_EVENTS, PATHS } from '../scripts/lib/constants.mjs';
-import { loadConventionsBlueprint, loadRecipesWithFakes, NO_TOOLING } from './helpers.mjs';
+import { loadConventionsBlueprint, loadPlanningBlueprint, loadRecipesWithFakes, NO_TOOLING } from './helpers.mjs';
 
 /** Reads the fixture fresh each time so tests do not share objects. */
 const load = () =>
@@ -81,13 +81,17 @@ test('role id format and duplicates', () => {
   assert.ok(codes(validateBlueprint(dup, ctx)).includes('BP_ROLE_ID_DUPLICATE'));
 });
 
-test('the planning kind, links and sharedSkills are not supported yet (conventions are)', () => {
-  assert.ok(codes(validateBlueprint({ ...load(), kind: 'planning' }, ctx)).includes('NOT_SUPPORTED_YET'));
+test('only sharedSkills is not supported yet (the planning kind, links and conventions are)', () => {
   assert.ok(!codes(validateBlueprint({ ...load(), conventions: { rules: [] } }, ctx)).includes('NOT_SUPPORTED_YET'));
-  assert.ok(codes(validateBlueprint({ ...load(), links: ['a'] }, ctx)).includes('NOT_SUPPORTED_YET'));
-  assert.ok(codes(validateBlueprint({ ...load(), sharedSkills: [{}] }, ctx)).includes('NOT_SUPPORTED_YET'));
+  assert.ok(!codes(validateBlueprint({ ...load(), kind: 'planning' }, ctx)).includes('NOT_SUPPORTED_YET'));
+  assert.ok(!codes(validateBlueprint({ ...load(), links: ['a'] }, ctx)).includes('NOT_SUPPORTED_YET'));
+  const shared = validateBlueprint({ ...load(), sharedSkills: [{}] }, ctx).find((i) => i.code === 'NOT_SUPPORTED_YET');
+  assert.equal(shared?.path, 'sharedSkills');
+  assert.equal(shared?.message, "'sharedSkills' is not supported yet. Leave it empty or remove it.");
   // Empty values are allowed.
-  assert.ok(!codes(validateBlueprint({ ...load(), links: [], sharedSkills: [] }, ctx)).includes('NOT_SUPPORTED_YET'));
+  for (const sharedSkills of [[], {}, null]) {
+    assert.ok(!codes(validateBlueprint({ ...load(), sharedSkills }, ctx)).includes('NOT_SUPPORTED_YET'), JSON.stringify(sharedSkills));
+  }
 });
 
 test('an empty required string field gives BP_FIELD_MISSING with its path', () => {
@@ -509,4 +513,193 @@ test('conventions helpers: skill name, evidence file part, and evidence listing 
     assert.deepEqual(conventionsEvidence(junk), [], JSON.stringify(junk));
   }
   assert.deepEqual(conventionsEvidence({ sections: [{ rules: [{ evidence: ['../x', 'ok.js', 3] }] }] }).map((e) => e.file), ['ok.js']);
+});
+
+// --- Planning blueprints (phase 3) ---
+
+/** The planning fixture as plain JSON, so a case can break any field. */
+const loadPlan = () => /** @type {Record<string, any>} */ (loadPlanningBlueprint());
+/** Errors of a blueprint as [code, path] pairs. @param {unknown} bp */
+const errorsOf = (bp) => validateBlueprint(bp, ctx).filter((i) => i.level === 'error').map((i) => [i.code, i.path]);
+/** Errors of the planning fixture after `mutate`. @param {(bp: Record<string, any>) => void} mutate */
+const planErrors = (mutate) => {
+  const bp = loadPlan();
+  mutate(bp);
+  return errorsOf(bp);
+};
+
+test('the blog-plan fixture validates with no issues at all', () => {
+  assert.deepEqual(validateBlueprint(loadPlan(), ctx), []);
+});
+
+test('outputDirOf gives outputsDir for a planning blueprint and workDir for an execution blueprint', () => {
+  assert.equal(outputDirOf(loadPlanningBlueprint()), 'docs/blog-plan');
+  assert.equal(outputDirOf(load()), 'work/feature');
+  // An unvalidated blueprint without its folder is a programming error, not a silent empty path.
+  const noDir = loadPlanningBlueprint();
+  delete noDir.outputsDir;
+  assert.throws(() => outputDirOf(noDir), /has no outputsDir \(the blueprint must pass validation first\)/);
+});
+
+test("BP_FIELD_NOT_FOR_KIND: each kind rejects the other kind's fields, and null counts as absent", () => {
+  /** @type {Array<[string, () => unknown, string]>} */
+  const cases = [
+    ['workDir on planning', () => ({ ...loadPlan(), workDir: 'work/blog-plan' }), 'workDir'],
+    ['an empty workDir on planning', () => ({ ...loadPlan(), workDir: '' }), 'workDir'],
+    ['outputsDir on execution', () => ({ ...load(), outputsDir: 'docs/feature' }), 'outputsDir'],
+    ['interview on execution', () => ({ ...load(), interview: ['Who is it for?'] }), 'interview'],
+    ['links.feeds on execution', () => ({ ...load(), links: { feeds: ['blog'] } }), 'links.feeds'],
+    ['links.planFrom on planning', () => ({ ...loadPlan(), links: { planFrom: 'blog' } }), 'links.planFrom'],
+  ];
+  for (const [label, make, path] of cases) {
+    assert.deepEqual(errorsOf(make()), [['BP_FIELD_NOT_FOR_KIND', path]], label);
+  }
+  const hit = validateBlueprint({ ...loadPlan(), workDir: 'work/blog-plan' }, ctx).find((i) => i.code === 'BP_FIELD_NOT_FOR_KIND');
+  assert.match(hit?.message ?? '', /'workDir' is only for execution blueprints\. .*outputsDir/);
+  const feeds = validateBlueprint({ ...load(), links: { feeds: ['blog'] } }, ctx).find((i) => i.code === 'BP_FIELD_NOT_FOR_KIND');
+  assert.match(feeds?.message ?? '', /links\.planFrom instead/);
+  assert.deepEqual(errorsOf({ ...loadPlan(), workDir: null }), []);
+  assert.deepEqual(errorsOf({ ...load(), outputsDir: null, interview: null }), []);
+});
+
+test('outputsDir is required on a planning blueprint and follows the workDir safety rule (BP_OUTPUTSDIR_UNSAFE)', () => {
+  assert.deepEqual(planErrors((bp) => { delete bp.outputsDir; }), [['BP_FIELD_MISSING', 'outputsDir']]);
+  assert.deepEqual(planErrors((bp) => { bp.outputsDir = '  '; }), [['BP_FIELD_MISSING', 'outputsDir']]);
+  const missing = validateBlueprint({ ...loadPlan(), outputsDir: undefined }, ctx).find((i) => i.path === 'outputsDir');
+  assert.match(missing?.message ?? '', /e\.g\. docs\/blog-plan/);
+  for (const bad of ['/tmp/docs', '../docs', 'docs/../../x', 'docs\\plan', 'C:\\docs']) {
+    assert.deepEqual(planErrors((bp) => { bp.outputsDir = bad; }), [['BP_OUTPUTSDIR_UNSAFE', 'outputsDir']], bad);
+  }
+  const unsafe = validateBlueprint({ ...loadPlan(), outputsDir: '../docs' }, ctx).find((i) => i.code === 'BP_OUTPUTSDIR_UNSAFE');
+  assert.equal(unsafe?.message, "outputsDir '../docs' is not safe. Only relative paths inside the project are allowed (no absolute paths, '..', or backslashes).");
+  // The folder is printed into the entry skill, so a dynamic-context command in it is rejected like in workDir.
+  assert.deepEqual(planErrors((bp) => { bp.outputsDir = 'docs/!`id`'; }), [['BP_DYNAMIC_COMMAND', 'outputsDir']]);
+  // An execution blueprint still needs workDir.
+  const noWorkDir = load();
+  delete noWorkDir.workDir;
+  assert.deepEqual(errorsOf(noWorkDir), [['BP_FIELD_MISSING', 'workDir']]);
+});
+
+test('BP_INTERVIEW_INVALID: a planning blueprint needs at least one single-line question', () => {
+  /** @type {Array<[string, (bp: Record<string, any>) => void, string]>} */
+  const cases = [
+    ['no interview', (bp) => { delete bp.interview; }, 'interview'],
+    ['null', (bp) => { bp.interview = null; }, 'interview'],
+    ['an empty list', (bp) => { bp.interview = []; }, 'interview'],
+    ['a string', (bp) => { bp.interview = 'Who is it for?'; }, 'interview'],
+    ['an empty question', (bp) => { bp.interview[1] = ''; }, 'interview[1]'],
+    ['a blank question', (bp) => { bp.interview[0] = '   '; }, 'interview[0]'],
+    ['a question over two lines', (bp) => { bp.interview[2] = 'Which sources?\n## Injected'; }, 'interview[2]'],
+    ['a carriage return', (bp) => { bp.interview[3] = 'How long?\rWhen?'; }, 'interview[3]'],
+    ['a number', (bp) => { bp.interview[0] = 3; }, 'interview[0]'],
+  ];
+  for (const [label, mutate, path] of cases) {
+    assert.deepEqual(planErrors(mutate), [['BP_INTERVIEW_INVALID', path]], label);
+  }
+  const hit = validateBlueprint({ ...loadPlan(), interview: [] }, ctx).find((i) => i.code === 'BP_INTERVIEW_INVALID');
+  assert.match(hit?.message ?? '', /must list at least one question: the key questions the entry skill asks the user before step 1/);
+  // Dynamic-context commands go through the same check as the other generated texts.
+  assert.deepEqual(planErrors((bp) => { bp.interview[1] = 'Which branch? !`git branch`'; }), [['BP_DYNAMIC_COMMAND', 'interview[1]']]);
+  // No upper limit on the question count.
+  assert.deepEqual(planErrors((bp) => { bp.interview = Array.from({ length: 40 }, (_, i) => `Question ${i + 1}?`); }), []);
+});
+
+test('BP_HANDOFF_MISSING: the last planning step must write exactly handoff.md', () => {
+  for (const output of ['summary.md', './handoff.md', 'Handoff.md', 'final/handoff.md', 'interview.md']) {
+    assert.deepEqual(planErrors((bp) => { bp.flow[3].output = output; }), [['BP_HANDOFF_MISSING', 'flow[3].output']], output);
+  }
+  const hit = validateBlueprint({ ...loadPlan(), flow: loadPlan().flow.slice(0, 3) }, ctx).find((i) => i.code === 'BP_HANDOFF_MISSING');
+  assert.equal(hit?.path, 'flow[2].output');
+  assert.match(hit?.message ?? '', /set 'flow\[2\]\.output' to "handoff\.md" \(current value: "plan\.md"\)/);
+  // An output that is already reported (empty or unsafe) is not reported a second time.
+  assert.deepEqual(planErrors((bp) => { bp.flow[3].output = '../handoff.md'; }), [['BP_FLOW_OUTPUT_UNSAFE', 'flow[3].output']]);
+  assert.deepEqual(planErrors((bp) => { bp.flow[3].output = ''; }), [['BP_FIELD_MISSING', 'flow[3].output']]);
+  // An execution flow may end with any file.
+  assert.deepEqual(errorsOf(load()), []);
+});
+
+test('BP_FLOW_OUTPUT_RESERVED: only the last step writes handoff.md, and no step writes interview.md', () => {
+  for (const output of ['handoff.md', 'interview.md', './interview.md', 'Interview.md', 'HANDOFF.md', './/handoff.md']) {
+    assert.deepEqual(planErrors((bp) => { bp.flow[1].output = output; }), [['BP_FLOW_OUTPUT_RESERVED', 'flow[1].output']], output);
+  }
+  const handoff = validateBlueprint({ ...loadPlan(), flow: loadPlan().flow.map((/** @type {any} */ s, /** @type {number} */ i) => (i === 0 ? { ...s, output: 'handoff.md' } : s)) }, ctx)
+    .find((i) => i.code === 'BP_FLOW_OUTPUT_RESERVED');
+  assert.match(handoff?.message ?? '', /^Step 1 writes 'handoff\.md', but only the last step of a planning flow may write handoff\.md/);
+  const interview = validateBlueprint({ ...loadPlan(), flow: loadPlan().flow.map((/** @type {any} */ s, /** @type {number} */ i) => (i === 2 ? { ...s, output: 'interview.md' } : s)) }, ctx)
+    .find((i) => i.code === 'BP_FLOW_OUTPUT_RESERVED');
+  assert.match(interview?.message ?? '', /interview\.md holds the user's interview answers, which the entry skill writes/);
+  // A file in a subfolder is a different file; an execution blueprint may use either name.
+  assert.deepEqual(planErrors((bp) => { bp.flow[1].output = 'notes/interview.md'; }), []);
+  const exec = load();
+  exec.flow[0].output = 'handoff.md';
+  exec.flow[1].output = 'interview.md';
+  assert.deepEqual(errorsOf(exec), []);
+});
+
+test('BP_HANDOFF_UNCHECKED: a warning when no output-check hook is scoped to the role of the last step', () => {
+  /** @param {(bp: Record<string, any>) => void} mutate */
+  const unchecked = (mutate) => {
+    const bp = loadPlan();
+    mutate(bp);
+    const issues = validateBlueprint(bp, ctx);
+    return { hit: issues.find((i) => i.code === 'BP_HANDOFF_UNCHECKED'), errors: issues.filter((i) => i.level === 'error') };
+  };
+  const withoutReviewerHook = unchecked((bp) => { bp.hooks = bp.hooks.filter((/** @type {any} */ h) => h.scope !== 'role:reviewer'); });
+  assert.equal(withoutReviewerHook.hit?.level, 'warning');
+  assert.equal(withoutReviewerHook.hit?.path, 'hooks');
+  assert.match(withoutReviewerHook.hit?.message ?? '', /No output-check hook is scoped to 'role:reviewer', the role of the last step, which writes handoff\.md\./);
+  assert.deepEqual(withoutReviewerHook.errors, []);
+  // An output-check on the entry, or another recipe on the role, does not check the handoff.
+  assert.ok(unchecked((bp) => { bp.hooks[3].scope = 'entry'; }).hit);
+  assert.ok(unchecked((bp) => { bp.hooks[3] = { recipe: 'bash-confirm', scope: 'role:reviewer', params: {} }; }).hit);
+  // The warning follows the role of the last step, not the last role.
+  const moved = unchecked((bp) => { bp.flow[3].role = 'plan-writer'; bp.hooks = bp.hooks.filter((/** @type {any} */ h) => h.scope !== 'role:plan-writer'); });
+  assert.match(moved.hit?.message ?? '', /scoped to 'role:plan-writer'/);
+  assert.equal(unchecked(() => {}).hit, undefined);
+  // An execution blueprint never gets it.
+  assert.ok(!codes(validateBlueprint({ ...load(), hooks: [] }, ctx)).includes('BP_HANDOFF_UNCHECKED'));
+});
+
+test('BP_LINKS_INVALID: links must be an object with planFrom or feeds naming another valid harness', () => {
+  /** @type {Array<[string, () => unknown, string]>} */
+  const cases = [
+    ['a string', () => ({ ...load(), links: 'blog-plan' }), 'links'],
+    ['an array', () => ({ ...load(), links: ['blog-plan'] }), 'links'],
+    ['an empty array', () => ({ ...load(), links: [] }), 'links'],
+    ['an unknown key', () => ({ ...load(), links: { planFrom: 'blog-plan', extra: true } }), 'links.extra'],
+    ['a name that breaks the rule', () => ({ ...load(), links: { planFrom: 'Blog Plan' } }), 'links.planFrom'],
+    ['a reserved ending', () => ({ ...load(), links: { planFrom: 'blog-playbook' } }), 'links.planFrom'],
+    ['a name that is not a string', () => ({ ...load(), links: { planFrom: ['blog-plan'] } }), 'links.planFrom'],
+    ['planFrom null', () => ({ ...load(), links: { planFrom: null } }), 'links.planFrom'],
+    ['a link to itself (planFrom)', () => ({ ...load(), links: { planFrom: 'feature' } }), 'links.planFrom'],
+    ['empty feeds', () => ({ ...loadPlan(), links: { feeds: [] } }), 'links.feeds'],
+    ['feeds as a string', () => ({ ...loadPlan(), links: { feeds: 'blog' } }), 'links.feeds'],
+    ['a duplicated feed', () => ({ ...loadPlan(), links: { feeds: ['blog', 'blog'] } }), 'links.feeds[1]'],
+    ['a link to itself (feeds)', () => ({ ...loadPlan(), links: { feeds: ['blog-plan'] } }), 'links.feeds[0]'],
+    ['an invalid feed name', () => ({ ...loadPlan(), links: { feeds: ['blog', 'x'] } }), 'links.feeds[1]'],
+  ];
+  for (const [label, make, path] of cases) {
+    assert.deepEqual(errorsOf(make()), [['BP_LINKS_INVALID', path]], label);
+  }
+  /** @param {unknown} bp */
+  const messageOf = (bp) => validateBlueprint(bp, ctx).find((i) => i.code === 'BP_LINKS_INVALID')?.message ?? '';
+  assert.match(messageOf({ ...load(), links: 'x' }), /'links' must be an object: \{ "planFrom": "<planning harness>" \} on an execution blueprint/);
+  assert.match(messageOf({ ...load(), links: { from: 'x' } }), /unknown key 'from'\. Use only 'planFrom' .* or 'feeds'/);
+  assert.match(messageOf({ ...load(), links: { planFrom: 'feature' } }), /links the harness 'feature' to itself/);
+  assert.match(messageOf({ ...loadPlan(), links: { feeds: ['blog', 'blog'] } }), /'blog' is listed more than once in links\.feeds/);
+  // Valid shapes. Whether the target is the other blueprint of the plan is checked by plan, not here.
+  assert.deepEqual(errorsOf({ ...load(), links: { planFrom: 'blog-plan' } }), []);
+  assert.deepEqual(errorsOf({ ...loadPlan(), links: { feeds: ['blog'] } }), []);
+  assert.deepEqual(errorsOf({ ...loadPlan(), links: { feeds: ['blog', 'blog-review'] } }), []);
+  for (const links of [{}, null]) assert.deepEqual(errorsOf({ ...load(), links }), [], JSON.stringify(links));
+});
+
+test('with an invalid kind, fields are not reported as missing or out of kind, but present ones are still checked', () => {
+  assert.deepEqual(errorsOf({ ...loadPlan(), kind: 'plan' }), [['BP_KIND_INVALID', 'kind']]);
+  assert.deepEqual(errorsOf({ ...loadPlan(), kind: 'plan', outputsDir: '/docs', interview: [] }), [
+    ['BP_KIND_INVALID', 'kind'], ['BP_OUTPUTSDIR_UNSAFE', 'outputsDir'], ['BP_INTERVIEW_INVALID', 'interview'],
+  ]);
+  assert.deepEqual(errorsOf({ ...load(), kind: undefined, workDir: '../w', links: { feeds: ['x'] } }), [
+    ['BP_KIND_INVALID', 'kind'], ['BP_LINKS_INVALID', 'links.feeds[0]'], ['BP_WORKDIR_UNSAFE', 'workDir'],
+  ]);
 });

@@ -56,6 +56,28 @@ export function loadConventionsBlueprint() {
 }
 
 /**
+ * Reads `fixtures/blog-plan.blueprint.json` (a planning blueprint: interview, outputsDir, handoff as the last step, no
+ * links) fresh each time, so tests do not share objects.
+ * @returns {import('../scripts/lib/types.mjs').Blueprint}
+ */
+export function loadPlanningBlueprint() {
+  return JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog-plan.blueprint.json', import.meta.url)), 'utf8'));
+}
+
+/**
+ * A linked pair, fresh each call: `[planning, execution]`. The planning blueprint is `fixtures/blog-plan.blueprint.json`
+ * plus `links: { feeds: ["blog"] }` (the standalone fixture stays unlinked, so it still plans alone); the execution
+ * blueprint is `fixtures/blog.blueprint.json` (`links: { planFrom: "blog-plan" }`).
+ * @returns {[import('../scripts/lib/types.mjs').Blueprint, import('../scripts/lib/types.mjs').Blueprint]}
+ */
+export function loadBlogPair() {
+  const planning = loadPlanningBlueprint();
+  planning.links = { feeds: ['blog'] };
+  const execution = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/blog.blueprint.json', import.meta.url)), 'utf8'));
+  return [planning, execution];
+}
+
+/**
  * The project files the conventions fixture cites as evidence. A temporary project made from them plans cleanly;
  * without one of them the evidence of a rule is missing.
  * @type {Record<string, string>}

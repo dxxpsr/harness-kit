@@ -13,7 +13,7 @@ import { PATHS } from '../scripts/lib/constants.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
 import { applyPlan } from '../scripts/lib/apply.mjs';
 import { serializeFrontmatter } from '../scripts/lib/frontmatter.mjs';
-import { CONVENTIONS_PROJECT_FILES, loadConventionsBlueprint, makeTempProject, removeTempProject } from './helpers.mjs';
+import { CONVENTIONS_PROJECT_FILES, loadBlogPair, loadConventionsBlueprint, makeTempProject, removeTempProject } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
@@ -481,4 +481,94 @@ test('FM_UNKNOWN_KEY: one warning per undocumented key in owned agents and skill
     effort: 'low', isolation: 'worktree', color: 'red', initialPrompt: 'p', experimental: 'e',
   };
   assert.deepEqual(validateFiles([agent('x', serializeFrontmatter(documentedAgent, 'b'))], okCtx).filter((i) => i.code === 'FM_UNKNOWN_KEY'), []);
+});
+
+// --- Linked pairs (phase 3) ---
+
+const PLAN_RECORD = '.claude/harness-kit/blog-plan.json';
+const EXEC_RECORD = '.claude/harness-kit/blog.json';
+
+/** A project with the blog pair installed through plan and apply. */
+function installedPair() {
+  const dir = makeTempProject({});
+  const plan = computePlan(dir, loadBlogPair(), { recipes, homeDir: makeTempProject({}), now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0' });
+  const r = applyPlan(dir, plan);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  return dir;
+}
+
+/** Rewrites the blueprint stored in a harness record. @param {string} dir @param {string} rel @param {(bp: Record<string, unknown>) => void} change */
+function editRecord(dir, rel, change) {
+  const rec = JSON.parse(readFileSync(join(dir, rel), 'utf8'));
+  change(rec.blueprint);
+  writeFileSync(join(dir, rel), JSON.stringify(rec, null, 2));
+}
+
+/** @param {import('../scripts/lib/types.mjs').Issue[]} issues */
+const linkIssues = (issues) => issues.filter((i) => i.code.startsWith('LINK_'));
+
+test('validateProject: an installed linked pair is clean', () => {
+  const dir = installedPair();
+  try { assert.deepEqual(validateProject(dir), []); } finally { removeTempProject(dir); }
+});
+
+test('LINK_TARGET_MISSING: a harness linked to one whose record is gone is an error at the linking record', () => {
+  const dir = installedPair();
+  try {
+    rmSync(join(dir, PLAN_RECORD));
+    assert.deepEqual(linkIssues(validateProject(dir)), [{
+      level: 'error', code: 'LINK_TARGET_MISSING', path: EXEC_RECORD,
+      message: "The harness 'blog' is linked to the planning harness 'blog-plan' (links.planFrom), but 'blog-plan' is not installed in this project, so the handoff instructions of 'blog' point at /blog-plan, which does not exist.",
+    }]);
+    // A record that exists but cannot be read is left to its RECORD_PARSE error.
+    writeFileSync(join(dir, PLAN_RECORD), '{ broken');
+    const issues = validateProject(dir);
+    assert.deepEqual(linkIssues(issues), []);
+    assert.ok(issues.some((i) => i.code === 'RECORD_PARSE' && i.path === PLAN_RECORD));
+  } finally { removeTempProject(dir); }
+  const other = installedPair();
+  try {
+    rmSync(join(other, EXEC_RECORD));
+    assert.deepEqual(linkIssues(validateProject(other)).map((i) => [i.level, i.code, i.path]), [['error', 'LINK_TARGET_MISSING', PLAN_RECORD]]);
+    assert.match(linkIssues(validateProject(other))[0].message, /linked to the execution harness 'blog' \(links\.feeds\)/);
+  } finally { removeTempProject(other); }
+});
+
+test('LINK_ONE_SIDED: a linked harness that does not link back, or is not of the expected kind, is a warning', () => {
+  const dir = installedPair();
+  try {
+    editRecord(dir, PLAN_RECORD, (bp) => { delete bp.links; });
+    assert.deepEqual(linkIssues(validateProject(dir)), [{
+      level: 'warning', code: 'LINK_ONE_SIDED', path: EXEC_RECORD,
+      message: "The harness 'blog' is linked to 'blog-plan' (links.planFrom), but 'blog-plan' does not link back (its links.feeds does not name 'blog').",
+    }]);
+    editRecord(dir, PLAN_RECORD, (bp) => { bp.links = { feeds: ['blog'] }; });
+    editRecord(dir, EXEC_RECORD, (bp) => { bp.links = { planFrom: 'other-plan' }; });
+    assert.deepEqual(linkIssues(validateProject(dir)).map((i) => [i.level, i.code, i.path]), [
+      ['warning', 'LINK_ONE_SIDED', PLAN_RECORD], ['error', 'LINK_TARGET_MISSING', EXEC_RECORD],
+    ]);
+    // The wrong kind: the record of 'blog-plan' says it is an execution harness.
+    editRecord(dir, EXEC_RECORD, (bp) => { bp.links = { planFrom: 'blog-plan' }; });
+    const rec = JSON.parse(readFileSync(join(dir, PLAN_RECORD), 'utf8'));
+    writeFileSync(join(dir, PLAN_RECORD), JSON.stringify({ ...rec, kind: 'execution' }));
+    assert.deepEqual(linkIssues(validateProject(dir)), [{
+      level: 'warning', code: 'LINK_ONE_SIDED', path: EXEC_RECORD,
+      message: "The harness 'blog' is linked to 'blog-plan' (links.planFrom), which should be a planning harness, but its kind is 'execution'.",
+    }]);
+  } finally { removeTempProject(dir); }
+});
+
+test('validateProject: malformed links in a record are ignored, never thrown', () => {
+  const dir = installedPair();
+  try {
+    for (const links of [[], 'blog', { planFrom: 7 }, { feeds: 'blog' }, { feeds: [null] }, {}]) {
+      editRecord(dir, EXEC_RECORD, (bp) => { bp.links = links; });
+      // Only the planning side is left linking; it reports that 'blog' does not link back.
+      assert.deepEqual(linkIssues(validateProject(dir)).map((i) => [i.code, i.path]), [['LINK_ONE_SIDED', PLAN_RECORD]], JSON.stringify(links));
+    }
+    editRecord(dir, EXEC_RECORD, (bp) => { bp.links = { planFrom: 'blog-plan' }; });
+    const rec = JSON.parse(readFileSync(join(dir, EXEC_RECORD), 'utf8'));
+    writeFileSync(join(dir, EXEC_RECORD), JSON.stringify({ ...rec, blueprint: 'not an object' }));
+    assert.deepEqual(linkIssues(validateProject(dir)).map((i) => [i.code, i.path]), [['LINK_ONE_SIDED', PLAN_RECORD]]);
+  } finally { removeTempProject(dir); }
 });

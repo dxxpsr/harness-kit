@@ -8,7 +8,7 @@ import { computePlan } from '../scripts/lib/plan.mjs';
 import { formatPreview, formatIssues } from '../scripts/lib/preview.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import {
-  CONVENTIONS_PROJECT_FILES, loadConventionsBlueprint, loadRecipesWithFakes, makeTempProject, removeTempProject,
+  CONVENTIONS_PROJECT_FILES, loadBlogPair, loadConventionsBlueprint, loadPlanningBlueprint, loadRecipesWithFakes, makeTempProject, removeTempProject,
 } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
@@ -150,5 +150,202 @@ test('a long rule is shown in full, a missing commit is left out, and no block a
   assert.ok(out.includes('\nAnalyzed 2026-12-09\n'), out);
   assert.ok(out.includes(`\n- (high) ${long}\n`), out);
   assert.ok(!formatPreview(bp, computePlan(dir, bp, deps()), recipes).includes('[Code conventions'));
+  removeTempProject(dir);
+});
+
+// --- Planning blueprints (phase 3) ---
+
+test('a planning preview says planning harness, lists every interview question after the roles, and starts the workflow with the interview', () => {
+  const dir = makeTempProject({});
+  const plan = loadPlanningBlueprint();
+  const result = computePlan(dir, plan, deps());
+  assert.equal(result.ok, true, JSON.stringify(result.issues));
+  const out = formatPreview(plan, result, recipes);
+  assert.ok(out.startsWith([
+    'Harness plan: blog-plan  (planning harness · 4 roles · 10 files · 4 hooks · project protection on)',
+    '',
+    '[Roles]',
+    '- blog-plan-analyst · Writing the domain notes: readers, key concepts, existing posts and sources (domain.md) · Read, Grep, Glob, Write',
+    '- blog-plan-planner · Writing the post spec: goal, key messages and scope (spec.md) · Read, Grep, Glob, Write',
+    '- blog-plan-plan-writer · Writing the outline and the ordered writing tasks (plan.md) · Read, Grep, Glob, Write',
+    '- blog-plan-reviewer · Cross-checking the documents and writing the handoff (handoff.md) · Read, Grep, Glob, Write',
+    '',
+    '[Interview · asked by /blog-plan before step 1]',
+    '1. Who is the post for, and what should a reader be able to do after reading it?',
+    '2. What is the one point the post must get across?',
+    '3. Which sources, examples or earlier posts should it build on?',
+    '4. How long should it be, and is there a publishing date?',
+    '',
+    '[Workflow]',
+    '/blog-plan → interview (docs/blog-plan/<topic>/interview.md) → analyst (docs/blog-plan/<topic>/domain.md) → planner (docs/blog-plan/<topic>/spec.md) → plan-writer (docs/blog-plan/<topic>/plan.md) → reviewer (docs/blog-plan/<topic>/handoff.md) → user review',
+    '',
+    '[Hooks · owned by this harness]',
+    '1. Output check · Stop · analyst scope',
+  ].join('\n')), out);
+  assert.ok(out.includes(' [new] .claude/skills/blog-plan-reviewer-playbook/SKILL.md'));
+  assert.ok(out.trimEnd().endsWith(`Approval code: ${result.digest}`));
+  removeTempProject(dir);
+});
+
+test('a long interview question is shown in full', () => {
+  const dir = makeTempProject({});
+  const plan = loadPlanningBlueprint();
+  const interview = /** @type {string[]} */ (plan.interview);
+  interview[2] = `Which sources should it build on? ${'List every one, with the part of it that matters. '.repeat(10).trim()}`;
+  const out = formatPreview(plan, computePlan(dir, plan, deps()), recipes);
+  assert.ok(out.includes(`\n3. ${interview[2]}\n`), out);
+  removeTempProject(dir);
+});
+
+test('an execution preview is unchanged: no interview block, and the workflow starts with the first role', () => {
+  const dir = makeTempProject({});
+  const out = formatPreview(bp, computePlan(dir, bp, deps()), recipes);
+  assert.ok(out.startsWith([
+    'Harness plan: feature  (execution harness · 4 roles · 10 files · 1 hooks · project protection on)',
+    '',
+    '[Roles]',
+    '- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write',
+    '- feature-implementer · Implementing the plan and summarizing the changes (changes.md) · Read, Grep, Glob, Edit, Write, Bash',
+    '- feature-tester · Adding tests and reporting the test results (test-report.md) · Read, Grep, Glob, Edit, Write, Bash',
+    '- feature-reviewer · Reviewing the changes and writing the review report (review.md) · Read, Grep, Glob, Write',
+    '',
+    '[Workflow]',
+    '/feature → planner (work/feature/<topic>/plan.md) → implementer (work/feature/<topic>/changes.md) → tester (work/feature/<topic>/test-report.md) → reviewer (work/feature/<topic>/review.md) → user review',
+    '',
+    '[Hooks · owned by this harness]',
+  ].join('\n')), out);
+  assert.ok(!out.includes('[Interview'));
+  removeTempProject(dir);
+});
+
+// --- Linked pairs (phase 3) ---
+
+const OUTPUT_CHECK = [
+  '   What it does: When a role finishes, checks that every checklist item is done and sends it back to work if not.',
+  '   Type: prompt (no script)',
+];
+
+test('a pair preview: one header, a block per harness with links, then the shared protection, files and approval code', () => {
+  const dir = makeTempProject({});
+  const pair = loadBlogPair();
+  const plan = computePlan(dir, pair, deps());
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
+  const out = formatPreview(pair, plan, recipes);
+  assert.equal(out, [
+    'Harness plan: blog-plan + blog  (linked pair · 2 harnesses · 15 files · 6 hooks · project protection on)',
+    '',
+    '== blog-plan  (planning harness · 4 roles · 4 hooks)',
+    '',
+    '[Roles]',
+    '- blog-plan-analyst · Writing the domain notes: readers, key concepts, existing posts and sources (domain.md) · Read, Grep, Glob, Write',
+    '- blog-plan-planner · Writing the post spec: goal, key messages and scope (spec.md) · Read, Grep, Glob, Write',
+    '- blog-plan-plan-writer · Writing the outline and the ordered writing tasks (plan.md) · Read, Grep, Glob, Write',
+    '- blog-plan-reviewer · Cross-checking the documents and writing the handoff (handoff.md) · Read, Grep, Glob, Write',
+    '',
+    '[Interview · asked by /blog-plan before step 1]',
+    '1. Who is the post for, and what should a reader be able to do after reading it?',
+    '2. What is the one point the post must get across?',
+    '3. Which sources, examples or earlier posts should it build on?',
+    '4. How long should it be, and is there a publishing date?',
+    '',
+    '[Workflow]',
+    '/blog-plan → interview (docs/blog-plan/<topic>/interview.md) → analyst (docs/blog-plan/<topic>/domain.md) → planner (docs/blog-plan/<topic>/spec.md) → plan-writer (docs/blog-plan/<topic>/plan.md) → reviewer (docs/blog-plan/<topic>/handoff.md) → user review',
+    '',
+    '[Links]',
+    'feeds /blog: each run of /blog starts from a handoff.md in docs/blog-plan/<topic>/',
+    '',
+    '[Hooks · owned by this harness]',
+    '1. Output check · Stop · analyst scope', ...OUTPUT_CHECK,
+    '2. Output check · Stop · planner scope', ...OUTPUT_CHECK,
+    '3. Output check · Stop · plan-writer scope', ...OUTPUT_CHECK,
+    '4. Output check · Stop · reviewer scope', ...OUTPUT_CHECK,
+    '',
+    '== blog  (execution harness · 2 roles · 2 hooks)',
+    '',
+    '[Roles]',
+    '- blog-writer · Writing the first draft of the post (draft.md) · Read, Grep, Glob, Write',
+    '- blog-editor · Editing the draft into the final post (final.md) · Read, Grep, Glob, Write',
+    '',
+    '[Workflow]',
+    '/blog → plan handoff (docs/blog-plan/<topic>/handoff.md) → writer (work/blog/<topic>/draft.md) → editor (work/blog/<topic>/final.md) → user review',
+    '',
+    '[Links]',
+    'builds from /blog-plan: reads docs/blog-plan/<topic>/handoff.md before step 1',
+    '',
+    '[Hooks · owned by this harness]',
+    '1. Output check · Stop · writer scope', ...OUTPUT_CHECK,
+    '2. Output check · Stop · editor scope', ...OUTPUT_CHECK,
+    '',
+    '[Project protection (shared) · installed once, kept when harnesses are removed]',
+    ' [changed] .claude/settings.json (additions only)',
+    '   + permissions.deny: "Read(**/.env)"',
+    '   + permissions.deny: "Read(**/.env.*)"',
+    '   + permissions.deny: "Read(**/.envrc)"',
+    '   + permissions.deny: "Read(!**/.env.example)"',
+    '   + hooks.PreToolUse (Bash): node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example',
+    ' · Secret-file Bash check · PreToolUse · whole project',
+    '   What it does: Asks before running a Bash command that mentions a secret env file (.env, .env.*, .envrc) and is not already blocked by the deny rules.',
+    '   Command: node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example',
+    '',
+    '[Files]',
+    ...plan.entries.map((e) => ` [new] ${e.path}`),
+    ' [changed] .claude/settings.json (additions only)',
+    '',
+    `Approval code: ${plan.digest}`,
+  ].join('\n'));
+  assert.equal(out.split(' [new] .claude/hooks/harness-kit/env-guard.mjs').length, 2);
+  removeTempProject(dir);
+});
+
+test('a pair preview follows the argument order; conventions come after the links; issues are listed before the code', () => {
+  const dir = makeTempProject({ 'posts/a.md': '# A\n' });
+  const [planning, execution] = loadBlogPair();
+  execution.conventions = {
+    analyzedAt: '2026-12-09', commit: null, roles: ['editor'],
+    sections: [{ title: 'Style', rules: [{ text: 'Posts use sentence-case headings.', evidence: ['posts/a.md'], confidence: 'high' }] }],
+  };
+  execution.roles[0].tools = ['Read', 'Write', 'Frobnicate'];
+  const plan = computePlan(dir, [execution, planning], deps());
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
+  const out = formatPreview([execution, planning], plan, recipes);
+  assert.ok(out.startsWith('Harness plan: blog + blog-plan  (linked pair · 2 harnesses · 16 files · 6 hooks · project protection on)\n\n== blog  (execution harness · 2 roles · 2 hooks)\n'), out);
+  assert.ok(out.indexOf('== blog  (') < out.indexOf('== blog-plan  ('));
+  assert.ok(out.includes([
+    '[Links]',
+    'builds from /blog-plan: reads docs/blog-plan/<topic>/handoff.md before step 1',
+    '',
+    '[Code conventions · blog-conventions · for: editor]',
+    'Analyzed 2026-12-09',
+    'Style',
+    '- (high) Posts use sentence-case headings.',
+    '  evidence: posts/a.md',
+    '',
+    '[Hooks · owned by this harness]',
+  ].join('\n')), out);
+  assert.ok(out.includes('\n[warning] BP_TOOL_UNKNOWN ([blog] roles[0].tools): '), out);
+  assert.ok(out.trimEnd().endsWith(`Approval code: ${plan.digest}`));
+  removeTempProject(dir);
+});
+
+test('a pair preview without protection in a project that has it says these harnesses add nothing', () => {
+  const dir = makeTempProject({});
+  const first = computePlan(dir, bp, deps());
+  const dir2 = makeTempProject({ '.claude/settings.json': first.settings?.after ?? '' });
+  const pair = loadBlogPair().map((b) => ({ ...b, projectBaseline: { envProtection: false, envExceptions: [] } }));
+  const plan = computePlan(dir2, pair, deps());
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
+  const out = formatPreview(pair, plan, recipes);
+  assert.ok(out.includes('project protection already installed, kept)'), out);
+  assert.ok(out.includes(' already installed in this project; these harnesses add nothing, and the existing protection stays as it is'), out);
+  removeTempProject(dir); removeTempProject(dir2);
+});
+
+test('a single-harness preview shows no links block and no plan handoff step, and an array of one previews the same', () => {
+  const dir = makeTempProject({});
+  const plan = loadPlanningBlueprint();
+  const result = computePlan(dir, plan, deps());
+  const out = formatPreview(plan, result, recipes);
+  assert.equal(formatPreview([plan], result, recipes), out);
+  assert.ok(!out.includes('[Links]') && !out.includes('== ') && !out.includes('plan handoff'));
   removeTempProject(dir);
 });

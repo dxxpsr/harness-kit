@@ -7,7 +7,7 @@ import { existsSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'no
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { main, formatApplyResult, ROLLBACK_INCOMPLETE } from '../scripts/kit.mjs';
-import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { loadBlogPair, makeTempProject, removeTempProject } from './helpers.mjs';
 
 const NOW = '2026-12-09T00:00:00Z';
 const bpPath = fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url));
@@ -274,5 +274,101 @@ test('I3: plan with envExceptions [] exits 0; with 11 exceptions it exits 1 with
   assert.equal(many.code, 1);
   assert.doesNotMatch(many.err + many.out, /Unexpected error/);
   assert.match(many.err, /BP_ENV_EXCEPTIONS_TOO_MANY/);
+  removeTempProject(dir);
+});
+
+// --- Linked pairs (phase 3) ---
+
+const PLAN_DRAFT = '.claude/harness-kit/drafts/blog-plan.blueprint.json';
+const EXEC_DRAFT = '.claude/harness-kit/drafts/blog.blueprint.json';
+
+/** A project with both drafts of the blog pair in the drafts folder; returns it with the absolute draft paths. */
+function pairProject() {
+  const [planning, execution] = loadBlogPair();
+  const dir = makeTempProject({ [PLAN_DRAFT]: JSON.stringify(planning, null, 2), [EXEC_DRAFT]: JSON.stringify(execution, null, 2) });
+  return { dir, planPath: join(dir, PLAN_DRAFT), execPath: join(dir, EXEC_DRAFT) };
+}
+
+test('plan and apply with two blueprint files install the linked pair; validate is clean and status shows the links', async () => {
+  const { dir, planPath, execPath } = pairProject();
+  const p = await run(['plan', planPath, execPath], dir);
+  assert.equal(p.code, 0, p.err);
+  assert.match(p.out, /^Harness plan: blog-plan \+ blog {2}\(linked pair · 2 harnesses · /);
+  const a = await run(['apply', planPath, execPath, '--approved', digestOf(p.out)], dir);
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.out, /^Installed\./);
+  assert.doesNotMatch(a.out, /APPLY_DRAFT_KEPT/);
+  assert.equal(existsSync(planPath), false);
+  assert.equal(existsSync(execPath), false);
+  const v = await run(['validate'], dir);
+  assert.deepEqual([v.code, v.out], [0, 'No problems found.']);
+  const status = JSON.parse((await run(['status'], dir)).out);
+  assert.deepEqual(status.harnesses.map((/** @type {{ name: string, kind: string, links: unknown }} */ h) => [h.name, h.kind, h.links]), [
+    ['blog-plan', 'planning', { feeds: ['blog'] }],
+    ['blog', 'execution', { planFrom: 'blog-plan' }],
+  ]);
+  removeTempProject(dir);
+});
+
+test('the approval code of a pair covers both files: changing either one is APPROVAL_MISMATCH, and nothing is written', async () => {
+  const { dir, planPath, execPath } = pairProject();
+  const code = digestOf((await run(['plan', planPath, execPath], dir)).out);
+  // The other order is a different plan (entries follow the argument order).
+  const swapped = await run(['apply', execPath, planPath, '--approved', code], dir);
+  assert.equal(swapped.code, 1);
+  assert.match(swapped.err, /APPROVAL_MISMATCH/);
+  const execution = JSON.parse(readFileSync(execPath, 'utf8'));
+  execution.roles[1].body += '\nOne more line.\n';
+  writeFileSync(execPath, JSON.stringify(execution));
+  const changed = await run(['apply', planPath, execPath, '--approved', code], dir);
+  assert.equal(changed.code, 1);
+  assert.match(changed.err, /APPROVAL_MISMATCH/);
+  assert.equal(existsSync(join(dir, '.claude/agents')), false);
+  removeTempProject(dir);
+});
+
+test('plan and apply take one or two blueprint files: none or three is a usage error with the new usage lines', async () => {
+  const { dir, planPath, execPath } = pairProject();
+  for (const args of [['plan'], ['plan', planPath, execPath, bpPath], ['apply', '--approved', 'x'], ['apply', planPath, execPath, bpPath, '--approved', 'x']]) {
+    const r = await run(args, dir);
+    assert.equal(r.code, 2, args.join(' '));
+    assert.ok(r.err.startsWith(`${args[0]} needs one blueprint file, or two for a linked planning and execution pair.\n`), r.err);
+    assert.ok(r.err.includes('  kit.mjs plan <blueprint.json> [<blueprint.json>] [--project <dir>] [--json]'), r.err);
+    assert.ok(r.err.includes('  kit.mjs apply <blueprint.json> [<blueprint.json>] --approved <approval-code> [--project <dir>]'), r.err);
+  }
+  assert.equal(existsSync(join(dir, '.claude/agents')), false);
+  removeTempProject(dir);
+});
+
+test('a second blueprint file that is not valid JSON keeps the usual message', async () => {
+  const { dir, planPath } = pairProject();
+  writeFileSync(join(dir, 'bad.json'), '{ not json');
+  const r = await run(['plan', planPath, join(dir, 'bad.json')], dir);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /^Blueprint file is not valid JSON: /);
+  removeTempProject(dir);
+});
+
+test('one linked blueprint alone exits 1 with LINK_TARGET_NOT_IN_PLAN; a broken pair exits 1 with the pair issues', async () => {
+  const { dir, planPath, execPath } = pairProject();
+  const alone = await run(['plan', execPath], dir);
+  assert.equal(alone.code, 1);
+  assert.match(alone.err, /^\[error\] LINK_TARGET_NOT_IN_PLAN \(links\.planFrom\): /);
+  const two = await run(['plan', execPath, bpPath], dir);
+  assert.equal(two.code, 1);
+  assert.match(two.err, /\[error\] PAIR_INVALID: Two blueprints are installed together only as a linked pair/);
+  assert.match(two.err, /\[error\] LINK_TARGET_NOT_IN_PLAN \(\[blog\] links\.planFrom\): /);
+  const json = await run(['plan', planPath, execPath, '--json'], dir);
+  assert.equal(json.code, 0);
+  const parsed = JSON.parse(json.out);
+  assert.equal(parsed.entries.filter((/** @type {{ kind: string }} */ e) => e.kind === 'record').length, 3);
+  removeTempProject(dir);
+});
+
+test('a file whose JSON is an array of blueprints is one invalid blueprint, never a pair', async () => {
+  const dir = makeTempProject({ 'both.json': JSON.stringify(loadBlogPair()) });
+  const r = await run(['plan', join(dir, 'both.json')], dir);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /^\[error\] BP_NOT_OBJECT: /);
   removeTempProject(dir);
 });

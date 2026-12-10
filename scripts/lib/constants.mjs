@@ -12,6 +12,12 @@ export const NAME_MAX_LENGTH = 40;
 // out instead of being handed to the agents as a rule.
 export const CONVENTIONS_CONFIDENCES = ['high', 'medium'];
 
+// Files of a planning harness's topic folder (`<outputsDir>/<topic>/`) that harness-kit fixes by name. The entry skill
+// writes the interview; the last flow step writes the handoff the execution team reads. No other step may write them,
+// so the two files always mean what their names say.
+export const INTERVIEW_FILE = 'interview.md';
+export const HANDOFF_FILE = 'handoff.md';
+
 // Maximum skill description length (Claude Code truncates `description` and `when_to_use` together at this length) and
 // recommended body line limit (exceeding either is a warning)
 export const SKILL_DESCRIPTION_MAX = 1536;

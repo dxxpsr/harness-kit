@@ -93,7 +93,7 @@ function rollback(attempted, createdDirs, io) {
 }
 
 /**
- * Resolves `draftPath` and returns it only when it lies inside the drafts folder. Why: a caller-supplied path must never
+ * Resolves a draft path and returns it only when it lies inside the drafts folder. Why: a caller-supplied path must never
  * make us delete anything outside `.claude/harness-kit/drafts/`.
  * @param {string} projectDir
  * @param {string} draftPath
@@ -116,7 +116,9 @@ function draftAbsOrNull(projectDir, draftPath) {
  * Writes the plan to disk, rolling back completely on any failure. Never throws for I/O problems.
  * @param {string} projectDir
  * @param {PlanResult} plan
- * @param {{ io?: Io, draftPath?: string, validate?: (projectDir: string, io?: Io) => Issue[] }} [opts] `validate` exists so tests can inject validation results
+ * @param {{ io?: Io, draftPaths?: string[], validate?: (projectDir: string, io?: Io) => Issue[] }} [opts] `draftPaths`: the
+ *   blueprint drafts of the plan (two for a linked pair), deleted after a successful install. `validate` exists so tests
+ *   can inject validation results
  * @returns {ApplyResult}
  */
 export function applyPlan(projectDir, plan, opts = {}) {
@@ -207,16 +209,18 @@ export function applyPlan(projectDir, plan, opts = {}) {
     return { ok: false, written: [], rolledBack: true, issues: [err('APPLY_VALIDATION_FAILED', `The installed files failed validation, ${outcome}.`), ...related, ...problems] };
   }
 
-  // 4. Success: consume the draft, only if it is inside the drafts folder. A failure here is a warning, not a failed install.
+  // 4. Success: consume each draft, only if it is inside the drafts folder. A failure here is a warning, not a failed
+  // install. The warning names the draft, so with two drafts the user knows which one was kept.
   /** @type {Issue[]} */
   const issues = [];
-  if (opts.draftPath) {
-    const abs = draftAbsOrNull(projectDir, opts.draftPath);
+  for (const draftPath of opts.draftPaths ?? []) {
+    if (typeof draftPath !== 'string' || draftPath === '') continue;
+    const abs = draftAbsOrNull(projectDir, draftPath);
     if (abs === null) {
-      issues.push({ level: 'warning', code: 'APPLY_DRAFT_KEPT', message: 'The draft is outside .claude/harness-kit/drafts/, so it was not deleted.' });
+      issues.push({ level: 'warning', code: 'APPLY_DRAFT_KEPT', path: draftPath, message: 'The draft is outside .claude/harness-kit/drafts/, so it was not deleted.' });
     } else {
       try { io.rmSync(abs, { force: true }); } catch (e) {
-        issues.push({ level: 'warning', code: 'APPLY_DRAFT_KEPT', message: `The draft could not be deleted: ${msgOf(e)}` });
+        issues.push({ level: 'warning', code: 'APPLY_DRAFT_KEPT', path: draftPath, message: `The draft could not be deleted: ${msgOf(e)}` });
       }
     }
   }

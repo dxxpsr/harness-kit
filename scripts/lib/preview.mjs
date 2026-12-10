@@ -1,8 +1,10 @@
 // @ts-check
 // Preview text shown to the user before approval. Everything the install will do must be visible here, because the approval code covers exactly this plan.
-import { agentNameOf, conventionsNameOf } from './blueprint.mjs';
+import { agentNameOf, conventionsNameOf, outputDirOf } from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { renderSettingsAdditions } from './render.mjs';
+import { linkedPeerOf } from './links.mjs';
+import { HANDOFF_FILE, INTERVIEW_FILE } from './constants.mjs';
 
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
 /** @typedef {import('./types.mjs').Issue} Issue */
@@ -66,26 +68,43 @@ function conventionsLines(harnessName, conventions) {
 }
 
 /**
- * Renders the preview. The last line is always the approval code.
+ * The blocks of one harness: roles, interview (planning), workflow, links (linked pair), code conventions and hooks.
+ * Every block starts with an empty line. `peers` are the other blueprints of the plan (empty for a single harness, so
+ * no link block or plan handoff step appears).
  * @param {Blueprint} bp
- * @param {PlanResult} plan
+ * @param {Map<string, Blueprint>} peers
  * @param {Map<string, Recipe>} recipes
- * @returns {string}
+ * @returns {string[]}
  */
-export function formatPreview(bp, plan, recipes) {
-  const fileCount = plan.entries.filter((e) => e.kind !== 'record').length;
-  // A blueprint without protection never removes protection that is already installed, so "off" would be misleading there.
-  const keepsExisting = !bp.projectBaseline.envProtection && plan.protectionInstalled;
-  const protectionLabel = bp.projectBaseline.envProtection ? 'on' : keepsExisting ? 'already installed, kept' : 'off';
+function harnessLines(bp, peers, recipes) {
   const out = [];
-  out.push(`Harness plan: ${bp.name}  (${bp.kind} harness · ${bp.roles.length} roles · ${fileCount} files · ${bp.hooks.length} hooks · project protection ${protectionLabel})`);
-
   out.push('', '[Roles]');
   for (const r of bp.roles) out.push(`- ${agentNameOf(bp.name, r.id)} · ${r.responsibility} · ${r.tools.join(', ')}`);
 
+  // Every question is shown in full: the entry skill asks exactly these, so the user approves each one.
+  const isPlanning = bp.kind === 'planning';
+  if (isPlanning) {
+    out.push('', `[Interview · asked by /${bp.name} before step 1]`);
+    (bp.interview ?? []).forEach((q, i) => out.push(`${i + 1}. ${q}`));
+  }
+
+  // The linked harness of a pair (its blueprint is among the peers once the plan checks passed).
+  const link = linkedPeerOf(bp, peers);
+  const peer = link?.peer;
+
   out.push('', '[Workflow]');
-  const steps = [...bp.flow].sort((a, b) => a.step - b.step).map((s) => `${s.role} (${bp.workDir}/<topic>/${s.output})`);
+  const dir = outputDirOf(bp);
+  const steps = [...bp.flow].sort((a, b) => a.step - b.step).map((s) => `${s.role} (${dir}/<topic>/${s.output})`);
+  if (isPlanning) steps.unshift(`interview (${dir}/<topic>/${INTERVIEW_FILE})`);
+  if (!isPlanning && peer !== undefined) steps.unshift(`plan handoff (${outputDirOf(peer)}/<topic>/${HANDOFF_FILE})`);
   out.push(`/${bp.name} → ${steps.join(' → ')} → user review`);
+
+  if (peer !== undefined) {
+    out.push('', '[Links]');
+    out.push(isPlanning
+      ? `feeds /${peer.name}: each run of /${peer.name} starts from a ${HANDOFF_FILE} in ${dir}/<topic>/`
+      : `builds from /${peer.name}: reads ${outputDirOf(peer)}/<topic>/${HANDOFF_FILE} before step 1`);
+  }
 
   if (bp.conventions) out.push('', ...conventionsLines(bp.name, bp.conventions));
 
@@ -102,18 +121,53 @@ export function formatPreview(bp, plan, recipes) {
       out.push(`   Script: ${hookScriptPath(recipe.id)} (shared: one copy serves every harness that uses this recipe)`);
     }
   });
+  return out;
+}
+
+/**
+ * Renders the preview of one blueprint, or of a linked pair (an array of two, in the order they were planned). The last
+ * line is always the approval code. An array of one previews exactly like the blueprint alone.
+ * A pair shows one header line for the install, then a `== <name>` block per harness, then the shared protection, files
+ * and issues: one preview and one approval code cover both harnesses.
+ * @param {Blueprint | Blueprint[]} bpInput
+ * @param {PlanResult} plan
+ * @param {Map<string, Recipe>} recipes
+ * @returns {string}
+ */
+export function formatPreview(bpInput, plan, recipes) {
+  const bps = Array.isArray(bpInput) ? bpInput : [bpInput];
+  // The protection is shared by the whole project; the plan checks keep it equal for both blueprints of a pair.
+  const baseline = bps[0].projectBaseline;
+  const fileCount = plan.entries.filter((e) => e.kind !== 'record').length;
+  // A blueprint without protection never removes protection that is already installed, so "off" would be misleading there.
+  const keepsExisting = !baseline.envProtection && plan.protectionInstalled;
+  const protectionLabel = baseline.envProtection ? 'on' : keepsExisting ? 'already installed, kept' : 'off';
+  const out = [];
+  if (bps.length === 1) {
+    const [bp] = bps;
+    out.push(`Harness plan: ${bp.name}  (${bp.kind} harness · ${bp.roles.length} roles · ${fileCount} files · ${bp.hooks.length} hooks · project protection ${protectionLabel})`);
+    out.push(...harnessLines(bp, new Map(), recipes));
+  } else {
+    const hookCount = bps.reduce((n, bp) => n + bp.hooks.length, 0);
+    out.push(`Harness plan: ${bps.map((bp) => bp.name).join(' + ')}  (linked pair · ${bps.length} harnesses · ${fileCount} files · ${hookCount} hooks · project protection ${protectionLabel})`);
+    for (const bp of bps) {
+      const peers = new Map(bps.filter((o) => o !== bp).map((o) => [o.name, o]));
+      out.push('', `== ${bp.name}  (${bp.kind} harness · ${bp.roles.length} roles · ${bp.hooks.length} hooks)`);
+      out.push(...harnessLines(bp, peers, recipes));
+    }
+  }
 
   out.push('', '[Project protection (shared) · installed once, kept when harnesses are removed]');
   if (keepsExisting) {
-    out.push(' already installed in this project; this harness adds nothing, and the existing protection stays as it is');
-  } else if (!bp.projectBaseline.envProtection) {
+    out.push(` already installed in this project; ${bps.length === 1 ? 'this harness adds' : 'these harnesses add'} nothing, and the existing protection stays as it is`);
+  } else if (!baseline.envProtection) {
     out.push(' (off)');
   } else if (!plan.settings && plan.entries.filter((e) => e.path === hookScriptPath('env-guard')).every((e) => e.status === 'same')) {
     // Only the env-guard script belongs to the protection. Harness hook scripts are project-owned too, but a new one must
     // not make the existing protection look not installed.
     out.push(' installed');
   } else {
-    const additions = renderSettingsAdditions(bp, recipes);
+    const additions = renderSettingsAdditions(bps[0], recipes);
     if (plan.settings) {
       out.push(' [changed] .claude/settings.json (additions only)');
       for (const rule of plan.settings.added.denyRules) out.push(`   + permissions.deny: "${rule}"`);

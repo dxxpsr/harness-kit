@@ -22,7 +22,8 @@
  */
 
 /**
- * One step of the workflow. `output` is a relative file name under `<workDir>/<topic>/`.
+ * One step of the workflow. `output` is a relative file name under `<output folder>/<topic>/`, where the output folder
+ * is `workDir` (execution) or `outputsDir` (planning); see `outputDirOf`.
  * @typedef {{ step: number, role: string, input: string, output: string }} FlowStep
  */
 
@@ -56,21 +57,34 @@
  */
 
 /**
- * The harness blueprint that Claude writes. `conventions` is optional; null counts as absent.
+ * Links between a planning harness and an execution harness. An execution blueprint may name the planning harness it
+ * builds from (`planFrom`); a planning blueprint may name the execution harnesses that build from its handoff (`feeds`).
+ * In this version a link may only name the other blueprint of the same plan, and both sides must name each other (a
+ * linked pair is planned and installed together); see `checkPlanBlueprints`.
+ * @typedef {{ planFrom?: string, feeds?: string[] }} BlueprintLinks
+ */
+
+/**
+ * The harness blueprint that Claude writes. `conventions` and `links` are optional; null counts as absent.
+ * The output folder depends on the kind: an execution blueprint has `workDir` (`work/<name>`), a planning blueprint has
+ * `outputsDir` (`docs/<name>`) and `interview` (the questions the entry skill asks the user before step 1) instead.
+ * Why two field names: using the other kind's field is an error, so the two kinds never mix.
  * @typedef {{
  *   schemaVersion: 1,
  *   name: string,
  *   kind: 'execution' | 'planning',
  *   language: 'ko' | 'en',
  *   goal: { request: string, summary: string },
- *   workDir: string,
+ *   workDir?: string,
+ *   outputsDir?: string,
+ *   interview?: string[],
  *   roles: Role[],
  *   flow: FlowStep[],
  *   entry: { description: string, argumentHint?: string, body: string },
  *   hooks: HookSpec[],
  *   projectBaseline: ProjectBaseline,
  *   conventions?: Conventions | null,
- *   links?: unknown,
+ *   links?: BlueprintLinks | null,
  *   sharedSkills?: unknown
  * }} Blueprint
  */
@@ -174,6 +188,12 @@
  */
 
 /**
+ * One harness of a plan and the shared harness hook scripts its hooks run (`buildProjectRecord` records it as a user of
+ * each of them).
+ * @typedef {{ harness: string, scriptPaths: string[] }} ScriptUser
+ */
+
+/**
  * Project-wide record (.claude/harness-kit/_project.json) of the protection and the shared hook scripts. These remain even
  * after a harness is removed. `scriptUsers` maps a shared harness hook script path to the names of the harnesses whose
  * hooks run it (sorted, unique). Why: one script serves every harness that uses its recipe, so removing one harness must
@@ -205,7 +225,9 @@
  */
 
 /**
- * Result of computePlan. `ok` is false when any error issue or conflict exists. `digest` is the approval code.
+ * Result of computePlan, for one blueprint or a linked pair (all-or-nothing: one approval code covers both harnesses).
+ * `ok` is false when any error issue or conflict exists. `digest` is the approval code (empty when a blueprint or the
+ * pair failed its checks, so nothing was rendered).
  * `protectionInstalled` is true when `.claude/settings.json` already holds the .env deny rules (not part of the digest:
  * it only changes how the preview words a blueprint that does not ask for protection).
  * @typedef {{ ok: boolean, entries: PlanEntry[], settings: SettingsChange | null, issues: Issue[], digest: string, protectionInstalled: boolean }} PlanResult
@@ -243,6 +265,7 @@
  * `signals.packageScripts` holds package.json script names only, never their commands; `signals.tooling` is `detectTooling`.
  * `commands` lists the names of legacy command files (`.claude/commands/**\/*.md`) in the project and in the user's home:
  * a new skill with one of these names would replace or collide with that command.
+ * `harnesses[].links` are the links stored in the harness's install record (null when it has none or they are malformed).
  * @typedef {{
  *   kitVersion: string,
  *   projectDir: string,
@@ -250,7 +273,7 @@
  *   skills: StatusEntry[],
  *   commands: { project: string[], personal: string[] },
  *   personalSkills: string[],
- *   harnesses: Array<{ name: string, kind: 'execution' | 'planning', roles: string[], hooks: string[] }>,
+ *   harnesses: Array<{ name: string, kind: 'execution' | 'planning', roles: string[], hooks: string[], links: BlueprintLinks | null }>,
  *   protection: { installed: boolean, settingsParseable: boolean },
  *   signals: {
  *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, hasClaudeMd: boolean,

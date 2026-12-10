@@ -12,6 +12,7 @@ import { defaultIo, hashContent } from './fsutil.mjs';
 /** @typedef {import('./types.mjs').FileRecord} FileRecord */
 /** @typedef {import('./types.mjs').HarnessRecord} HarnessRecord */
 /** @typedef {import('./types.mjs').ProjectRecord} ProjectRecord */
+/** @typedef {import('./types.mjs').ScriptUser} ScriptUser */
 
 const PROJECT_RECORD_FILE = '_project.json';
 
@@ -132,28 +133,28 @@ export function buildHarnessRecord(bp, files, meta) {
 }
 
 /**
- * Merges the script users: the previous map plus `harness` for each of `scriptPaths`. Paths and names are sorted and
- * unique so the record text is stable; a path left with no user is dropped.
+ * Merges the script users: the previous map plus each user's harness for each of its `scriptPaths`. Paths and names are
+ * sorted and unique so the record text is stable; a path left with no user is dropped.
  * @param {Record<string, string[]> | undefined} prev
- * @param {string | undefined} harness
- * @param {string[]} scriptPaths
+ * @param {ScriptUser[]} users
  * @returns {Record<string, string[]>}
  */
-function mergeScriptUsers(prev, harness, scriptPaths) {
+function mergeScriptUsers(prev, users) {
   /** @type {Map<string, Set<string>>} */
-  const users = new Map();
-  for (const [p, names] of Object.entries(prev ?? {})) users.set(p, new Set(names));
-  if (harness !== undefined && harness !== '') {
+  const merged = new Map();
+  for (const [p, names] of Object.entries(prev ?? {})) merged.set(p, new Set(names));
+  for (const { harness, scriptPaths } of users) {
+    if (typeof harness !== 'string' || harness === '') continue;
     for (const p of scriptPaths) {
-      const names = users.get(p) ?? new Set();
+      const names = merged.get(p) ?? new Set();
       names.add(harness);
-      users.set(p, names);
+      merged.set(p, names);
     }
   }
   /** @type {Record<string, string[]>} */
   const out = {};
-  for (const p of [...users.keys()].sort()) {
-    const names = [...(users.get(p) ?? [])].sort();
+  for (const p of [...merged.keys()].sort()) {
+    const names = [...(merged.get(p) ?? [])].sort();
     if (names.length > 0) out[p] = names;
   }
   return out;
@@ -162,12 +163,12 @@ function mergeScriptUsers(prev, harness, scriptPaths) {
 /**
  * Builds the project record. It merges with the previous record by path, and the new hash wins.
  * Protection that was previously enabled is kept even if the additions are empty (protection outlives the harness).
- * `meta.harness` is added as a user of every `meta.scriptPaths` entry, including scripts that are skipped this time
- * (the harness's hooks still run the file on disk).
+ * Each of `meta.users` (one per harness of the plan: a pair has two) is added as a user of every one of its
+ * `scriptPaths`, including scripts that are skipped this time (the harness's hooks still run the file on disk).
  * @param {ProjectRecord | null} prev
  * @param {RenderedFile[]} files
  * @param {SettingsAdditions} additions
- * @param {{ kitVersion: string, harness?: string, scriptPaths?: string[] }} meta
+ * @param {{ kitVersion: string, users?: ScriptUser[] }} meta
  * @returns {ProjectRecord}
  */
 export function buildProjectRecord(prev, files, additions, meta) {
@@ -189,7 +190,7 @@ export function buildProjectRecord(prev, files, additions, meta) {
 
   /** @type {ProjectRecord} */
   const record = { schemaVersion: 1, kitVersion: meta.kitVersion, envProtection, files: [...merged.values()] };
-  const scriptUsers = mergeScriptUsers(prev?.scriptUsers, meta.harness, meta.scriptPaths ?? []);
+  const scriptUsers = mergeScriptUsers(prev?.scriptUsers, meta.users ?? []);
   // Omitted when empty, so a project with protection only keeps the same record text as before.
   if (Object.keys(scriptUsers).length > 0) record.scriptUsers = scriptUsers;
   return record;

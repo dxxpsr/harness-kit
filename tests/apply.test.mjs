@@ -10,7 +10,7 @@ import { computePlan } from '../scripts/lib/plan.mjs';
 import { validateProject } from '../scripts/lib/validate.mjs';
 import { defaultIo } from '../scripts/lib/fsutil.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
-import { loadRecipesWithFakes, makeTempProject, removeTempProject, readText } from './helpers.mjs';
+import { loadBlogPair, loadRecipesWithFakes, makeTempProject, removeTempProject, readText } from './helpers.mjs';
 
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
@@ -87,11 +87,11 @@ test('a plan with ok=false writes nothing', () => {
 
 test('on success only the draft under drafts is deleted', () => {
   const dir = makeTempProject({ '.claude/harness-kit/drafts/feature.json': '{}', 'notes/outside.json': '{}' });
-  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { draftPath: '.claude/harness-kit/drafts/feature.json' });
+  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { draftPaths: ['.claude/harness-kit/drafts/feature.json'] });
   assert.equal(r.ok, true);
   assert.equal(existsSync(join(dir, '.claude/harness-kit/drafts/feature.json')), false);
 
-  const r2 = applyPlan(dir, computePlan(dir, { ...bp, name: 'feature2' }, deps(dir)), { draftPath: 'notes/outside.json' });
+  const r2 = applyPlan(dir, computePlan(dir, { ...bp, name: 'feature2' }, deps(dir)), { draftPaths: ['notes/outside.json'] });
   assert.equal(r2.ok, true);
   assert.equal(existsSync(join(dir, 'notes/outside.json')), true);
   removeTempProject(dir);
@@ -99,7 +99,7 @@ test('on success only the draft under drafts is deleted', () => {
 
 test('a draft is kept when the install is rolled back', () => {
   const dir = makeTempProject({ '.claude/harness-kit/drafts/feature.json': '{}' });
-  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { io: failingIo(2), draftPath: '.claude/harness-kit/drafts/feature.json' });
+  const r = applyPlan(dir, computePlan(dir, bp, deps(dir)), { io: failingIo(2), draftPaths: ['.claude/harness-kit/drafts/feature.json'] });
   assert.equal(r.rolledBack, true);
   assert.equal(existsSync(join(dir, '.claude/harness-kit/drafts/feature.json')), true);
   removeTempProject(dir);
@@ -308,5 +308,57 @@ test('apply writes a shared harness hook script with its record, and a failed in
   assert.deepEqual(rec.scriptUsers, { [SCRIPT]: ['feature'] });
   assert.deepEqual(rec.files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, SCRIPT]);
   assert.deepEqual(validateProject(dir).filter((i) => i.level === 'error'), []);
+  removeTempProject(dir);
+});
+
+// --- Linked pairs (phase 3) ---
+
+const DRAFTS = ['.claude/harness-kit/drafts/blog-plan.blueprint.json', '.claude/harness-kit/drafts/blog.blueprint.json'];
+
+/** A project holding both drafts of the blog pair, as /harness-kit:new leaves them before apply. */
+function projectWithPairDrafts() {
+  const [planning, execution] = loadBlogPair();
+  return makeTempProject({ [DRAFTS[0]]: JSON.stringify(planning), [DRAFTS[1]]: JSON.stringify(execution) });
+}
+
+test('a pair installs both harnesses in one apply, writes both records, and deletes both drafts', () => {
+  const dir = projectWithPairDrafts();
+  const r = applyPlan(dir, computePlan(dir, loadBlogPair(), deps(dir)), { draftPaths: DRAFTS });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.deepEqual(r.issues, []);
+  assert.equal(r.written.length, 19); // 15 rendered + 3 records + 1 settings
+  for (const rel of ['.claude/skills/blog-plan/SKILL.md', '.claude/skills/blog/SKILL.md', '.claude/agents/blog-writer.md', '.claude/agents/blog-plan-reviewer.md']) {
+    assert.ok(existsSync(join(dir, rel)), rel);
+  }
+  assert.deepEqual(JSON.parse(readText(dir, '.claude/harness-kit/blog-plan.json')).blueprint.links, { feeds: ['blog'] });
+  assert.deepEqual(JSON.parse(readText(dir, '.claude/harness-kit/blog.json')).blueprint.links, { planFrom: 'blog-plan' });
+  for (const d of DRAFTS) assert.equal(existsSync(join(dir, d)), false, d);
+  // The linked pair validates clean: no link issue, no error.
+  assert.deepEqual(validateProject(dir), []);
+  removeTempProject(dir);
+});
+
+test('a failed pair install rolls back both harnesses and keeps both drafts', () => {
+  for (const failAt of [3, 12, 19]) {
+    const dir = projectWithPairDrafts();
+    const before = tree(dir);
+    const r = applyPlan(dir, computePlan(dir, loadBlogPair(), deps(dir)), { io: failingIo(failAt), draftPaths: DRAFTS });
+    assert.equal(r.ok, false, String(failAt));
+    assert.equal(r.rolledBack, true, String(failAt));
+    assert.deepEqual(tree(dir), before, String(failAt));
+    removeTempProject(dir);
+  }
+});
+
+test('each draft outside the drafts folder is kept with its own APPLY_DRAFT_KEPT warning', () => {
+  const dir = makeTempProject({ [DRAFTS[0]]: '{}', 'notes/blog.json': '{}' });
+  const r = applyPlan(dir, computePlan(dir, loadBlogPair(), deps(dir)), { draftPaths: [DRAFTS[0], 'notes/blog.json', join(dir, 'notes/blog.json')] });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.equal(existsSync(join(dir, DRAFTS[0])), false);
+  assert.equal(existsSync(join(dir, 'notes/blog.json')), true);
+  assert.deepEqual(r.issues, [
+    { level: 'warning', code: 'APPLY_DRAFT_KEPT', path: 'notes/blog.json', message: 'The draft is outside .claude/harness-kit/drafts/, so it was not deleted.' },
+    { level: 'warning', code: 'APPLY_DRAFT_KEPT', path: join(dir, 'notes/blog.json'), message: 'The draft is outside .claude/harness-kit/drafts/, so it was not deleted.' },
+  ]);
   removeTempProject(dir);
 });
