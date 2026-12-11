@@ -594,8 +594,8 @@ test('install plans are pinned: approval codes and preview hashes of the fixture
   const cases = [
     ['feature', loadFeatureBlueprint(), {}, 'e4d06577e675', 'b1886921cf5dd582387876338bb39a10f9dcb15b0a181fd211f70080b38e9f90'],
     ['feature-conventions', loadConventionsBlueprint(), CONVENTIONS_PROJECT_FILES, '41d9c3591287', '79b0e510b5322f3c8427b7f5d02113a3bab63785e1f50aa1fdc884cfcaa4ab99'],
-    ['blog-plan', loadPlanningBlueprint(), {}, 'a0b78505b02a', '9a04c0ed2f02497c286cafbd74b9cf8e261d6dfd4215c827abf2e655268c61df'],
-    ['blog pair', [planning, execution], {}, '4c07899ffb7f', '0e743258c143f76b3e8a8145c3ee1e898f4bd423c50083452da4e42d68f63b0f'],
+    ['blog-plan', loadPlanningBlueprint(), {}, '24414764ea14', '54e81863b003fe34a0405d83f66a4d284784a197287ba23a55daf83d3e65d1cf'],
+    ['blog pair', [planning, execution], {}, '33442b477923', 'bef8671d2b0cb6a5a4a41defd864a0086a2bbc47583fd1eee5b9771f89e6314c'],
   ];
   for (const [name, input, files, digest, previewSha] of cases) {
     const dir = makeTempProject(files);

@@ -1,6 +1,6 @@
 {
   "name": "harness-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Turns a plain-language goal into a reviewed, project-scoped Claude Code agent team that works spec-first and test-first (role agents, playbook skills, an orchestrator command, vetted hooks and .env protection), installed only after you approve the exact preview.",
   "author": {
     "name": "dxxpsr",

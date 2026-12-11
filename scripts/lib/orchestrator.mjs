@@ -345,10 +345,10 @@ function planningProcedure(bp) {
   }
   if (options) {
     lines.push('', `### ${n++}. Options${review ? ' ↔ review' : ''} — ${agentOf(bp, options)}${review ? `, ${agentOf(bp, review)} (up to ${rounds} revision round${rounds === 1 ? '' : 's'})` : ''}`,
-      `1. Delegate the options: input: ${options.input}; output: \`${dir}/${fileOf(options)}\`: two or three options, each with its evidence, and a recommendation with its reasons.`);
+      `1. Delegate the options: input: ${options.input}; output: \`${dir}/${fileOf(options)}\`: two or three options, each with its evidence, and a recommendation with its reasons. Keep it short: each option in a few lines, evidence cited by file and section instead of copied, details only where the choice depends on them. Every later step reads the whole document again, so its length is paid at every round.`);
     if (review) {
-      lines.push(`2. Delegate the review: input: ${review.input}; output: \`${dir}/${fileOf(review)}\`: findings ranked blocking, important or minor.`,
-        `3. When the review has blocking or important findings, send it to the options agent with SendMessage: it writes \`${fileOf(options).replace(/\.md$/, '_v2.md')}\` and says why for each finding it did not apply; then the reviewer reviews again (\`${fileOf(review).replace(/\.md$/, '_v2.md')}\`). After ${rounds} round${rounds === 1 ? '' : 's'}, disagreement that remains stays in the options document, both views side by side.`);
+      lines.push(`2. Delegate the review: input: ${review.input}; output: \`${dir}/${fileOf(review)}\`: findings ranked blocking, important or minor, each in a few lines, without restating the options.`,
+        `3. When the review has blocking or important findings, send it to the options agent with SendMessage: it writes \`${fileOf(options).replace(/\.md$/, '_v2.md')}\`, changing only what the findings ask and keeping the rest as it was, and says why for each finding it did not apply; then the reviewer reviews again (\`${fileOf(review).replace(/\.md$/, '_v2.md')}\`). After ${rounds} round${rounds === 1 ? '' : 's'}, disagreement that remains stays in the options document, both views side by side.`);
     }
   }
   const decisionStep = n++;
@@ -357,7 +357,7 @@ function planningProcedure(bp) {
     `2. Write the user's choice, with any condition, verbatim under \`## Decision\` in \`${INPUT_FILE}\`. A recommendation is never a decision: if the user does not choose, write nothing there, keep the status \`in progress\` and note why.`);
   if (record) {
     lines.push('', `### ${n++}. Record — ${agentOf(bp, record)}`,
-      `1. Delegate the record: input: ${record.input}, with the \`## Decision\` section of \`${INPUT_FILE}\`; output: \`${dir}/${HANDOFF_FILE}\`, in the Handoff format, from the decision only: nothing that is not in the decision.`,
+      `1. Delegate the record: input: ${record.input}, with the \`## Decision\` section of \`${INPUT_FILE}\`; output: \`${dir}/${HANDOFF_FILE}\`, in the Handoff format, from the decision only: nothing that is not in the decision. It reads the decision and the last version of the options, and points to the documents for details instead of copying them.`,
       '2. Read the handoff against the decision and send back anything that goes beyond it.',
       `3. Add one line to \`${root}/${DECISIONS_FILE}\`: \`- YYYY-MM-DD <NN>-<topic>: <the decision in one line> (see <NN>-<topic>/${HANDOFF_FILE})\`. Set the status in \`${INPUT_FILE}\` to \`done (YYYY-MM-DD)\`.`);
   }

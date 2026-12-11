@@ -32,6 +32,16 @@ The `domain-planning` template (`templates.md`) has all three, already written a
 - **`flow[].input`**: plain words naming the earlier documents (`"the input file and the research files"`). The generated procedure gives every step the topic folder and `00_input.md`.
 - **`outputsDir`**: `.work/plan`. Each topic gets `.work/plan/<NN>-<topic>/`; the decisions stay there and in the index `.work/plan/decisions.md`. `.work/` is not committed by default (`usage-guide.md`).
 
+## Keep the documents short
+
+Every step of a planning run reads the earlier documents again, and the options and the review are read once more at every revision round. A long document is therefore paid for many times: in the live check of 0.2.0, options rewritten in full at each round grew to over 50 KB and one topic cost several times a whole feature task. So the playbooks you write say:
+
+- **Researcher**: short statements, each with its source; a source summarized in a line or two with its link, never copied.
+- **Planner**: each option in a few lines, evidence cited by file and section instead of copied; a revision (`_v2`) changes only what the review asked, lists the changes at the top, and keeps the rest as it was; the handoff is one short line per item, pointing to the documents.
+- **Reviewer**: findings only, each in a few lines (where, the problem, the fix), never a restatement of the options.
+
+The generated procedure repeats the planner's and the reviewer's rules, so a designed team follows them too. The `domain-planning` template has them in its playbooks.
+
 ## Decision rationale and open items
 
 Every document except `handoff.md` ends with these two sections:
