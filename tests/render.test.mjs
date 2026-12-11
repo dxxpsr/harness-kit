@@ -268,6 +268,25 @@ test('the Team section names every agent with its model, steps and files, and sa
   assert.ok(!team.includes('one-shot'), 'no research step, no one-shot line');
 });
 
+test('the leader answers side questions from the folder; the reason is given only when a role has a checklist hook', () => {
+  // Why: a role's output-check hook judges every finish of its agent, so a side question sent to it with SendMessage
+  // comes back once with the checklist restated (finding K8). The recipe prompt stays strict; the leader avoids the round.
+  const side = 'Answer side questions about the work (why an agent did something, what a step found) yourself from the';
+  const reason = ': an agent\'s checklist hook judges every reply it ends with, so a side question would come back once with its checklist restated.';
+  // The feature fixture has an output-check on the reviewer: the rule and its reason.
+  const team = sectionOf(entryBodyOf(loadBp()), 'Team');
+  assert.ok(team.includes(`${side} task folder, without continuing or starting an agent${reason}`), team);
+  // A planning blueprint says topic folder.
+  const planTeam = sectionOf(parseFrontmatter(renderHarness(loadPlanningBlueprint(), recipes).find((f) => f.kind === 'entry')?.content ?? '').body, 'Team');
+  assert.ok(planTeam.includes(`${side} topic folder, without continuing or starting an agent${reason}`), planTeam);
+  // Without a role-scoped output-check the rule stays and the reason goes; an entry-scoped one checks the leader, not an agent.
+  const noRoleCheck = loadBp();
+  noRoleCheck.hooks = [{ recipe: 'output-check', scope: 'entry', params: { checklist: ['Report written'] } }];
+  const plain = sectionOf(entryBodyOf(noRoleCheck), 'Team');
+  assert.ok(plain.includes(`${side} task folder, without continuing or starting an agent.`), plain);
+  assert.ok(!plain.includes('checklist hook'), plain);
+});
+
 test('the Task folder section lists every file with its writer, the freeze after the spec, and the folder rules', () => {
   const folder = sectionOf(entryBodyOf(bp), 'Task folder');
   assert.ok(folder.includes('Each task has its own folder `.work/sdd/<task>/`.'));

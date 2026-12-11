@@ -143,9 +143,16 @@ export function renderTeamSection(bp) {
     if (!bp.flow.some((f) => f.role === role.id)) continue;
     lines.push(`| \`${agentNameOf(bp.name, role.id)}\` | ${role.model ?? 'inherit'} | ${stepsOfRole(bp, role.id)} | ${writesOfRole(bp, role.id)} |`);
   }
+  // Why: a role's output-check hook judges every finish of its agent, so a side question sent to it comes back once
+  // with the checklist restated (finding K8). A new agent of the same type has the same hook, so the leader answers
+  // from the folder. An entry-scoped output-check checks the leader itself, so it gives no reason here.
+  const hasRoleCheck = bp.hooks.some((h) => h.recipe === 'output-check' && h.scope.startsWith('role:'));
+  const folderWord = bp.kind === 'planning' ? 'topic folder' : 'task folder';
+  const sideQuestions = `Answer side questions about the work (why an agent did something, what a step found) yourself from the ${folderWord}, without continuing or starting an agent${
+    hasRoleCheck ? ': an agent\'s checklist hook judges every reply it ends with, so a side question would come back once with its checklist restated.' : '.'}`;
   lines.push(
     '',
-    '- **Delegating**: the first step of an agent starts it with the Agent tool (its `subagent_type` is the agent name); keep the agent ID it returns. Later steps, corrections and fix requests for the same agent go to it with SendMessage, so it keeps its context. If SendMessage is not available, or the agent does not answer, start a new agent of the same type and give it the paths of its earlier files.',
+    `- **Delegating**: the first step of an agent starts it with the Agent tool (its \`subagent_type\` is the agent name); keep the agent ID it returns. Later steps, corrections and fix requests for the same agent go to it with SendMessage, so it keeps its context. If SendMessage is not available, or the agent does not answer, start a new agent of the same type and give it the paths of its earlier files. ${sideQuestions}`,
     '- **Wait for every report**: run each agent in the foreground (`run_in_background: false`), so its report comes back before you go on; agents of one step that run together are started in one message, each in the foreground. Never end your turn while an agent is still working: your turn ends only at a user gate or with the report.',
   );
   if (bp.flow.some((f) => f.stage === 'research')) {

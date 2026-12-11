@@ -586,16 +586,16 @@ test('a deleted file is not counted as existing by the plan\'s file checks', () 
 });
 
 test('install plans are pinned: approval codes and preview hashes of the fixtures', () => {
-  // Pinned from harness-kit 0.2.0 (the spec-first render) for these exact inputs. Why pinned: what an install previews
+  // Pinned from harness-kit 0.2.2 (side questions answered by the leader) for these exact inputs. Why pinned: what an install previews
   // and which code approves it must not change as a side effect; a change here needs a deliberate decision and a re-pin.
   const sha = (/** @type {string} */ text) => createHash('sha256').update(text).digest('hex');
   const [planning, execution] = loadBlogPair();
   /** @type {Array<[string, Blueprint | Blueprint[], Record<string, string>, string, string]>} */
   const cases = [
-    ['feature', loadFeatureBlueprint(), {}, 'e4d06577e675', 'b1886921cf5dd582387876338bb39a10f9dcb15b0a181fd211f70080b38e9f90'],
-    ['feature-conventions', loadConventionsBlueprint(), CONVENTIONS_PROJECT_FILES, '41d9c3591287', '79b0e510b5322f3c8427b7f5d02113a3bab63785e1f50aa1fdc884cfcaa4ab99'],
-    ['blog-plan', loadPlanningBlueprint(), {}, '24414764ea14', '54e81863b003fe34a0405d83f66a4d284784a197287ba23a55daf83d3e65d1cf'],
-    ['blog pair', [planning, execution], {}, '33442b477923', 'bef8671d2b0cb6a5a4a41defd864a0086a2bbc47583fd1eee5b9771f89e6314c'],
+    ['feature', loadFeatureBlueprint(), {}, 'cd0519a214ca', 'a18d972c87c16493fc92f16c90da5253886256123f4a9dfd4978a49470ce53e2'],
+    ['feature-conventions', loadConventionsBlueprint(), CONVENTIONS_PROJECT_FILES, '494dde8993e2', '7466964c8b1b3c9e85f746d570c599915728623640f0eafb9c0edc72b88478b5'],
+    ['blog-plan', loadPlanningBlueprint(), {}, '99be90e3809b', 'aa0c681316ecfd07340fd0cae4a3915c029eb5219a8c8744f039f7a5dcea3bc8'],
+    ['blog pair', [planning, execution], {}, '584285851dfd', '074a5606f77c6b78307d4290a782175d557ad6a4dca96d61c3460603b980e6f9'],
   ];
   for (const [name, input, files, digest, previewSha] of cases) {
     const dir = makeTempProject(files);
@@ -607,9 +607,9 @@ test('install plans are pinned: approval codes and preview hashes of the fixture
   const bp = loadFeatureBlueprint();
   const dir = installed(bp);
   const again = computePlan(dir, bp, deps({ edit: false, now: INSTALLED_AT }));
-  assert.deepEqual([again.digest, sha(formatPreview(bp, again, recipes))], ['cdb9c13e2707', '63565aac2f774966857dd4a4016938decd80ff4ebda07091e72e9b2809acbef7']);
+  assert.deepEqual([again.digest, sha(formatPreview(bp, again, recipes))], ['28dcc7de01b7', '6fd48302d0e192798a3cbc10fa0f55f3a66b4b32eb13c93145418d22b3d9dd7c']);
   const other = { ...bp, name: 'other' };
   const second = computePlan(dir, other, deps({ edit: false, now: INSTALLED_AT }));
-  assert.deepEqual([second.digest, sha(formatPreview(other, second, recipes))], ['c8535b1cd477', 'e7fb4ede1c7aaf83ccaf0cb50bd593ec3de8f5de592b1cadd8f0cac29069665c']);
+  assert.deepEqual([second.digest, sha(formatPreview(other, second, recipes))], ['eb6355ffaffd', 'd09ac951ee16ea053f48dc8eef695523a4ce547a554415b6c5f3ce97a019a04c']);
   removeTempProject(dir);
 });
