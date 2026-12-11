@@ -7,7 +7,7 @@
 
 **English** | [한국어](README.ko.md)
 
-A Claude Code plugin that turns a goal in plain language into a **harness**: a project-scoped AI work team (role agents, their playbooks and an entry command) installed in your project's `.claude/` folder after you approve an exact preview.
+A Claude Code plugin that turns a goal into a **harness**: a project-scoped AI work team (role agents, their playbooks and an entry command) installed in your project's `.claude/` folder after you approve an exact preview.
 
 ```text
 set up a harness team
