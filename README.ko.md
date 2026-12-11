@@ -94,7 +94,7 @@ Claude Code 안에서는 `/plugin`의 Installed 탭에서 Update now를 누릅�
 | `lint-feedback` | 역할이 작성하거나 수정한 파일을 프로젝트의 린터로 검사하고(ESLint, Biome, Ruff) 문제를 역할이 고치게 합니다 |
 | `protect-paths` | lock 파일, 마이그레이션, 지정한 경로를 고치기 전에 묻습니다 |
 
-"묻는다"는 Claude Code가 먼저 확인 창을 띄운다는 뜻입니다. 내 환경에서만 모든 hook을 끄려면 `.claude/settings.local.json`에 `"disableAllHooks": true`를 넣으십시오. `.env` 읽기 차단 규칙은 그대로 남습니다.
+"묻는다"는 Claude Code가 먼저 확인 창을 띄운다는 뜻입니다. 권한 확인을 건너뛰는 모드(`--dangerously-skip-permissions`)에서도 창이 뜹니다. Yes가 미리 선택되어 있어 Enter만 눌러도 실행되니, 명령을 읽고 답하십시오. 창에 `settings.json`이 표시될 수 있지만 역할의 hook은 그 역할의 에이전트 파일(`.claude/agents/<하네스>-<역할>.md`)에 있습니다. 바꾸거나 빼려면 `/harness-kit:edit`을 쓰십시오. 내 환경에서만 모든 hook을 끄려면 `.claude/settings.local.json`에 `"disableAllHooks": true`를 넣으십시오. `.env` 읽기 차단 규칙은 그대로 남습니다.
 
 ## .env 보호
 

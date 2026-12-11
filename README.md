@@ -94,7 +94,7 @@ check my harness
 | `lint-feedback` | Lints written files with the project's own linter (ESLint, Biome, Ruff) and has the role fix the problems |
 | `protect-paths` | Asks before a role edits a lockfile, a migration or a path you name |
 
-"Asks" means Claude Code shows you a confirmation first. To turn every hook off for yourself, add `"disableAllHooks": true` to `.claude/settings.local.json`; the `.env` read-deny rules stay.
+"Asks" means Claude Code shows you a confirmation first, also in bypass mode (`--dangerously-skip-permissions`). Yes is preselected, so read the command before you press Enter. The dialog may name `settings.json`, but a role's hooks are in its agent file, `.claude/agents/<harness>-<role>.md`; change or remove them with `/harness-kit:edit`. To turn every hook off for yourself, add `"disableAllHooks": true` to `.claude/settings.local.json`; the `.env` read-deny rules stay.
 
 ## .env protection
 
