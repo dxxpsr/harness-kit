@@ -218,7 +218,13 @@ test('I1: SKILL.md uses no dynamic-context commands; the Node check is a normal 
 test('M13: the Node.js requirement (util.parseArgs) is 18.3 everywhere', () => {
   const pkg = /** @type {{ engines?: { node?: string } }} */ (readJson('package.json'));
   assert.equal(pkg.engines?.node, '>=18.3');
-  assert.ok(read('README.md').includes('Node.js 18.3 or later'));
+  // The new skill checks the version first and tells the user how to install Node (the READMEs no longer state it).
+  assert.ok(read('skills/new/SKILL.md').includes('Node.js 18.3 or later') && read('skills/new/SKILL.md').includes('v18.3.0'));
+  // The READMEs state the version only as a badge (user decision, 2026-12-11), which must match package.json.
+  for (const file of ['README.md', 'README.ko.md']) {
+    assert.doesNotMatch(read(file), /Node\.js \d/, `${file} states a Node.js version in prose`);
+    assert.ok(read(file).includes('[![node >= 18.3](https://img.shields.io/badge/node-%3E%3D18.3-339933)](https://nodejs.org)'), `${file}: node badge`);
+  }
 });
 
 test('the CLI messages SKILL.md tells Claude to react to are the ones the code actually emits', () => {
@@ -950,22 +956,22 @@ test('the usage guide and both READMEs cover the sandbox layer, teammates withou
   }
   for (const [file, phrase] of [['README.md', 'undo the last change'], ['README.ko.md', '마지막 변경 되돌려줘']]) {
     const md = read(file);
-    for (const text of [
-      '`sandbox.enabled`', '`sandbox.filesystem.denyRead`', '`/sandbox`', 'bubblewrap', 'https://code.claude.com/docs/en/sandboxing', '"disableAllHooks": true',
-      '`output-check`', 'Node.js 18.3', '`--restore`', '`--lang ko`', '`locales/`',
-    ]) {
+    // The READMEs are kept short (user decision, 2026-12-11): they point to the sandbox docs and keep the facts a
+    // user needs; the details live in the usage guide, which the skills relay after an install.
+    // No Node.js line (user decision, 2026-12-11): the new skill checks Node first and explains how to install it.
+    for (const text of ['https://code.claude.com/docs/en/sandboxing', '"disableAllHooks": true', '`output-check`']) {
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
     // The undo example is a phrase the edit skill triggers on.
     assert.ok(md.includes(`"${phrase}"`), `${file}: ${phrase}`);
     assert.ok(String(parseFrontmatter(read(EDIT_SKILL)).data.description).includes(phrase), phrase);
   }
-  // The only sandbox setting shown as JSON is the documented switch, verbatim.
-  for (const file of ['references/usage-guide.md', 'README.md', 'README.ko.md']) {
-    const blocks = [...read(file).matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes('sandbox'));
-    assert.equal(blocks.length, 1, file);
-    assert.deepEqual(JSON.parse(blocks[0]), { sandbox: { enabled: true } }, file);
-  }
+  // The only sandbox setting shown as JSON is the documented switch, verbatim; the READMEs show none.
+  const sandboxBlocks = (/** @type {string} */ file) => [...read(file).matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes('sandbox'));
+  const guideBlocks = sandboxBlocks('references/usage-guide.md');
+  assert.equal(guideBlocks.length, 1);
+  assert.deepEqual(JSON.parse(guideBlocks[0]), { sandbox: { enabled: true } });
+  for (const file of ['README.md', 'README.ko.md']) assert.equal(sandboxBlocks(file).length, 0, file);
   // harness-kit itself never writes sandbox settings.
   for (const name of readdirSync(join(ROOT, 'scripts', 'lib'))) {
     assert.doesNotMatch(read(`scripts/lib/${name}`), /['"]sandbox['"]/, name);
@@ -989,7 +995,7 @@ test('both READMEs describe /harness-kit:edit, its backups and the protection le
   const editDescription = String(parseFrontmatter(read(EDIT_SKILL)).data.description);
   for (const [file, phrase] of [['README.md', 'change my harness'], ['README.ko.md', '하네스 수정해줘']]) {
     const md = read(file);
-    for (const text of ['/harness-kit:edit', '.claude/harness-kit/backups/', 'backup.json', '`deny-only`', '`off`', '`full`', '.claude/harness-kit/backups/` |']) {
+    for (const text of ['/harness-kit:edit', '.claude/harness-kit/backups/', '`deny-only`', '`off`', '`full`']) {
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
     // The edit example in each README is a phrase the edit skill triggers on.
@@ -1062,7 +1068,7 @@ test('both READMEs list every template with its real command and kind, and no ot
 test('both READMEs describe planning harnesses and linked pairs as available', () => {
   for (const file of READMES) {
     const md = read(file);
-    for (const text of ['/blog-plan', '/blog', 'handoff.md', 'interview.md', '`docs/<name>/`', 'planning-harness', 'domain-planning', '/domain-plan']) {
+    for (const text of ['/blog-plan', '/blog', 'handoff.md', 'docs/<name>/', 'domain-planning', '/domain-plan']) {
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
   }
@@ -1099,7 +1105,7 @@ test('README.md and README.ko.md stay structurally parallel', () => {
 test('both READMEs describe the phase-2 features as available, not planned', () => {
   for (const file of READMES) {
     const md = read(file);
-    for (const text of ['/harness-kit:check', '/change-review', 'codebase-analyst', '`scan`', '<name>-conventions', 'agents/', 'templates/', '.claude/hooks/harness-kit/']) {
+    for (const text of ['/harness-kit:check', '/change-review', 'hooks/harness-kit/', 'agents/<name>-<role>.md']) {
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
   }
@@ -1133,10 +1139,10 @@ test('the names and versions in plugin.json and marketplace.json match', () => {
   assert.equal(plugin.license, 'MIT');
   assert.equal(pkg.license, 'MIT');
   assert.ok(read('LICENSE').startsWith('MIT License\n'), 'LICENSE must be the MIT license text');
-  // The READMEs install from the published repository, not from a local path.
+  // The READMEs install from the published repository, not from a local path. Only the short form is shown: when
+  // SSH fails, Claude Code retries the clone over HTTPS by itself (checked on Claude Code 2.1.345).
   for (const readme of ['README.md', 'README.ko.md']) {
-    assert.ok(read(readme).includes('/plugin marketplace add dxxpsr/harness-kit\n'), `${readme} must install from GitHub`);
-    assert.ok(read(readme).includes('https://github.com/dxxpsr/harness-kit.git'), `${readme} must give the HTTPS address`);
+    assert.ok(read(readme).includes('/plugin marketplace add dxxpsr/harness-kit\n/plugin install harness-kit@harness-kit\n'), `${readme} must install from GitHub`);
   }
 });
 
@@ -1159,13 +1165,16 @@ test('plugin docs are English (Korean only in the skill trigger phrases)', () =>
   for (const name of ALL_REFERENCE_DOCS) {
     assert.equal(HANGUL.test(read(`references/${name}.md`)), false, `references/${name}.md contains Korean text`);
   }
-  assert.equal(HANGUL.test(read('README.md')), false, 'README.md contains Korean text');
+  // The language switch names the Korean README in Korean (user decision, 2026-12-11); the rest is English.
+  const README_LANGUAGE_LINK = '**English** | [한국어](README.ko.md)';
+  assert.ok(read('README.md').includes(README_LANGUAGE_LINK), 'README.md must keep the language switch');
+  assert.equal(HANGUL.test(read('README.md').replace(README_LANGUAGE_LINK, '')), false, 'README.md contains Korean text');
   for (const file of readdirSync(join(ROOT, 'templates'))) {
     assert.equal(HANGUL.test(read(`templates/${file}`)), false, `templates/${file} contains Korean text`);
   }
 });
 
-test('Korean text is only in README.ko.md, locales/ko.json, the skill descriptions and the tests', () => {
+test('Korean text is only in README.ko.md, locales/ko.json, the skill descriptions, the README language switch and the tests', () => {
   // Why: the repository is English. Korean output comes from one catalog (locales/ko.json), so code, recipes,
   // references, templates and generated-file text never carry Korean of their own. The skill descriptions hold the
   // Korean trigger phrases, the skill bodies copies of catalog sentences they react to, and the tests check the Korean
@@ -1194,7 +1203,9 @@ test('Korean text is only in README.ko.md, locales/ko.json, the skill descriptio
         if (HANGUL.test(withoutKoreanQuotes(body)) || others.some(([, value]) => HANGUL.test(JSON.stringify(value)))) offenders.push(child);
         continue;
       }
-      if (HANGUL.test(text)) offenders.push(child);
+      // README.md: only the language switch to the Korean README is Korean.
+      const checked = child === 'README.md' ? text.replace('**English** | [한국어](README.ko.md)', '') : text;
+      if (HANGUL.test(checked)) offenders.push(child);
     }
   };
   walk('');
