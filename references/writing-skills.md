@@ -4,6 +4,8 @@ A harness has two kinds of skills that you write: one **playbook** per role (how
 
 Write descriptions and bodies in the user's request language. The sections the script appends stay in English.
 
+**Korean terms.** When `language` is `"ko"`, name the parts of the method with the words of the Korean preview, so the harness says what its preview says. Find them with the Grep tool in `${CLAUDE_PLUGIN_ROOT}/locales/ko.json`, pattern `"(stage\.[a-z]+|preview\.workflow\.freeze|preview\.method\.(approval|fixRounds))"`: the `stage.*` lines name the steps (research, spec, contract, acceptance tests, build, verification, options, review, record), `preview.workflow.freeze` the freeze, and `preview.method.approval` and `preview.method.fixRounds` hold the words for acceptance criteria and fix round. Use these words, and no other translation of the same terms, in every text you write: role descriptions and bodies, playbooks and their checklists, the entry skill, the interview questions and the code convention rules.
+
 ## Playbooks
 
 The script writes `.claude/skills/<name>-<id>-playbook/SKILL.md` with:

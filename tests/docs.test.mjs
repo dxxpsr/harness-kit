@@ -1196,6 +1196,28 @@ test('Korean text is only in README.ko.md, locales/ko.json, the skill descriptio
 
 // --- Final-review regressions ---
 
+test('Korean harness texts take the method terms from the catalog the Korean preview uses', () => {
+  // Why: a template translated by Claude once said 인수 조건 where the Korean preview said 수용 기준 (follow-up 3).
+  // The docs stay English, so writing-skills.md points to the catalog lines that hold the words instead of listing them.
+  const md = read('references/writing-skills.md');
+  const pattern = String.raw`"(stage\.[a-z]+|preview\.workflow\.freeze|preview\.method\.(approval|fixRounds))"`;
+  assert.ok(md.includes('**Korean terms.**'), 'writing-skills.md must have the Korean terms rule');
+  assert.ok(md.includes(`\`${pattern}\``) && md.includes('`${CLAUDE_PLUGIN_ROOT}/locales/ko.json`'), md);
+  // The pattern finds exactly the lines that hold the terms.
+  const re = new RegExp(pattern);
+  const keys = read('locales/ko.json').split('\n').filter((line) => re.test(line)).map((line) => line.trim().split('"')[1]);
+  assert.deepEqual(keys, [
+    'preview.workflow.freeze', 'preview.method.approval', 'preview.method.fixRounds',
+    'stage.research', 'stage.spec', 'stage.contract', 'stage.tests', 'stage.build', 'stage.verify', 'stage.options', 'stage.review', 'stage.record',
+  ]);
+  // The catalog itself says 수용 for acceptance, never 인수.
+  assert.ok(KO['preview.method.approval'].includes('수용 기준'));
+  assert.equal(KO['stage.tests'], '수용 테스트');
+  assert.doesNotMatch(Object.values(KO).join('\n'), /인수 (조건|기준|테스트)/);
+  // The template step that translates points to the rule.
+  assert.ok(read('references/templates.md').includes('"Korean terms" in `writing-skills.md`'));
+});
+
 test('M7: writing-skills.md forbids dynamic-context commands and names the error code', () => {
   const md = read('references/writing-skills.md');
   assert.ok(md.includes('BP_DYNAMIC_COMMAND'));
