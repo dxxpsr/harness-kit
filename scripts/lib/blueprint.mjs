@@ -2,9 +2,10 @@
 // Blueprint validator. It does not stop at the first error; it collects every problem and returns them all at once.
 // Why: so everything can be fixed in one pass, which cuts down on round trips.
 import {
-  SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
+  BLUEPRINT_SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
   KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES, CONVENTIONS_CONFIDENCES,
-  HANDOFF_FILE, INTERVIEW_FILE,
+  HANDOFF_FILE, EXECUTION_STAGES, PLANNING_STAGES, DEFAULT_FIX_ROUNDS, MODEL_ALIASES, MODEL_ID_PATTERN, AREA_PATTERN,
+  FLOW_OUTPUT_PATTERN, TDD_COMMAND_PATTERN, TDD_COMMAND_MAX,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
@@ -15,6 +16,7 @@ import { copyIssue, issue, issueAt, ref } from './messages.mjs';
 /** @typedef {import('./types.mjs').Recipe} Recipe */
 /** @typedef {import('./types.mjs').Tooling} Tooling */
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
+/** @typedef {import('./types.mjs').FlowStep} FlowStep */
 
 /**
  * @param {unknown} v
@@ -45,6 +47,75 @@ export function playbookNameOf(/** @type {string} */ agentName) {
 /** Code conventions skill name: `<harness>-conventions` */
 export function conventionsNameOf(/** @type {string} */ harnessName) {
   return `${harnessName}-conventions`;
+}
+
+/** Method skill name of an execution harness: `<harness>-sdd` (the spec-driven and test-first rules its agents follow) */
+export function methodSkillNameOf(/** @type {string} */ harnessName) {
+  return `${harnessName}-sdd`;
+}
+
+/**
+ * The file a flow step writes in the task or topic folder: `NN_<role>_<output>` (`01_spec-writer_spec.md`), so the
+ * folder lists the files in step order and says who wrote each. The record step of a planning harness writes the handoff
+ * unprefixed, because the execution side looks for `<outputsDir>/*\/handoff.md` by that name.
+ * @param {FlowStep} step a step of a blueprint that passed validateBlueprint
+ * @returns {string}
+ */
+export function stepFileOf(step) {
+  if (step.stage === 'record') return HANDOFF_FILE;
+  return `${String(step.step).padStart(2, '0')}_${step.role}_${step.output}`;
+}
+
+/**
+ * The fix rounds (execution) or revision rounds (planning) of a blueprint: its `fixRounds`, or the default.
+ * @param {Blueprint} bp
+ * @returns {number}
+ */
+export function fixRoundsOf(bp) {
+  return typeof bp.fixRounds === 'number' ? bp.fixRounds : DEFAULT_FIX_ROUNDS;
+}
+
+/**
+ * Whether a blueprint is a code harness that works test-first: an execution blueprint with `tdd`.
+ * @param {Blueprint} bp
+ * @returns {boolean}
+ */
+export function isTddHarness(bp) {
+  return bp.kind === 'execution' && bp.tdd !== undefined && bp.tdd !== null;
+}
+
+/**
+ * The commands verification runs: `tdd.verifyCommands`, or the test command alone.
+ * @param {Blueprint} bp a test-first blueprint
+ * @returns {string[]}
+ */
+export function verifyCommandsOf(bp) {
+  const tdd = bp.tdd;
+  if (!tdd) return [];
+  return Array.isArray(tdd.verifyCommands) && tdd.verifyCommands.length > 0 ? tdd.verifyCommands : [tdd.testCommand];
+}
+
+/**
+ * The build steps of an execution blueprint in groups that run together. Consecutive build steps whose roles all have an
+ * `area` form one parallel group (the leader starts them in one message, each only when its area has ACs); a build step
+ * whose role has no area is a group of its own and runs after the one before it.
+ * @param {Blueprint} bp a blueprint that passed validateBlueprint
+ * @returns {FlowStep[][]}
+ */
+export function buildGroupsOf(bp) {
+  /** @type {FlowStep[][]} */
+  const groups = [];
+  /** @type {FlowStep[] | null} */
+  let open = null;
+  const hasArea = (/** @type {FlowStep} */ f) => typeof bp.roles.find((r) => r.id === f.role)?.area === 'string';
+  for (const f of bp.flow) {
+    if (f.stage !== 'build') { open = null; continue; }
+    if (hasArea(f) && open !== null) { open.push(f); continue; }
+    const group = [f];
+    groups.push(group);
+    open = hasArea(f) ? group : null;
+  }
+  return groups;
 }
 
 /**
@@ -175,8 +246,8 @@ function isValidName(name) {
   return name.length >= NAME_MIN_LENGTH && name.length <= NAME_MAX_LENGTH && NAME_PATTERN.test(name);
 }
 
-// Harness names may not end like the skills harness-kit generates (hidden playbooks and conventions skills).
-const RESERVED_NAME_ENDING = /-(?:playbook|conventions)$/;
+// Harness names may not end like the skills harness-kit generates (hidden playbooks, conventions and method skills).
+const RESERVED_NAME_ENDING = /-(?:playbook|conventions|sdd)$/;
 
 /**
  * A value that counts as "not given" for an optional field.
@@ -461,13 +532,166 @@ function checkOverrides(overrides) {
   return issues;
 }
 
+// The keys of `tdd`.
+const TDD_KEYS = ['testCommand', 'verifyCommands'];
+
 /**
- * How a flow output is compared with the reserved file names of a planning topic folder: `.` and empty segments are
- * dropped and case is ignored. Why: `./interview.md`, or `Interview.md` on a case-insensitive file system, is the same file.
- * @param {string} output
- * @returns {string}
+ * Checks one test or verify command: one line of plain words within TDD_COMMAND_MAX characters, without a watch flag.
+ * Why so strict: the helper script splits it on spaces and runs it without a shell, the entry skill prints it inside
+ * double quotes, and a watch run never ends, so it would hold the test lock forever.
+ * @param {unknown} value
+ * @param {string} path
+ * @returns {Issue[]}
  */
-const topicFileKey = (output) => output.split('/').filter((s) => s !== '' && s !== '.').join('/').toLowerCase();
+function checkTddCommand(value, path) {
+  if (typeof value !== 'string' || value.length > TDD_COMMAND_MAX || !TDD_COMMAND_PATTERN.test(value)) {
+    return [issue('error', 'BP_TDD_INVALID', 'issue.BP_TDD_INVALID.command', { path, value: jsonOf(value), max: TDD_COMMAND_MAX }, path)];
+  }
+  if (value.split(' ').some((word) => /^--watch/.test(word))) {
+    return [issue('error', 'BP_TDD_INVALID', 'issue.BP_TDD_INVALID.watch', { path, value }, path)];
+  }
+  return [];
+}
+
+/**
+ * Checks the shape of `tdd`: an object with `testCommand` and an optional non-empty `verifyCommands` list, no other key.
+ * @param {unknown} tdd a value that is neither undefined nor null
+ * @returns {Issue[]}
+ */
+function checkTdd(tdd) {
+  if (!isPlainObject(tdd)) return [issue('error', 'BP_TDD_INVALID', 'issue.BP_TDD_INVALID.notObject', { value: jsonOf(tdd) }, 'tdd')];
+  /** @type {Issue[]} */
+  const issues = [];
+  for (const key of Object.keys(tdd)) {
+    if (!TDD_KEYS.includes(key)) issues.push(issue('error', 'BP_TDD_INVALID', 'issue.BP_TDD_INVALID.unknownKey', { key }, `tdd.${key}`));
+  }
+  issues.push(...checkTddCommand(tdd.testCommand, 'tdd.testCommand'));
+  if (!isAbsent(tdd.verifyCommands)) {
+    if (!Array.isArray(tdd.verifyCommands) || tdd.verifyCommands.length === 0) {
+      issues.push(issue('error', 'BP_TDD_INVALID', 'issue.BP_TDD_INVALID.verifyCommands', { value: jsonOf(tdd.verifyCommands) }, 'tdd.verifyCommands'));
+    } else {
+      tdd.verifyCommands.forEach((c, i) => issues.push(...checkTddCommand(c, `tdd.verifyCommands[${i}]`)));
+    }
+  }
+  return issues;
+}
+
+/**
+ * Checks the stages of a flow as a whole: each kind's required stages once, the optional ones at most once, and the
+ * order the generated procedure follows (EXECUTION_STAGES / PLANNING_STAGES). A tests step exists exactly when the
+ * harness works test-first. Only the first step out of order is reported.
+ * @param {'execution' | 'planning'} kind
+ * @param {Array<{ stage: string, index: number }>} steps every step of the flow, all with a valid stage
+ * @param {boolean} tdd whether the blueprint has `tdd`
+ * @returns {Issue[]}
+ */
+function checkStageShape(kind, steps, tdd) {
+  /** @type {Issue[]} */
+  const issues = [];
+  const order = kind === 'planning' ? PLANNING_STAGES : EXECUTION_STAGES;
+  // Stages a flow must have exactly once, may have at most once, or may repeat (research, build).
+  const once = kind === 'planning' ? ['options', 'record'] : ['spec', 'verify', ...(tdd ? ['tests'] : [])];
+  const atMostOnce = kind === 'planning' ? ['review'] : ['contract'];
+  const required = kind === 'planning' ? once : [...once, 'build'];
+
+  for (const stage of required) {
+    if (!steps.some((s) => s.stage === stage)) {
+      const key = stage === 'tests' ? 'issue.BP_STAGE_MISSING.tests' : 'issue.BP_STAGE_MISSING.stage';
+      issues.push(issue('error', 'BP_STAGE_MISSING', key, { stage, kind }, 'flow'));
+    }
+  }
+  for (const stage of [...once, ...atMostOnce]) {
+    const found = steps.filter((s) => s.stage === stage);
+    for (const extra of found.slice(1)) {
+      const path = `flow[${extra.index}].stage`;
+      issues.push(issue('error', 'BP_STAGE_TWICE', 'issue.BP_STAGE_TWICE', { stage, step: extra.index + 1, first: found[0].index + 1 }, path));
+    }
+  }
+  if (kind === 'execution' && !tdd) {
+    for (const s of steps.filter((x) => x.stage === 'tests')) {
+      const path = `flow[${s.index}].stage`;
+      issues.push(issue('error', 'BP_STAGE_INVALID', 'issue.BP_STAGE_INVALID.testsWithoutTdd', { path, step: s.index + 1 }, path));
+    }
+  }
+  for (let i = 1; i < steps.length; i += 1) {
+    if (order.indexOf(steps[i].stage) < order.indexOf(steps[i - 1].stage)) {
+      const path = `flow[${steps[i].index}].stage`;
+      issues.push(issue('error', 'BP_STAGE_ORDER', 'issue.BP_STAGE_ORDER', {
+        step: steps[i].index + 1, stage: steps[i].stage, previous: steps[i - 1].stage, order: order.join(' → '),
+      }, path));
+      break;
+    }
+  }
+  return issues;
+}
+
+/**
+ * Checks the roles behind the stages: the verify role (execution) or the review role (planning) checks work it did not
+ * produce; in a test-first harness every role that writes or runs tests has Bash; areas of one parallel build group
+ * differ; and an execution harness whose build role changes code and runs commands is told it could work test-first.
+ * The test-first suggestion needs the project's tooling (plan time): it is made only in a project with code.
+ * @param {Record<string, unknown>} bp
+ * @param {'execution' | 'planning'} kind
+ * @param {Array<{ stage: string, index: number, role: string }>} steps every step of the flow, all with a valid stage
+ * @param {boolean} tdd
+ * @param {Tooling | undefined} tooling
+ * @returns {Issue[]}
+ */
+function checkStageRoles(bp, kind, steps, tdd, tooling) {
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {Array<Record<string, unknown>>} */
+  const roles = Array.isArray(bp.roles) ? bp.roles.filter(isPlainObject) : [];
+  const roleOf = (/** @type {string} */ id) => roles.find((r) => r.id === id);
+  const roleIndex = (/** @type {string} */ id) => (Array.isArray(bp.roles) ? bp.roles.findIndex((r) => isPlainObject(r) && r.id === id) : -1);
+  const toolsOf = (/** @type {string} */ id) => {
+    const tools = roleOf(id)?.tools;
+    return Array.isArray(tools) ? tools.filter((t) => typeof t === 'string').map(toolBase) : [];
+  };
+  const rolesAt = (/** @type {string} */ stage) => [...new Set(steps.filter((s) => s.stage === stage).map((s) => s.role))];
+
+  if (kind === 'execution') {
+    const builders = new Set(rolesAt('build'));
+    for (const s of steps.filter((x) => x.stage === 'verify' && builders.has(x.role))) {
+      const path = `flow[${s.index}].role`;
+      issues.push(issue('error', 'BP_VERIFY_NOT_INDEPENDENT', 'issue.BP_VERIFY_NOT_INDEPENDENT.verify', { role: s.role, step: s.index + 1 }, path));
+    }
+    if (tdd) {
+      for (const id of new Set([...rolesAt('tests'), ...rolesAt('build'), ...rolesAt('verify')])) {
+        const i = roleIndex(id);
+        if (i >= 0 && !toolsOf(id).includes('Bash')) {
+          issues.push(issue('error', 'BP_TDD_ROLE_NO_BASH', 'issue.BP_TDD_ROLE_NO_BASH', { role: id }, `roles[${i}].tools`));
+        }
+      }
+    } else if (tooling !== undefined && tooling.languages.length > 0) {
+      const coder = rolesAt('build').find((id) => toolsOf(id).includes('Edit') && toolsOf(id).includes('Bash'));
+      if (coder !== undefined) issues.push(issue('warning', 'BP_TDD_SUGGESTED', 'issue.BP_TDD_SUGGESTED', { role: coder }, 'tdd'));
+    }
+    // Areas of one parallel group (consecutive build steps whose roles all have an area) must differ: each role owns its area.
+    /** @type {Map<string, number>} area -> step of the open group */
+    let seen = new Map();
+    let open = false;
+    for (const s of steps) {
+      const area = roleOf(s.role)?.area;
+      if (s.stage !== 'build' || typeof area !== 'string') { seen = new Map(); open = false; continue; }
+      if (!open) { seen = new Map(); open = true; }
+      const first = seen.get(area);
+      if (first !== undefined) {
+        const path = `flow[${s.index}].role`;
+        issues.push(issue('error', 'BP_AREA_INVALID', 'issue.BP_AREA_INVALID.duplicate', { area, step: s.index + 1, first }, path));
+      } else {
+        seen.set(area, s.index + 1);
+      }
+    }
+  } else {
+    const writers = new Set(rolesAt('options'));
+    for (const s of steps.filter((x) => x.stage === 'review' && writers.has(x.role))) {
+      const path = `flow[${s.index}].role`;
+      issues.push(issue('error', 'BP_VERIFY_NOT_INDEPENDENT', 'issue.BP_VERIFY_NOT_INDEPENDENT.review', { role: s.role, step: s.index + 1 }, path));
+    }
+  }
+  return issues;
+}
 
 /**
  * Validates a blueprint and returns the list of problems. An empty array if there are none.
@@ -504,8 +728,15 @@ export function validateBlueprint(bp, ctx) {
     return issues;
   }
 
-  if (bp.schemaVersion !== SCHEMA_VERSION) {
-    err('BP_SCHEMA_VERSION', 'issue.BP_SCHEMA_VERSION', { version: SCHEMA_VERSION, value: jsonOf(bp.schemaVersion) }, 'schemaVersion');
+  if (bp.schemaVersion === 1) {
+    // A blueprint from before 0.2.0 (an installed harness being edited): its flow has no stages, so it is reshaped, not
+    // patched. The message says what the new shape needs (editing.md has the full steps); the field checks would only
+    // repeat it one stage at a time, so they are left out.
+    err('BP_SCHEMA_VERSION', 'issue.BP_SCHEMA_VERSION.old', { version: BLUEPRINT_SCHEMA_VERSION }, 'schemaVersion');
+    return issues;
+  }
+  if (bp.schemaVersion !== BLUEPRINT_SCHEMA_VERSION) {
+    err('BP_SCHEMA_VERSION', 'issue.BP_SCHEMA_VERSION.number', { version: BLUEPRINT_SCHEMA_VERSION, value: jsonOf(bp.schemaVersion) }, 'schemaVersion');
   }
 
   // --- Name ---
@@ -513,9 +744,13 @@ export function validateBlueprint(bp, ctx) {
   if (!isValidName(name)) {
     err('BP_NAME_INVALID', 'issue.BP_NAME_INVALID.rule', { name: String(bp.name), min: NAME_MIN_LENGTH, max: NAME_MAX_LENGTH }, 'name');
   } else if (RESERVED_NAME_ENDING.test(name)) {
-    // The entry skill is named after the harness, and skills ending in these suffixes are the hidden per-role and
-    // conventions skills: such an entry would be mistaken for one of them (validate warns that it is not hidden).
+    // The entry skill is named after the harness, and skills ending in these suffixes are the hidden per-role,
+    // conventions and method skills: such an entry would be mistaken for one of them (validate warns that it is not hidden).
     err('BP_NAME_INVALID', 'issue.BP_NAME_INVALID.reserved', { name }, 'name');
+  } else if (bp.kind === 'execution' && methodSkillNameOf(name).length > NAME_MAX_LENGTH) {
+    // An execution harness also installs its method skill `<name>-sdd`, whose name has the same length limit.
+    const skill = methodSkillNameOf(name);
+    err('BP_AGENT_NAME_TOO_LONG', 'issue.BP_AGENT_NAME_TOO_LONG', { name: skill, length: skill.length, max: NAME_MAX_LENGTH }, 'name');
   }
 
   // --- Kind, links and not-yet-supported fields ---
@@ -615,6 +850,19 @@ export function validateBlueprint(bp, ctx) {
     }
   }
 
+  // --- Fix rounds (both kinds; optional, default DEFAULT_FIX_ROUNDS) ---
+  // No upper bound: how many rounds a team gets before it stops and reports is the user's choice.
+  if (!isAbsent(bp.fixRounds) && !(Number.isInteger(bp.fixRounds) && /** @type {number} */ (bp.fixRounds) >= 1)) {
+    err('BP_FIX_ROUNDS_INVALID', 'issue.BP_FIX_ROUNDS_INVALID', { value: jsonOf(bp.fixRounds), default: DEFAULT_FIX_ROUNDS }, 'fixRounds');
+  }
+
+  // --- Test-first commands (execution only; optional, null counts as absent) ---
+  const tdd = isAbsent(bp.tdd) ? null : bp.tdd;
+  if (tdd !== null) {
+    if (kind === 'planning') err('BP_FIELD_NOT_FOR_KIND', 'issue.BP_FIELD_NOT_FOR_KIND.tdd', undefined, 'tdd');
+    else issues.push(...checkTdd(tdd));
+  }
+
   // --- Roles ---
   /** @type {Set<string>} */
   const roleIds = new Set();
@@ -660,6 +908,18 @@ export function validateBlueprint(bp, ctx) {
           }
         }
       }
+      // The model goes into the agent frontmatter as written, so only the documented values are allowed.
+      if (!isAbsent(role.model)
+        && !(typeof role.model === 'string' && (MODEL_ALIASES.includes(role.model) || MODEL_ID_PATTERN.test(role.model)))) {
+        err('BP_MODEL_INVALID', 'issue.BP_MODEL_INVALID', { path: `${base}.model`, value: jsonOf(role.model), aliases: MODEL_ALIASES.join(', ') }, `${base}.model`);
+      }
+      if (!isAbsent(role.area)) {
+        if (kind === 'planning') {
+          err('BP_FIELD_NOT_FOR_KIND', 'issue.BP_FIELD_NOT_FOR_KIND.area', { path: `${base}.area` }, `${base}.area`);
+        } else if (typeof role.area !== 'string' || !AREA_PATTERN.test(role.area) || role.area.length > NAME_MAX_LENGTH) {
+          err('BP_AREA_INVALID', 'issue.BP_AREA_INVALID.shape', { path: `${base}.area`, value: jsonOf(role.area) }, `${base}.area`);
+        }
+      }
     });
   }
 
@@ -669,6 +929,8 @@ export function validateBlueprint(bp, ctx) {
   // First output file of each role in the flow (used for the Write-tool warning below).
   /** @type {Map<string, string>} */
   const firstOutputOf = new Map();
+  /** @type {Array<{ stage: string, index: number, role: string }>} the steps with a valid stage, in flow order */
+  const stageSteps = [];
   if (!Array.isArray(bp.flow) || bp.flow.length === 0) {
     err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.flow', undefined, 'flow');
   } else {
@@ -687,29 +949,40 @@ export function validateBlueprint(bp, ctx) {
       else err('BP_FLOW_ROLE_UNKNOWN', 'issue.BP_FLOW_ROLE_UNKNOWN', { role: String(step.role), step: i + 1 }, `${base}.role`);
       // input and output are printed into the entry skill body by the generated workflow section.
       if (requireString(step.input, `${base}.input`)) rejectDynamicCommand(step.input, `${base}.input`);
+      // The stage places the step in the generated procedure; which stages a kind has is checked here, their order below.
+      const stages = kind === 'planning' ? PLANNING_STAGES : EXECUTION_STAGES;
+      if (kind !== null && (typeof step.stage !== 'string' || !stages.includes(step.stage))) {
+        err('BP_STAGE_INVALID', 'issue.BP_STAGE_INVALID.value', { path: `${base}.stage`, value: jsonOf(step.stage), kind, stages: stages.join(', ') }, `${base}.stage`);
+      } else if (typeof step.stage === 'string') {
+        stageSteps.push({ stage: step.stage, index: i, role: typeof step.role === 'string' ? step.role : '' });
+      }
       if (!isNonEmptyString(step.output)) {
         err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.output', { path: `${base}.output` }, `${base}.output`);
       } else if (!isSafeRelativePath(step.output)) {
         err('BP_FLOW_OUTPUT_UNSAFE', 'issue.BP_FLOW_OUTPUT_UNSAFE', { output: step.output, step: i + 1 }, `${base}.output`);
+      } else if (!FLOW_OUTPUT_PATTERN.test(step.output)) {
+        // The task-folder file is derived from this name (`NN_<role>_<output>`), so it must be a plain markdown file name.
+        err('BP_FLOW_OUTPUT_INVALID', 'issue.BP_FLOW_OUTPUT_INVALID', { output: step.output, step: i + 1 }, `${base}.output`);
       } else {
-        rejectDynamicCommand(step.output, `${base}.output`);
         if (typeof step.role === 'string' && !firstOutputOf.has(step.role)) firstOutputOf.set(step.role, step.output);
-        // A planning flow ends with the handoff the execution team reads, and the entry skill owns the interview file.
-        // Why exact for the last step: the execution side looks for `<outputsDir>/<topic>/handoff.md` by that name.
+        // A planning flow ends with the handoff the execution team reads. Why exact for the last step: the execution side
+        // looks for `<outputsDir>/<topic>/handoff.md` by that name.
         if (kind === 'planning') {
-          const file = topicFileKey(step.output);
           if (i === lastIndex) {
             if (step.output !== HANDOFF_FILE) {
               err('BP_HANDOFF_MISSING', 'issue.BP_HANDOFF_MISSING', { path: `${base}.output`, handoff: HANDOFF_FILE, value: jsonOf(step.output) }, `${base}.output`);
             }
-          } else if (file === HANDOFF_FILE) {
+          } else if (step.output === HANDOFF_FILE) {
             err('BP_FLOW_OUTPUT_RESERVED', 'issue.BP_FLOW_OUTPUT_RESERVED.handoff', { step: i + 1, output: step.output, handoff: HANDOFF_FILE }, `${base}.output`);
-          } else if (file === INTERVIEW_FILE) {
-            err('BP_FLOW_OUTPUT_RESERVED', 'issue.BP_FLOW_OUTPUT_RESERVED.interview', { step: i + 1, output: step.output, interview: INTERVIEW_FILE }, `${base}.output`);
           }
         }
       }
     });
+    // Only a flow whose every step has a valid stage is checked as a whole, so one wrong stage is reported once.
+    if (kind !== null && stageSteps.length === bp.flow.length) {
+      issues.push(...checkStageShape(kind, stageSteps, tdd !== null));
+      issues.push(...checkStageRoles(bp, kind, stageSteps, tdd !== null, ctx.tooling));
+    }
     // A role that writes a step's output file needs the Write tool: Edit only changes files that already exist.
     if (Array.isArray(bp.roles)) {
       bp.roles.forEach((role, i) => {

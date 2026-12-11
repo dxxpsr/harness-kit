@@ -7,7 +7,7 @@
 
 **English** | [한국어](README.ko.md)
 
-A Claude Code plugin that turns a goal into a **harness**: a project-scoped AI work team (role agents, their playbooks and an entry command) installed in your project's `.claude/` folder after you approve an exact preview.
+A Claude Code plugin that turns a goal into a **harness**: a project-scoped AI work team (role agents, their playbooks and an orchestrator command) that works spec-first, installed in your project's `.claude/` folder after you approve an exact preview.
 
 ```text
 set up a harness team
@@ -17,8 +17,9 @@ set up an agent team
 
 ## Key features
 
-- **A team from a goal**: one agent per role, each with a playbook skill (procedure, checklist, output format), run in order by an entry command such as `/feature`. Without a goal, harness-kit looks at the project and suggests teams.
-- **Planning teams**: a planning harness interviews you, writes the domain analysis, spec, design and work plan, and ends with `handoff.md`. Paired with an execution harness (for example `/blog-plan` and `/blog`), the execution team builds from that handoff.
+- **A team from a goal**: one agent per role, each with a playbook skill (procedure, checklist, output format) and a proposed model, run by an orchestrator command such as `/feature` that you can also start in plain words. Without a goal, harness-kit looks at the project and suggests teams.
+- **Spec-first, test-first**: every team writes a spec with acceptance criteria you approve before anything is built, and checks every criterion at the end; a team that changes code writes failing tests first. The orchestrator says who works when, where the results go and what happens on failure; the notes go to `.work/`, which is not committed.
+- **Planning teams**: a planning harness asks you the key questions, researches the topic, writes options a reviewer checks, and records your decision as `handoff.md`. Paired with an execution harness (for example `/blog-plan` and `/blog`), the execution team's spec builds on that handoff.
 - **Fits your code**: in a code project, a read-only agent learns the project's conventions, each rule with the files it is based on.
 - **Safe by design**: nothing is written until you approve the preview, hooks come only from vetted recipes, `.env` files are protected, and a failed install is rolled back.
 - **Change it later**: `/harness-kit:edit` changes, links or removes a harness, keeps the edits you made by hand, backs up every file it replaces, and can undo a change.
@@ -73,12 +74,13 @@ check my harness
 ```text
 .claude/
 ├── agents/<name>-<role>.md                  # one agent per role
-├── skills/<name>/SKILL.md                   # the entry command /<name>
+├── skills/<name>/SKILL.md                   # the orchestrator command /<name>
 ├── skills/<name>-<role>-playbook/SKILL.md   # one playbook per role, hidden from the / menu
+├── skills/<name>-sdd/                       # the spec-first method and its helper script (execution teams)
 ├── hooks/harness-kit/*.mjs                  # hook scripts, shared by every harness
 ├── settings.json                            # .env protection added; existing content kept
 └── harness-kit/                             # install records
-work/<name>/<topic>/                         # files the roles hand to each other (docs/<name>/ for planning teams)
+.work/sdd/<task>/                            # the notes of each task (.work/plan/<NN>-<topic>/ for planning teams), not committed
 ```
 
 ## Hook recipes
@@ -102,10 +104,11 @@ Installed once per project: `permissions.deny` rules that stop Claude from readi
 
 | Template | Command | Kind | What the team does |
 |---|---|---|---|
-| `code-review` | `/change-review` | execution | Reviews changes by severity and fixes only the findings you choose |
-| `domain-planning` | `/domain-plan` | planning | Interviews you, then writes the domain analysis, spec, design, work plan and handoff |
-| `content-production` | `/content` | execution | Writes an outline you confirm, a draft, and the edited final text |
-| `research` | `/research` | execution | Collects and cross-checks web sources, then writes a cited report |
+| `feature-development` | `/feature` | execution | Writes a spec you approve, failing acceptance tests first, the code, and a verification of every criterion |
+| `code-review` | `/change-review` | execution | Reviews changes by severity and fixes only the findings you choose, each proven by a failing test first |
+| `domain-planning` | `/domain-plan` | planning | Researches a topic, writes options a reviewer checks, and records your decision as a handoff |
+| `content-production` | `/content` | execution | Writes a brief you approve, a draft, the edited final text, and a check against the brief |
+| `research` | `/research` | execution | Frames the question with you, cross-checks web sources, and writes a cited report it checks |
 
 ## License
 

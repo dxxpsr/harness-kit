@@ -19,9 +19,9 @@ test('the preview has the sections, status labels, the actual hook command, and 
   const dir = makeTempProject({});
   const plan = computePlan(dir, bp, deps());
   const out = formatPreview(bp, plan, recipes);
-  for (const s of ['[Roles]', '[Workflow]', '[Hooks · owned by this harness]', '[Project protection (shared) · installed once, kept when harnesses are removed]', '[Files]',
+  for (const s of ['[Roles]', '[Workflow]', '[Method]', '[Hooks · owned by this harness]', '[Project protection (shared) · installed once, kept when harnesses are removed]', '[Files]',
     '[new] .claude/agents/feature-reviewer.md', '[changed] .claude/settings.json (additions only)', 'env-guard.mjs',
-    'node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example', 'Harness plan: feature  (execution harness · 4 roles · 10 files · 1 hooks · project protection on)']) {
+    'node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example', 'Harness plan: feature  (execution harness · 4 roles · 13 files · 1 hooks · project protection on)']) {
     assert.ok(out.includes(s), s);
   }
   assert.ok(out.trimEnd().endsWith(`Approval code: ${plan.digest}`));
@@ -117,7 +117,14 @@ test('conventions show as a block after the workflow, listing every rule with it
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const out = formatPreview(conv, plan, recipes);
   assert.ok(out.includes([
-    '/feature → planner (work/feature/<topic>/plan.md) → implementer (work/feature/<topic>/changes.md) → tester (work/feature/<topic>/test-report.md) → reviewer (work/feature/<topic>/review.md) → user review',
+    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → reviewer (verification: .work/sdd/<task>/04_reviewer_review.md, up to 2 fix rounds) → report',
+    '',
+    '[Method]',
+    '- Task folder: .work/sdd/<task>/ (one per task; the results are the project files)',
+    '- Not committed: .work/.gitignore keeps .work/ out of git (delete it to commit the notes)',
+    '- Spec approval: the user approves the acceptance criteria before anything is built',
+    '- Fix rounds after a failed verification: 2, then stop and report',
+    '- Helper script: .claude/skills/feature-sdd/sdd.mjs (freeze, check, coverage, run, verify)',
     '',
     '[Code conventions · feature-conventions · for: implementer, tester, reviewer]',
     'Analyzed 2026-12-09 (commit a1b2c3d)',
@@ -135,7 +142,7 @@ test('conventions show as a block after the workflow, listing every rule with it
     '[Hooks · owned by this harness]',
   ].join('\n')), out);
   assert.ok(out.includes(' [new] .claude/skills/feature-conventions/SKILL.md'));
-  assert.ok(out.includes('· 11 files ·'));
+  assert.ok(out.includes('· 14 files ·'));
   removeTempProject(dir);
 });
 
@@ -162,22 +169,27 @@ test('a planning preview says planning harness, lists every interview question a
   assert.equal(result.ok, true, JSON.stringify(result.issues));
   const out = formatPreview(plan, result, recipes);
   assert.ok(out.startsWith([
-    'Harness plan: blog-plan  (planning harness · 4 roles · 10 files · 4 hooks · project protection on)',
+    'Harness plan: blog-plan  (planning harness · 4 roles · 11 files · 4 hooks · project protection on)',
     '',
     '[Roles]',
-    '- blog-plan-analyst · Writing the domain notes: readers, key concepts, existing posts and sources (domain.md) · Read, Grep, Glob, Write',
-    '- blog-plan-planner · Writing the post spec: goal, key messages and scope (spec.md) · Read, Grep, Glob, Write',
-    '- blog-plan-plan-writer · Writing the outline and the ordered writing tasks (plan.md) · Read, Grep, Glob, Write',
-    '- blog-plan-reviewer · Cross-checking the documents and writing the handoff (handoff.md) · Read, Grep, Glob, Write',
+    '- blog-plan-analyst · Writing the domain notes: readers, key concepts, existing posts and sources (domain.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-plan-planner · Writing the post spec: goal, key messages and scope (spec.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-plan-plan-writer · Writing the outline and the ordered writing tasks (plan.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-plan-reviewer · Cross-checking the documents and writing the handoff (handoff.md) · Read, Grep, Glob, Write · model: inherit',
     '',
-    '[Interview · asked by /blog-plan before step 1]',
+    '[Interview · asked by /blog-plan while framing the topic]',
     '1. Who is the post for, and what should a reader be able to do after reading it?',
     '2. What is the one point the post must get across?',
     '3. Which sources, examples or earlier posts should it build on?',
     '4. How long should it be, and is there a publishing date?',
     '',
     '[Workflow]',
-    '/blog-plan → interview (docs/blog-plan/<topic>/interview.md) → analyst (docs/blog-plan/<topic>/domain.md) → planner (docs/blog-plan/<topic>/spec.md) → plan-writer (docs/blog-plan/<topic>/plan.md) → reviewer (docs/blog-plan/<topic>/handoff.md) → user review',
+    '/blog-plan → status check → question framing (.work/plan/<NN>-<topic>/00_input.md) → analyst (research: .work/plan/<NN>-<topic>/01_analyst_<angle>.md) → planner (options: .work/plan/<NN>-<topic>/02_planner_spec.md) → plan-writer (review: .work/plan/<NN>-<topic>/03_plan-writer_plan.md, up to 2 revision rounds) → user decision → reviewer (record: .work/plan/<NN>-<topic>/handoff.md)',
+    '',
+    '[Method]',
+    '- Topic folder: .work/plan/<NN>-<topic>/ (one per topic; decisions indexed in .work/plan/decisions.md)',
+    '- Not committed: .work/.gitignore keeps .work/ out of git (delete it to commit the notes)',
+    '- Revision rounds after the review: 2; the user decides',
     '',
     '[Hooks · owned by this harness]',
     '1. Output check · Stop · analyst scope',
@@ -197,20 +209,27 @@ test('a long interview question is shown in full', () => {
   removeTempProject(dir);
 });
 
-test('an execution preview is unchanged: no interview block, and the workflow starts with the first role', () => {
+test('an execution preview has no interview block: the workflow starts with the task check and shows the gates', () => {
   const dir = makeTempProject({});
   const out = formatPreview(bp, computePlan(dir, bp, deps()), recipes);
   assert.ok(out.startsWith([
-    'Harness plan: feature  (execution harness · 4 roles · 10 files · 1 hooks · project protection on)',
+    'Harness plan: feature  (execution harness · 4 roles · 13 files · 1 hooks · project protection on)',
     '',
     '[Roles]',
-    '- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write',
-    '- feature-implementer · Implementing the plan and summarizing the changes (changes.md) · Read, Grep, Glob, Edit, Write, Bash',
-    '- feature-tester · Adding tests and reporting the test results (test-report.md) · Read, Grep, Glob, Edit, Write, Bash',
-    '- feature-reviewer · Reviewing the changes and writing the review report (review.md) · Read, Grep, Glob, Write',
+    '- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write · model: inherit',
+    '- feature-implementer · Implementing the plan and summarizing the changes (changes.md) · Read, Grep, Glob, Edit, Write, Bash · model: inherit',
+    '- feature-tester · Adding tests and reporting the test results (test-report.md) · Read, Grep, Glob, Edit, Write, Bash · model: inherit',
+    '- feature-reviewer · Reviewing the changes and writing the review report (review.md) · Read, Grep, Glob, Write · model: inherit',
     '',
     '[Workflow]',
-    '/feature → planner (work/feature/<topic>/plan.md) → implementer (work/feature/<topic>/changes.md) → tester (work/feature/<topic>/test-report.md) → reviewer (work/feature/<topic>/review.md) → user review',
+    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → reviewer (verification: .work/sdd/<task>/04_reviewer_review.md, up to 2 fix rounds) → report',
+    '',
+    '[Method]',
+    '- Task folder: .work/sdd/<task>/ (one per task; the results are the project files)',
+    '- Not committed: .work/.gitignore keeps .work/ out of git (delete it to commit the notes)',
+    '- Spec approval: the user approves the acceptance criteria before anything is built',
+    '- Fix rounds after a failed verification: 2, then stop and report',
+    '- Helper script: .claude/skills/feature-sdd/sdd.mjs (freeze, check, coverage, run, verify)',
     '',
     '[Hooks · owned by this harness]',
   ].join('\n')), out);
@@ -232,27 +251,32 @@ test('a pair preview: one header, a block per harness with links, then the share
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const out = formatPreview(pair, plan, recipes);
   assert.equal(out, [
-    'Harness plan: blog-plan + blog  (linked pair · 2 harnesses · 15 files · 6 hooks · project protection on)',
+    'Harness plan: blog-plan + blog  (linked pair · 2 harnesses · 18 files · 6 hooks · project protection on)',
     '',
     '== blog-plan  (planning harness · 4 roles · 4 hooks)',
     '',
     '[Roles]',
-    '- blog-plan-analyst · Writing the domain notes: readers, key concepts, existing posts and sources (domain.md) · Read, Grep, Glob, Write',
-    '- blog-plan-planner · Writing the post spec: goal, key messages and scope (spec.md) · Read, Grep, Glob, Write',
-    '- blog-plan-plan-writer · Writing the outline and the ordered writing tasks (plan.md) · Read, Grep, Glob, Write',
-    '- blog-plan-reviewer · Cross-checking the documents and writing the handoff (handoff.md) · Read, Grep, Glob, Write',
+    '- blog-plan-analyst · Writing the domain notes: readers, key concepts, existing posts and sources (domain.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-plan-planner · Writing the post spec: goal, key messages and scope (spec.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-plan-plan-writer · Writing the outline and the ordered writing tasks (plan.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-plan-reviewer · Cross-checking the documents and writing the handoff (handoff.md) · Read, Grep, Glob, Write · model: inherit',
     '',
-    '[Interview · asked by /blog-plan before step 1]',
+    '[Interview · asked by /blog-plan while framing the topic]',
     '1. Who is the post for, and what should a reader be able to do after reading it?',
     '2. What is the one point the post must get across?',
     '3. Which sources, examples or earlier posts should it build on?',
     '4. How long should it be, and is there a publishing date?',
     '',
     '[Workflow]',
-    '/blog-plan → interview (docs/blog-plan/<topic>/interview.md) → analyst (docs/blog-plan/<topic>/domain.md) → planner (docs/blog-plan/<topic>/spec.md) → plan-writer (docs/blog-plan/<topic>/plan.md) → reviewer (docs/blog-plan/<topic>/handoff.md) → user review',
+    '/blog-plan → status check → question framing (.work/plan/<NN>-<topic>/00_input.md) → analyst (research: .work/plan/<NN>-<topic>/01_analyst_<angle>.md) → planner (options: .work/plan/<NN>-<topic>/02_planner_spec.md) → plan-writer (review: .work/plan/<NN>-<topic>/03_plan-writer_plan.md, up to 2 revision rounds) → user decision → reviewer (record: .work/plan/<NN>-<topic>/handoff.md)',
+    '',
+    '[Method]',
+    '- Topic folder: .work/plan/<NN>-<topic>/ (one per topic; decisions indexed in .work/plan/decisions.md)',
+    '- Not committed: .work/.gitignore keeps .work/ out of git (delete it to commit the notes)',
+    '- Revision rounds after the review: 2; the user decides',
     '',
     '[Links]',
-    'feeds /blog: each run of /blog starts from a handoff.md in docs/blog-plan/<topic>/',
+    'feeds /blog: each run of /blog starts from a handoff.md in .work/plan/<NN>-<topic>/',
     '',
     '[Hooks · owned by this harness]',
     '1. Output check · Stop · analyst scope', ...OUTPUT_CHECK,
@@ -263,14 +287,21 @@ test('a pair preview: one header, a block per harness with links, then the share
     '== blog  (execution harness · 2 roles · 2 hooks)',
     '',
     '[Roles]',
-    '- blog-writer · Writing the first draft of the post (draft.md) · Read, Grep, Glob, Write',
-    '- blog-editor · Editing the draft into the final post (final.md) · Read, Grep, Glob, Write',
+    '- blog-writer · Writing the first draft of the post (draft.md) · Read, Grep, Glob, Write · model: inherit',
+    '- blog-editor · Editing the draft into the final post (final.md) · Read, Grep, Glob, Write · model: inherit',
     '',
     '[Workflow]',
-    '/blog → plan handoff (docs/blog-plan/<topic>/handoff.md) → writer (work/blog/<topic>/draft.md) → editor (work/blog/<topic>/final.md) → user review',
+    '/blog → task check (.work/sdd/<task>/00_input.md) → plan handoff (.work/plan/<NN>-<topic>/handoff.md) → writer (spec: .work/sdd/<task>/01_writer_draft.md) → user approval → freeze → editor (build: .work/sdd/<task>/02_editor_final.md) → writer (verification: .work/sdd/<task>/03_writer_check.md, up to 2 fix rounds) → report',
+    '',
+    '[Method]',
+    '- Task folder: .work/sdd/<task>/ (one per task; the results are the project files)',
+    '- Not committed: .work/.gitignore keeps .work/ out of git (delete it to commit the notes)',
+    '- Spec approval: the user approves the acceptance criteria before anything is built',
+    '- Fix rounds after a failed verification: 2, then stop and report',
+    '- Helper script: .claude/skills/blog-sdd/sdd.mjs (freeze, check, coverage, run, verify)',
     '',
     '[Links]',
-    'builds from /blog-plan: reads docs/blog-plan/<topic>/handoff.md before step 1',
+    'builds from /blog-plan: reads .work/plan/<NN>-<topic>/handoff.md in its task check',
     '',
     '[Hooks · owned by this harness]',
     '1. Output check · Stop · writer scope', ...OUTPUT_CHECK,
@@ -308,11 +339,11 @@ test('a pair preview follows the argument order; conventions come after the link
   const plan = computePlan(dir, [execution, planning], deps());
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const out = formatPreview([execution, planning], plan, recipes);
-  assert.ok(out.startsWith('Harness plan: blog + blog-plan  (linked pair · 2 harnesses · 16 files · 6 hooks · project protection on)\n\n== blog  (execution harness · 2 roles · 2 hooks)\n'), out);
+  assert.ok(out.startsWith('Harness plan: blog + blog-plan  (linked pair · 2 harnesses · 19 files · 6 hooks · project protection on)\n\n== blog  (execution harness · 2 roles · 2 hooks)\n'), out);
   assert.ok(out.indexOf('== blog  (') < out.indexOf('== blog-plan  ('));
   assert.ok(out.includes([
     '[Links]',
-    'builds from /blog-plan: reads docs/blog-plan/<topic>/handoff.md before step 1',
+    'builds from /blog-plan: reads .work/plan/<NN>-<topic>/handoff.md in its task check',
     '',
     '[Code conventions · blog-conventions · for: editor]',
     'Analyzed 2026-12-09',

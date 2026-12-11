@@ -39,7 +39,7 @@ test('roles: an added role with its agent and responsibility, a removed role, an
   const bp = loadFeatureBlueprint();
   assert.deepEqual(describeChanges(bp, withRole(bp, 'documenter'), recipes), [
     '+ role documenter (feature-documenter · Writing the documentation (documenter.md))',
-    '~ workflow: planner → implementer → tester → reviewer ⇒ planner → implementer → tester → reviewer → documenter',
+    '~ workflow: planner → implementer → tester → reviewer ⇒ planner → implementer → tester → documenter → reviewer',
   ]);
   assert.deepEqual(describeChanges(bp, withoutRole(bp, 'tester'), recipes), [
     '- role tester',
@@ -182,11 +182,20 @@ test('entry: the changed fields among description, body and argument hint', () =
 
 test('output folder and kind', () => {
   const bp = loadFeatureBlueprint();
-  assert.deepEqual(describeChanges(bp, changed(bp, (c) => { c.workDir = 'work/features'; }), recipes), ['~ output folder: work/feature ⇒ work/features']);
+  assert.deepEqual(describeChanges(bp, changed(bp, (c) => { c.workDir = 'work/features'; }), recipes), ['~ output folder: .work/sdd ⇒ work/features']);
+  // The rounds and the test-first commands are said with their values.
+  assert.deepEqual(describeChanges(bp, changed(bp, (c) => { c.fixRounds = 3; c.tdd = { testCommand: 'npm test', verifyCommands: ['npm run lint'] }; }), recipes), [
+    '~ fix rounds: 2 ⇒ 3', '~ test-first commands: none ⇒ npm test · npm run lint',
+  ]);
+  // A role's model and area, and a step's stage, are fields like the others.
+  assert.deepEqual(describeChanges(bp, changed(bp, (c) => { c.roles[1].model = 'sonnet'; c.roles[1].area = 'web'; }), recipes), ['~ role implementer: model, area']);
+  assert.deepEqual(describeChanges(bp, changed(bp, (c) => { c.flow[2].stage = 'verify'; c.flow[3].stage = 'build'; }), recipes), [
+    '~ workflow step 3 (tester): stage', '~ workflow step 4 (reviewer): stage',
+  ]);
   const planning = loadPlanningBlueprint();
   const asExecution = changed(planning, (c) => {
     c.kind = 'execution';
-    c.workDir = 'docs/blog-plan';
+    c.workDir = '.work/plan';
     delete c.outputsDir;
     delete c.interview;
   });
@@ -212,13 +221,13 @@ test('several changes come in a fixed order, and neither blueprint is changed', 
   assert.deepEqual(describeChanges(execution, next, recipes), [
     '~ role writer: body',
     '+ role social (blog-social · Writing the documentation (social.md))',
-    '~ workflow: writer → editor ⇒ writer → editor → social',
+    '~ workflow: writer → editor → writer ⇒ writer → editor → social → writer',
     '- hook Output check on editor scope',
     '+ hook Protected paths on entry skill scope',
     '~ code conventions: 0 rules ⇒ 1 (analyzed 2026-12-10)',
     '~ links: builds from /blog-plan ⇒ none',
     '~ entry: description',
-    '~ output folder: work/blog ⇒ work/posts',
+    '~ output folder: .work/sdd ⇒ work/posts',
   ]);
   assert.deepEqual([execution, next], [before, after]);
 });

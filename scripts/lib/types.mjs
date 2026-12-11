@@ -20,7 +20,9 @@
  */
 
 /**
- * One role in a harness (rendered as an agent plus a playbook skill).
+ * One role in a harness (rendered as an agent plus a playbook skill). `model` goes to the agent frontmatter (absent:
+ * the agent inherits the main conversation's model). `area` (execution only) names the part of the project a build role
+ * owns, as the AC table's area column names it; consecutive build steps whose roles all have an area run in parallel.
  * @typedef {{
  *   id: string,
  *   title: string,
@@ -28,14 +30,27 @@
  *   responsibility: string,
  *   tools: string[],
  *   body: string,
- *   playbook: { description: string, body: string }
+ *   playbook: { description: string, body: string },
+ *   model?: string,
+ *   area?: string
  * }} Role
  */
 
 /**
- * One step of the workflow. `output` is a relative file name under `<output folder>/<topic>/`, where the output folder
- * is `workDir` (execution) or `outputsDir` (planning); see `outputDirOf`.
- * @typedef {{ step: number, role: string, input: string, output: string }} FlowStep
+ * One step of the workflow. `stage` says what the step is in the generated procedure (see EXECUTION_STAGES and
+ * PLANNING_STAGES). `output` is a plain markdown file name; the file in the task or topic folder is derived from it
+ * (`stepFileOf`: `NN_<role>_<output>`, or `handoff.md` for the record step).
+ * @typedef {{ step: number, role: string, stage: Stage, input: string, output: string }} FlowStep
+ */
+
+/**
+ * @typedef {'research' | 'spec' | 'contract' | 'tests' | 'build' | 'verify' | 'options' | 'review' | 'record'} Stage
+ */
+
+/**
+ * How a code harness works test-first: the command that runs the tests and, optionally, the commands verification runs
+ * (lint, type check, tests; default: the test command alone). Each is one line of plain words (TDD_COMMAND_PATTERN).
+ * @typedef {{ testCommand: string, verifyCommands?: string[] }} Tdd
  */
 
 /**
@@ -77,11 +92,12 @@
 
 /**
  * The harness blueprint that Claude writes. `conventions` and `links` are optional; null counts as absent.
- * The output folder depends on the kind: an execution blueprint has `workDir` (`work/<name>`), a planning blueprint has
- * `outputsDir` (`docs/<name>`) and `interview` (the questions the entry skill asks the user before step 1) instead.
+ * The output folder depends on the kind: an execution blueprint has `workDir` (`.work/sdd`) and optionally `tdd`, a
+ * planning blueprint has `outputsDir` (`.work/plan`) and `interview` (the questions the leader asks the user while
+ * framing the question) instead. `fixRounds` (both kinds, default DEFAULT_FIX_ROUNDS) limits the fix or revision rounds.
  * Why two field names: using the other kind's field is an error, so the two kinds never mix.
  * @typedef {{
- *   schemaVersion: 1,
+ *   schemaVersion: 2,
  *   name: string,
  *   kind: 'execution' | 'planning',
  *   language: 'ko' | 'en',
@@ -89,6 +105,8 @@
  *   workDir?: string,
  *   outputsDir?: string,
  *   interview?: string[],
+ *   fixRounds?: number,
+ *   tdd?: Tdd | null,
  *   roles: Role[],
  *   flow: FlowStep[],
  *   entry: { description: string, argumentHint?: string, body: string },
@@ -160,7 +178,7 @@
  * harness's code conventions skill. `settings` is never rendered or recorded: it is the kind of `.claude/settings.json`
  * as an entry of a restore plan, which puts the file back like any other (other plans change it through
  * `PlanResult.settings`).
- * @typedef {'agent' | 'playbook' | 'conventions' | 'entry' | 'hook-script' | 'record' | 'settings'} FileKind
+ * @typedef {'agent' | 'playbook' | 'conventions' | 'method' | 'tool' | 'entry' | 'hook-script' | 'workignore' | 'record' | 'settings'} FileKind
  */
 
 /**

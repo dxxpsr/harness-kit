@@ -27,7 +27,10 @@ test('the feature fixture has no errors', () => {
 test('a non-object or a different schemaVersion is an error', () => {
   assert.deepEqual(codes(validateBlueprint(null, ctx)), ['BP_NOT_OBJECT']);
   assert.deepEqual(codes(validateBlueprint([], ctx)), ['BP_NOT_OBJECT']);
-  assert.ok(codes(validateBlueprint({ ...load(), schemaVersion: 2 }, ctx)).includes('BP_SCHEMA_VERSION'));
+  assert.ok(codes(validateBlueprint({ ...load(), schemaVersion: 3 }, ctx)).includes('BP_SCHEMA_VERSION'));
+  // A blueprint from before 0.2.0 gets the message that says how to reshape it.
+  const old = validateBlueprint({ ...load(), schemaVersion: 1 }, ctx).find((i) => i.code === 'BP_SCHEMA_VERSION');
+  assert.match(old?.message ?? '', /shape from before harness-kit 0\.2\.0 \(schemaVersion 1\)\. Reshape it as editing\.md describes: schemaVersion 2/);
 });
 
 test('name rules', () => {
@@ -46,19 +49,25 @@ test('kind and language value checks', () => {
   assert.ok(codes(validateBlueprint({ ...load(), language: 'fr' }, ctx)).includes('BP_LANGUAGE_INVALID'));
 });
 
-/** Clones the role up to count roles (only the id differs). */
+/**
+ * Clones the role up to count roles (only the id differs): the first writes the spec and verifies, the others build.
+ * @param {number} count at least 2 (an execution flow verifies with a role that did not build)
+ */
 function withRoles(count) {
   const bp = load();
   const base = bp.roles[0];
   bp.roles = Array.from({ length: count }, (_, i) => ({ ...base, id: `role${i}` }));
-  bp.flow = bp.roles.map((r, i) => ({ step: i + 1, role: r.id, input: 'x', output: `o${i}.md` }));
+  bp.flow = [
+    ...bp.roles.map((r, i) => ({ step: i + 1, role: r.id, stage: i === 0 ? 'spec' : 'build', input: 'x', output: `o${i}.md` })),
+    { step: count + 1, role: 'role0', stage: 'verify', input: 'x', output: 'check.md' },
+  ];
   bp.hooks = [];
   return bp;
 }
 
 test('any number of roles is allowed: no role-count warning or error', () => {
   // Why: a large project may need a large team, so the role count is the designer's call, not a validation rule.
-  for (const n of [1, 6, 9, 20]) {
+  for (const n of [2, 6, 9, 20]) {
     const issues = validateBlueprint(withRoles(n), ctx);
     assert.ok(!codes(issues).some((c) => c.startsWith('BP_ROLES_')), `${n} roles: ${codes(issues).join(', ')}`);
     assert.deepEqual(issues.filter((i) => i.level === 'error').map((i) => i.code), [], `${n} roles`);
@@ -533,8 +542,8 @@ test('the blog-plan fixture validates with no issues at all', () => {
 });
 
 test('outputDirOf gives outputsDir for a planning blueprint and workDir for an execution blueprint', () => {
-  assert.equal(outputDirOf(loadPlanningBlueprint()), 'docs/blog-plan');
-  assert.equal(outputDirOf(load()), 'work/feature');
+  assert.equal(outputDirOf(loadPlanningBlueprint()), '.work/plan');
+  assert.equal(outputDirOf(load()), '.work/sdd');
   // An unvalidated blueprint without its folder is a programming error, not a silent empty path.
   const noDir = loadPlanningBlueprint();
   delete noDir.outputsDir;
@@ -566,7 +575,7 @@ test('outputsDir is required on a planning blueprint and follows the workDir saf
   assert.deepEqual(planErrors((bp) => { delete bp.outputsDir; }), [['BP_FIELD_MISSING', 'outputsDir']]);
   assert.deepEqual(planErrors((bp) => { bp.outputsDir = '  '; }), [['BP_FIELD_MISSING', 'outputsDir']]);
   const missing = validateBlueprint({ ...loadPlan(), outputsDir: undefined }, ctx).find((i) => i.path === 'outputsDir');
-  assert.match(missing?.message ?? '', /e\.g\. docs\/blog-plan/);
+  assert.match(missing?.message ?? '', /e\.g\. \.work\/plan/);
   for (const bad of ['/tmp/docs', '../docs', 'docs/../../x', 'docs\\plan', 'C:\\docs']) {
     assert.deepEqual(planErrors((bp) => { bp.outputsDir = bad; }), [['BP_OUTPUTSDIR_UNSAFE', 'outputsDir']], bad);
   }
@@ -597,7 +606,7 @@ test('BP_INTERVIEW_INVALID: a planning blueprint needs at least one single-line 
     assert.deepEqual(planErrors(mutate), [['BP_INTERVIEW_INVALID', path]], label);
   }
   const hit = validateBlueprint({ ...loadPlan(), interview: [] }, ctx).find((i) => i.code === 'BP_INTERVIEW_INVALID');
-  assert.match(hit?.message ?? '', /must list at least one question: the key questions the entry skill asks the user before step 1/);
+  assert.match(hit?.message ?? '', /must list at least one question: the key questions the leader asks the user while framing the topic/);
   // Dynamic-context commands go through the same check as the other generated texts.
   assert.deepEqual(planErrors((bp) => { bp.interview[1] = 'Which branch? !`git branch`'; }), [['BP_DYNAMIC_COMMAND', 'interview[1]']]);
   // No upper limit on the question count.
@@ -605,8 +614,12 @@ test('BP_INTERVIEW_INVALID: a planning blueprint needs at least one single-line 
 });
 
 test('BP_HANDOFF_MISSING: the last planning step must write exactly handoff.md', () => {
-  for (const output of ['summary.md', './handoff.md', 'Handoff.md', 'final/handoff.md', 'interview.md']) {
+  for (const output of ['summary.md', 'interview.md']) {
     assert.deepEqual(planErrors((bp) => { bp.flow[3].output = output; }), [['BP_HANDOFF_MISSING', 'flow[3].output']], output);
+  }
+  // A name that is not a plain lowercase file name is reported as such, once.
+  for (const output of ['./handoff.md', 'Handoff.md', 'final/handoff.md']) {
+    assert.deepEqual(planErrors((bp) => { bp.flow[3].output = output; }), [['BP_FLOW_OUTPUT_INVALID', 'flow[3].output']], output);
   }
   const hit = validateBlueprint({ ...loadPlan(), flow: loadPlan().flow.slice(0, 3) }, ctx).find((i) => i.code === 'BP_HANDOFF_MISSING');
   assert.equal(hit?.path, 'flow[2].output');
@@ -618,18 +631,17 @@ test('BP_HANDOFF_MISSING: the last planning step must write exactly handoff.md',
   assert.deepEqual(errorsOf(load()), []);
 });
 
-test('BP_FLOW_OUTPUT_RESERVED: only the last step writes handoff.md, and no step writes interview.md', () => {
-  for (const output of ['handoff.md', 'interview.md', './interview.md', 'Interview.md', 'HANDOFF.md', './/handoff.md']) {
-    assert.deepEqual(planErrors((bp) => { bp.flow[1].output = output; }), [['BP_FLOW_OUTPUT_RESERVED', 'flow[1].output']], output);
+test('BP_FLOW_OUTPUT_RESERVED: only the record step writes handoff.md', () => {
+  assert.deepEqual(planErrors((bp) => { bp.flow[1].output = 'handoff.md'; }), [['BP_FLOW_OUTPUT_RESERVED', 'flow[1].output']]);
+  for (const output of ['HANDOFF.md', './/handoff.md']) {
+    assert.deepEqual(planErrors((bp) => { bp.flow[1].output = output; }), [['BP_FLOW_OUTPUT_INVALID', 'flow[1].output']], output);
   }
   const handoff = validateBlueprint({ ...loadPlan(), flow: loadPlan().flow.map((/** @type {any} */ s, /** @type {number} */ i) => (i === 0 ? { ...s, output: 'handoff.md' } : s)) }, ctx)
     .find((i) => i.code === 'BP_FLOW_OUTPUT_RESERVED');
   assert.match(handoff?.message ?? '', /^Step 1 writes 'handoff\.md', but only the last step of a planning flow may write handoff\.md/);
-  const interview = validateBlueprint({ ...loadPlan(), flow: loadPlan().flow.map((/** @type {any} */ s, /** @type {number} */ i) => (i === 2 ? { ...s, output: 'interview.md' } : s)) }, ctx)
-    .find((i) => i.code === 'BP_FLOW_OUTPUT_RESERVED');
-  assert.match(interview?.message ?? '', /interview\.md holds the user's interview answers, which the entry skill writes/);
-  // A file in a subfolder is a different file; an execution blueprint may use either name.
-  assert.deepEqual(planErrors((bp) => { bp.flow[1].output = 'notes/interview.md'; }), []);
+  // The leader's input file can never be a step's output: its name is not a plain output name.
+  assert.deepEqual(planErrors((bp) => { bp.flow[1].output = '00_input.md'; }), [['BP_FLOW_OUTPUT_INVALID', 'flow[1].output']]);
+  // An execution blueprint may use either name: its files are prefixed with the step and the role.
   const exec = load();
   exec.flow[0].output = 'handoff.md';
   exec.flow[1].output = 'interview.md';

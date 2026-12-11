@@ -48,7 +48,7 @@ import { issueAt, reasonOf } from './messages.mjs';
 // folders, harness hook scripts, install records and settings.json. Why: backup.json can be changed by hand, and a path
 // it lists must never make a restore write or delete any other file (no other folder, no `..`, no drafts or backups).
 const RESTORABLE_PATH = new RegExp(
-  '^\\.claude/(?:agents/[a-z0-9-]+\\.md|skills/[a-z0-9-]+/SKILL\\.md|hooks/harness-kit/[a-z0-9-]+\\.mjs'
+  '^\\.claude/(?:agents/[a-z0-9-]+\\.md|skills/[a-z0-9-]+/SKILL\\.md|skills/[a-z0-9-]+-sdd/sdd\\.mjs|hooks/harness-kit/[a-z0-9-]+\\.mjs'
   + '|harness-kit/(?:[a-z0-9-]+|_project)\\.json|settings\\.json)$',
 );
 const SKILL_PATH = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/;
@@ -91,7 +91,10 @@ function kindOf(rel) {
   if (rel.startsWith(`${PATHS.kit}/`)) return { kind: 'record', owner: 'harness' };
   if (rel.startsWith(`${PATHS.hookScripts}/`)) return { kind: 'hook-script', owner: 'project' };
   if (rel.startsWith(`${PATHS.agents}/`)) return { kind: 'agent', owner: 'harness' };
+  // The helper script of an execution harness, next to its method skill.
+  if (rel.endsWith('-sdd/sdd.mjs')) return { kind: 'tool', owner: 'harness' };
   const name = SKILL_PATH.exec(rel)?.[1] ?? '';
+  if (name.endsWith('-sdd')) return { kind: 'method', owner: 'harness' };
   if (name.endsWith('-playbook')) return { kind: 'playbook', owner: 'harness' };
   if (name.endsWith('-conventions')) return { kind: 'conventions', owner: 'harness' };
   return { kind: 'entry', owner: 'harness' };

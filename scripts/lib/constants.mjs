@@ -1,7 +1,13 @@
 // @ts-check
 // Fixed constants for harness-kit. Design-level values are gathered here so validation and the renderer share the same standard.
 
+// Format version of the install records (`.claude/harness-kit/<name>.json`, `_project.json`).
 export const SCHEMA_VERSION = 1;
+
+// Format version of a blueprint. Version 2 (harness-kit 0.2.0) added the flow stages, `tdd`, `fixRounds`, role models and
+// areas, and the `.work/` folders. A version 1 blueprint (an install from before 0.2.0) is rejected with a message that
+// says how to reshape it, because its flow has no stages for the generated procedure to follow.
+export const BLUEPRINT_SCHEMA_VERSION = 2;
 
 // Harness/role name rule: lowercase letters, digits, and hyphens, 2-40 characters (matches the skill and agent name constraints)
 export const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -12,11 +18,50 @@ export const NAME_MAX_LENGTH = 40;
 // out instead of being handed to the agents as a rule.
 export const CONVENTIONS_CONFIDENCES = ['high', 'medium'];
 
-// Files of a planning harness's topic folder (`<outputsDir>/<topic>/`) that harness-kit fixes by name. The entry skill
-// writes the interview; the last flow step writes the handoff the execution team reads. No other step may write them,
-// so the two files always mean what their names say.
-export const INTERVIEW_FILE = 'interview.md';
+// Files of a task or topic folder that harness-kit fixes by name. The leader (the main conversation running the entry
+// skill) writes `00_input.md`: the status, the user's words verbatim, the answers and decisions. The record step of a
+// planning harness writes the handoff the execution team reads, unprefixed, because the execution side looks for it by
+// name. The leader of a planning harness keeps one index line per decided topic in `decisions.md` (in the output folder).
+export const INPUT_FILE = '00_input.md';
 export const HANDOFF_FILE = 'handoff.md';
+export const DECISIONS_FILE = 'decisions.md';
+
+// The stages of a flow step (`flow[].stage`), in the order a flow must follow. Execution: research steps (optional,
+// one-shot), one spec, at most one contract, one tests step exactly when the harness works test-first (`tdd`), one or
+// more build steps, one verify step last. Planning: research steps (optional), one options step, at most one review, one
+// record step last.
+export const EXECUTION_STAGES = ['research', 'spec', 'contract', 'tests', 'build', 'verify'];
+export const PLANNING_STAGES = ['research', 'options', 'review', 'record'];
+
+// Fix rounds after a failed verification (execution) or revision rounds after the review (planning) when the blueprint
+// sets none. At the limit the run stops and reports to the user.
+export const DEFAULT_FIX_ROUNDS = 2;
+
+// Default output folders. Process notes go under `.work/`, which harness-kit keeps out of commits with its own
+// `.gitignore` (the root `.gitignore` is never touched); the results are the project files themselves.
+export const WORK_ROOT = '.work';
+export const DEFAULT_WORK_DIR = '.work/sdd';
+export const DEFAULT_PLAN_DIR = '.work/plan';
+export const WORK_GITIGNORE = '.work/.gitignore';
+export const WORK_GITIGNORE_CONTENT = '*\n';
+
+// Model values an agent may get (`roles[].model`): the aliases Claude Code documents, `inherit`, or a full model id.
+export const MODEL_ALIASES = ['opus', 'sonnet', 'haiku', 'inherit'];
+export const MODEL_ID_PATTERN = /^claude-[a-z0-9][a-z0-9.-]*$/;
+
+// A role's area (`roles[].area`): a kebab-case word that also appears in the AC table's area column.
+export const AREA_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+// A flow output name: a plain lowercase markdown file name. The task-folder file is derived from it (`NN_<role>_<name>`).
+export const FLOW_OUTPUT_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+
+// A test or verify command of `tdd`: one line of plain words. No quotes, separators, redirections, substitutions or
+// globs, because the helper script splits it on spaces and runs it without a shell, and the entry skill prints it.
+export const TDD_COMMAND_PATTERN = /^[A-Za-z0-9_@%+=:,./-]+(?: [A-Za-z0-9_@%+=:,./-]+)*$/;
+export const TDD_COMMAND_MAX = 200;
+
+// The helper script installed next to the method skill of an execution harness (plugin source: tools/sdd.mjs).
+export const SDD_TOOL_FILE = 'sdd.mjs';
 
 // Maximum skill description length (Claude Code truncates `description` and `when_to_use` together at this length) and
 // recommended body line limit (exceeding either is a warning)
@@ -54,9 +99,10 @@ export const SKILL_FRONTMATTER_KEYS = [
   'metadata', 'license', 'compatibility',
 ];
 
-// Suffixes of the skill folders harness-kit generates for the agents only (role playbooks and code conventions).
+// Suffixes of the skill folders harness-kit generates for the agents only (role playbooks, code conventions and the
+// spec-driven method of an execution harness).
 // Such a skill must carry `user-invocable: false`, otherwise it shows up as a slash command the user was never meant to run.
-export const HIDDEN_SKILL_SUFFIXES = ['-playbook', '-conventions'];
+export const HIDDEN_SKILL_SUFFIXES = ['-playbook', '-conventions', '-sdd'];
 
 // Known tool names. A name not in the list only produces a warning, and tools with the `mcp__` prefix are allowed.
 export const KNOWN_TOOLS = [

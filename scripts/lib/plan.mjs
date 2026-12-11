@@ -275,6 +275,13 @@ export function computePlan(projectDir, bpInput, deps) {
   /** @type {PlanEntry[]} */
   const entries = [];
   for (const f of rendered) {
+    if (f.kind === 'workignore') {
+      // `.work/.gitignore` keeps the process notes out of commits. The user deletes it to commit them, or keeps a
+      // .gitignore of their own there: either way it is never written again (not planned, and its record stays).
+      const disk = readDisk(f.path);
+      const recorded = recs.project?.files.some((r) => r.path === f.path) ?? false;
+      if ((disk === null && recorded) || (disk !== null && normalizeEol(disk) !== normalizeEol(f.content))) continue;
+    }
     const source = /** @type {number} */ (sourceOf.get(f.path));
     const prev = prevOf(bps[source]);
     if (prev !== undefined && f.owner === 'harness') {

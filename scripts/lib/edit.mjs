@@ -35,7 +35,7 @@ const ENV_GUARD_SCRIPT = hookScriptPath('env-guard');
 // The only paths an edit deletes as harness files: an agent file or the SKILL.md of a skill folder, named the way
 // harness-kit names them. Why: a record is user-editable JSON, so a path it lists is never deleted on its word alone
 // (no other folder, no `..`, no file harness-kit does not write).
-const HARNESS_FILE_PATH = /^\.claude\/(?:agents\/[a-z0-9-]+\.md|skills\/[a-z0-9-]+\/SKILL\.md)$/;
+const HARNESS_FILE_PATH = /^\.claude\/(?:agents\/[a-z0-9-]+\.md|skills\/[a-z0-9-]+\/SKILL\.md|skills\/[a-z0-9-]+-sdd\/sdd\.mjs)$/;
 // The only paths an edit deletes as shared hook scripts (env-guard is excluded separately: it belongs to the protection).
 const HOOK_SCRIPT_PATH = /^\.claude\/hooks\/harness-kit\/[a-z0-9-]+\.mjs$/;
 

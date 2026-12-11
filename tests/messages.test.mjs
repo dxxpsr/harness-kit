@@ -13,6 +13,7 @@ import {
   EN, KO_CATALOG_URL, LANGS, hasMessage, kindText, placeholdersOf, readCatalog, reasonOf, recipeText, t,
 } from '../scripts/lib/messages.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
+import { EXECUTION_STAGES, PLANNING_STAGES } from '../scripts/lib/constants.mjs';
 import { loadRecipesWithFakes, makeTempProject, removeTempProject } from './helpers.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -151,7 +152,7 @@ test('kindText and reasonOf: known kinds are translated, others shown as they ar
 });
 
 // Families of keys the code builds from a value (`kind.${kind}`, `protection.level.${level}`, ...).
-const DYNAMIC_FAMILIES = ['kind.', 'changes.field.', 'protection.level.', 'recipe.'];
+const DYNAMIC_FAMILIES = ['kind.', 'changes.field.', 'protection.level.', 'recipe.', 'stage.'];
 
 /** @returns {string} the source of every script module except the catalog itself */
 function scriptSources() {
@@ -172,9 +173,11 @@ test('every key the code names exists, and every key is used by the code', () =>
   const unused = Object.keys(EN).filter((k) => !DYNAMIC_FAMILIES.some((p) => k.startsWith(p)) && !named.has(k));
   assert.deepEqual(unused, [], 'catalog keys no code uses');
   // The families the code builds: each member is one the code can produce.
-  for (const field of ['title', 'description', 'responsibility', 'tools', 'body', 'playbook', 'argumentHint', 'input', 'output']) {
+  for (const field of ['title', 'description', 'responsibility', 'tools', 'body', 'playbook', 'model', 'area', 'argumentHint', 'stage', 'input', 'output']) {
     assert.ok(hasMessage(`changes.field.${field}`), field);
   }
-  assert.equal(Object.keys(EN).filter((k) => k.startsWith('changes.field.')).length, 9);
+  assert.equal(Object.keys(EN).filter((k) => k.startsWith('changes.field.')).length, 12);
   assert.deepEqual(Object.keys(EN).filter((k) => k.startsWith('protection.level.')).sort(), ['protection.level.deny-only', 'protection.level.full', 'protection.level.off']);
+  // The preview names every flow stage of both kinds, and only those.
+  assert.deepEqual(Object.keys(EN).filter((k) => k.startsWith('stage.')).sort(), [...new Set([...EXECUTION_STAGES, ...PLANNING_STAGES])].map((st) => `stage.${st}`).sort());
 });

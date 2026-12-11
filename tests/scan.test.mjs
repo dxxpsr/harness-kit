@@ -135,7 +135,7 @@ test('secret files never appear in any list, and their contents are never read',
 });
 
 test('skipped folders are neither listed nor entered, at any depth', () => {
-  const skipped = ['node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.venv', 'venv', '__pycache__', 'vendor', 'target', '.claude',
+  const skipped = ['node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.venv', 'venv', '__pycache__', 'vendor', 'target', '.claude', '.work',
     '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.turbo', '.cache', '.gradle', '.nuxt', '.svelte-kit', '.parcel-cache'];
   /** @type {Record<string, string>} */
   const files = { 'src/a.js': '', 'packages/p/src/c.js': '' };

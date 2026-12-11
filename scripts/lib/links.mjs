@@ -177,10 +177,12 @@ export function checkPlanBlueprints(bps) {
     err('PAIR_INVALID', 'issue.PAIR_INVALID.baseline', { a: a.name, b: b.name });
   }
 
-  // Each harness writes its own topic folders, so neither output folder may be the other or lie inside it.
+  // Each harness of a pair writes its own topic folders, so neither output folder may be the other or lie inside it.
+  // Checked only for one planning and one execution blueprint: execution harnesses share `.work/sdd/` by design (each
+  // task has its own folder), and two blueprints of one kind are already refused above.
   const dirA = outputDirOf(a);
   const dirB = outputDirOf(b);
-  if (foldersOverlap(dirA, dirB)) {
+  if (a.kind !== b.kind && foldersOverlap(dirA, dirB)) {
     const field = (/** @type {Blueprint} */ bp) => (bp.kind === 'planning' ? 'outputsDir' : 'workDir');
     err('PAIR_INVALID', 'issue.PAIR_INVALID.folders', { dirA, fieldA: field(a), a: a.name, dirB, fieldB: field(b), b: b.name });
   }

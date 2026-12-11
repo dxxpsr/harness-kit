@@ -102,12 +102,14 @@ test('a Korean install preview: the header, sections, hooks and protection in Ko
   const plan = computePlan(dir, bp, deps(false));
   const { en, koLines } = previews(bp, plan);
   assert.equal(koLines[0], ko('preview.header.single', {
-    name: 'feature', kind: ko('kind.execution'), roles: 4, files: 10, hooks: 1, protection: ko('preview.protectionLabel.on'),
+    name: 'feature', kind: ko('kind.execution'), roles: 4, files: 13, hooks: 1, protection: ko('preview.protectionLabel.on'),
   }));
   for (const line of [
-    ko('preview.section.roles'), ko('preview.section.workflow'), ko('preview.section.hooks'), ko('preview.section.protection'), ko('preview.section.files'),
-    // The role line is the blueprint's own text (in the user's language already).
-    '- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write',
+    ko('preview.section.roles'), ko('preview.section.workflow'), ko('preview.section.method'), ko('preview.section.hooks'), ko('preview.section.protection'), ko('preview.section.files'),
+    // The role line is the blueprint's own text (in the user's language already); the model word follows the language.
+    `- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write · ${ko('preview.role.model', { model: 'inherit' })}`,
+    `- ${ko('preview.method.approval')}`,
+    `- ${ko('preview.method.tool', { path: '.claude/skills/feature-sdd/sdd.mjs' })}`,
     `1. ${ko('recipe.output-check.title')} · Stop · ${ko('scope.role', { role: 'reviewer' })}`,
     `   ${ko('preview.hook.whatItDoes', { summary: ko('recipe.output-check.summary') })}`,
     `   ${ko('preview.hook.typePrompt')}`,
@@ -116,11 +118,19 @@ test('a Korean install preview: the header, sections, hooks and protection in Ko
     // The command is printed exactly as it runs.
     `   ${ko('preview.hook.command', { command: 'node ${CLAUDE_PROJECT_DIR}/.claude/hooks/harness-kit/env-guard.mjs --allow .env.example' })}`,
   ]) assert.ok(koLines.includes(line), `${line}\nnot in the Korean preview`);
-  // The workflow line: the steps (role ids and output paths) as they are, the words around them in Korean.
-  const steps = ['planner (work/feature/<topic>/plan.md)', 'implementer (work/feature/<topic>/changes.md)', 'tester (work/feature/<topic>/test-report.md)', 'reviewer (work/feature/<topic>/review.md)'];
-  assert.ok(koLines.includes(ko('preview.workflow.line', { name: 'feature', steps: steps.join(' → ') })));
-  // The English preview is unchanged (the pinned hashes in edit.test.mjs check it byte for byte).
-  assert.ok(en.startsWith('Harness plan: feature  (execution harness · 4 roles · 10 files · 1 hooks · project protection on)'));
+  // The workflow line: the role ids and paths as they are, the stages and the gates in Korean.
+  const dir0 = '.work/sdd/<task>';
+  const steps = [
+    ko('preview.workflow.taskCheck', { path: `${dir0}/00_input.md` }),
+    ko('preview.workflow.step', { role: 'planner', stage: ko('stage.spec'), path: `${dir0}/01_planner_plan.md` }),
+    ko('preview.workflow.approval'), ko('preview.workflow.freeze'),
+    ko('preview.workflow.step', { role: 'implementer', stage: ko('stage.build'), path: `${dir0}/02_implementer_changes.md` }),
+    ko('preview.workflow.step', { role: 'tester', stage: ko('stage.build'), path: `${dir0}/03_tester_test-report.md` }),
+    ko('preview.workflow.stepFixRounds', { role: 'reviewer', stage: ko('stage.verify'), path: `${dir0}/04_reviewer_review.md`, rounds: 2 }),
+    ko('preview.workflow.report'),
+  ];
+  assert.ok(koLines.includes(['/feature', ...steps].join(' → ')), koLines.join('\n'));
+  assert.ok(en.startsWith('Harness plan: feature  (execution harness · 4 roles · 13 files · 1 hooks · project protection on)'));
   removeTempProject(dir);
 });
 
@@ -130,17 +140,17 @@ test('a Korean pair preview: the pair header, each harness header, the interview
   const plan = computePlan(dir, pair, deps(false));
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const { koLines } = previews(pair, plan);
-  assert.equal(koLines[0], ko('preview.header.pair', { names: 'blog-plan + blog', harnesses: 2, files: 15, hooks: 6, protection: ko('preview.protectionLabel.on') }));
+  assert.equal(koLines[0], ko('preview.header.pair', { names: 'blog-plan + blog', harnesses: 2, files: 18, hooks: 6, protection: ko('preview.protectionLabel.on') }));
   for (const line of [
     ko('preview.harness', { name: 'blog-plan', kind: ko('kind.planning'), roles: 4, hooks: 4 }),
     ko('preview.harness', { name: 'blog', kind: ko('kind.execution'), roles: 2, hooks: 2 }),
     ko('preview.section.interview', { name: 'blog-plan' }),
     ko('preview.section.links'),
-    ko('preview.links.feeds', { peer: 'blog', file: 'handoff.md', dir: 'docs/blog-plan' }),
-    ko('preview.links.buildsFrom', { peer: 'blog-plan', path: 'docs/blog-plan/<topic>/handoff.md' }),
+    ko('preview.links.feeds', { peer: 'blog', file: 'handoff.md', dir: '.work/plan/<NN>-<topic>' }),
+    ko('preview.links.buildsFrom', { peer: 'blog-plan', path: '.work/plan/<NN>-<topic>/handoff.md' }),
   ]) assert.ok(koLines.includes(line), `${line}\nnot in the Korean preview`);
-  assert.ok(koLines.some((l) => l.startsWith(`/blog-plan → ${ko('preview.workflow.interview', { path: 'docs/blog-plan/<topic>/interview.md' })} → analyst (`)));
-  assert.ok(koLines.some((l) => l.startsWith(`/blog → ${ko('preview.workflow.handoff', { path: 'docs/blog-plan/<topic>/handoff.md' })} → writer (`)));
+  assert.ok(koLines.some((l) => l.startsWith(`/blog-plan → ${ko('preview.workflow.statusCheck')} → ${ko('preview.workflow.interview', { path: '.work/plan/<NN>-<topic>/00_input.md' })} → analyst (`)));
+  assert.ok(koLines.some((l) => l.startsWith(`/blog → ${ko('preview.workflow.taskCheck', { path: '.work/sdd/<task>/00_input.md' })} → ${ko('preview.workflow.handoff', { path: '.work/plan/<NN>-<topic>/handoff.md' })} → writer (`)));
   removeTempProject(dir);
 });
 
@@ -154,14 +164,14 @@ test('a Korean edit preview: the change lines, the file kept as the user edited 
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const { koLines } = previews(next, plan);
   assert.equal(koLines[0], ko('preview.header.singleEdit', {
-    name: 'feature', kind: ko('kind.execution'), roles: 4, files: 13, hooks: 2, protection: ko('preview.protectionLabel.on'),
+    name: 'feature', kind: ko('kind.execution'), roles: 4, files: 16, hooks: 2, protection: ko('preview.protectionLabel.on'),
   }));
   const start = koLines.indexOf(ko('preview.section.changes', { name: 'feature' }));
   assert.ok(start > 0);
   assert.deepEqual(koLines.slice(start + 1, koLines.indexOf('', start)), [
     `- ${ko('changes.role', { id: 'tester' })}`,
     `+ ${ko('changes.roleAdded', { id: 'documenter', agent: 'feature-documenter', responsibility: 'Writing the documentation (documenter.md)' })}`,
-    `~ ${ko('changes.workflow', { before: 'planner → implementer → tester → reviewer', after: 'planner → implementer → reviewer → documenter' })}`,
+    `~ ${ko('changes.workflow', { before: 'planner → implementer → tester → reviewer', after: 'planner → implementer → documenter → reviewer' })}`,
     `+ ${ko('changes.hook', { hook: ko('changes.hookLabel', { title: ko('recipe.bash-confirm.title'), scope: ko('scope.entry') }) })}`,
   ]);
   for (const line of [
@@ -237,10 +247,10 @@ test('a Korean removal preview: the multi-harness header, the removed harness an
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const { koLines } = previews([], plan);
   assert.equal(koLines[0], ko('preview.header.multi', {
-    parts: ko('preview.header.partRemove', { names: 'other' }), harnesses: 1, files: 9, protection: ko('preview.protectionLabel.kept'),
+    parts: ko('preview.header.partRemove', { names: 'other' }), harnesses: 1, files: 11, protection: ko('preview.protectionLabel.kept'),
   }));
   for (const line of [
-    ko('preview.removed', { name: 'other', kind: ko('kind.execution'), files: 9 }),
+    ko('preview.removed', { name: 'other', kind: ko('kind.execution'), files: 11 }),
     ` ${ko('preview.protection.keptByRemoval')}`,
     `   ${ko('reason.removedFile', { name: 'other' })}`,
     `   ${ko('reason.removedRecord', { name: 'other' })}`,
@@ -352,9 +362,9 @@ test('describeChanges in Korean names the fields in Korean and keeps ids, names 
   assert.deepEqual(describeChanges(bp, next, recipes, 'ko'), [
     `~ ${ko('changes.roleChanged', { id: 'planner', fields: `${ko('changes.field.title')}, ${ko('changes.field.tools')}` })}`,
     `~ ${ko('changes.entry', { fields: ko('changes.field.argumentHint') })}`,
-    `~ ${ko('changes.outputFolder', { before: 'work/feature', after: 'work/features' })}`,
+    `~ ${ko('changes.outputFolder', { before: '.work/sdd', after: 'work/features' })}`,
   ]);
-  assert.deepEqual(describeChanges(bp, next, recipes), ['~ role planner: title, tools', '~ entry: argument hint', '~ output folder: work/feature ⇒ work/features']);
+  assert.deepEqual(describeChanges(bp, next, recipes), ['~ role planner: title, tools', '~ entry: argument hint', '~ output folder: .work/sdd ⇒ work/features']);
   assert.deepEqual(describeChanges(bp, bp, recipes, 'ko'), [ko('changes.none')]);
 });
 
@@ -431,7 +441,7 @@ test('every command takes --lang; JSON and printed files are the same in both la
     assert.equal(koPlan.code, 0);
     assert.equal(digestOf(koPlan.out), digestOf(enPlan.out), 'one approval code in both languages');
     assert.equal(koPlan.out.split('\n')[0], ko('preview.header.single', {
-      name: 'feature', kind: ko('kind.execution'), roles: 4, files: 10, hooks: 1, protection: ko('preview.protectionLabel.on'),
+      name: 'feature', kind: ko('kind.execution'), roles: 4, files: 13, hooks: 1, protection: ko('preview.protectionLabel.on'),
     }));
     assert.deepEqual(await run(['plan', bpPath, '--json', '--lang', 'ko'], dir), await run(['plan', bpPath, '--json'], dir));
     // A wrong code is refused with the code first, then the Korean sentence.

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "feature",
   "kind": "execution",
   "language": "en",
@@ -7,7 +7,7 @@
     "request": "I want a team that takes a feature request from planning through implementation, tests and code review, instead of doing every step myself",
     "summary": "A feature development harness that takes a feature request and performs planning, implementation, testing, and review in order"
   },
-  "workDir": "work/feature",
+  "workDir": ".work/sdd",
   "roles": [
     {
       "id": "planner",
@@ -59,10 +59,10 @@
     }
   ],
   "flow": [
-    { "step": 1, "role": "planner", "input": "the feature request the user gave", "output": "plan.md" },
-    { "step": 2, "role": "implementer", "input": "plan.md", "output": "changes.md" },
-    { "step": 3, "role": "tester", "input": "plan.md and changes.md", "output": "test-report.md" },
-    { "step": 4, "role": "reviewer", "input": "plan.md, changes.md, and test-report.md", "output": "review.md" }
+    { "step": 1, "role": "planner", "stage": "spec", "input": "the feature request the user gave", "output": "plan.md" },
+    { "step": 2, "role": "implementer", "stage": "build", "input": "plan.md", "output": "changes.md" },
+    { "step": 3, "role": "tester", "stage": "build", "input": "plan.md and changes.md", "output": "test-report.md" },
+    { "step": 4, "role": "reviewer", "stage": "verify", "input": "plan.md, changes.md, and test-report.md", "output": "review.md" }
   ],
   "entry": {
     "description": "Starts feature development. Given a feature request, it proceeds through planning, implementation, testing, and review in order.",

@@ -419,7 +419,7 @@ test('plan --edit prints the edit preview; with --json it leaves out the edit co
   writeEditDraft(draft);
   const p = await run(['plan', '--edit', draft], dir);
   assert.equal(p.code, 0, p.err);
-  assert.ok(p.out.startsWith('Harness plan: feature  (edit · execution harness · 4 roles · 10 files · 1 hooks · project protection on)\n\n[Changes · feature]\n~ role planner: body\n'), p.out);
+  assert.ok(p.out.startsWith('Harness plan: feature  (edit · execution harness · 4 roles · 13 files · 1 hooks · project protection on)\n\n[Changes · feature]\n~ role planner: body\n'), p.out);
   const j = await run(['plan', '--edit', draft, '--json'], dir);
   assert.equal(j.code, 0, j.err);
   const parsed = JSON.parse(j.out);
@@ -452,7 +452,7 @@ test('show prints the harness as JSON; an unknown name exits 1 with HARNESS_NOT_
   const s = await run(['show', 'feature'], dir);
   assert.equal(s.code, 0, s.err);
   const report = JSON.parse(s.out);
-  assert.deepEqual([report.name, report.kind, report.createdAt, report.files.length], ['feature', 'execution', NOW, 9]);
+  assert.deepEqual([report.name, report.kind, report.createdAt, report.files.length], ['feature', 'execution', NOW, 11]);
   assert.ok(report.files.every((/** @type {{ state: string }} */ f) => f.state === 'unchanged'));
   const missing = await run(['show', 'nope', '--project', dir], process.cwd());
   assert.equal(missing.code, 1);
@@ -612,7 +612,7 @@ test('plan --remove and apply --remove take a harness out: Updated., Deleted, th
   // --remove implies --edit.
   const p = await run(['plan', '--remove', 'feature'], dir);
   assert.equal(p.code, 0, p.err);
-  assert.ok(p.out.startsWith('Harness plan: remove feature  (1 harnesses · 9 files · project protection already installed, kept)\n\n== removed: feature  (execution harness · its 9 files move to the backup)\n'), p.out);
+  assert.ok(p.out.startsWith('Harness plan: remove feature  (1 harnesses · 11 files · project protection already installed, kept)\n\n== removed: feature  (execution harness · its 11 files move to the backup)\n'), p.out);
   const j = await run(['plan', '--remove', 'feature', '--json'], dir);
   assert.equal(JSON.parse(j.out).digest, digestOf(p.out));
   assert.equal(JSON.parse(j.out).edit, true);

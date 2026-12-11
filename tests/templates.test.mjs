@@ -17,6 +17,7 @@ import { makeTempProject, removeTempProject } from './helpers.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const recipes = loadRecipes(join(ROOT, 'recipes'));
 const CODE_REVIEW = 'templates/code-review.json';
+const FEATURE_DEVELOPMENT = 'templates/feature-development.json';
 const DOMAIN_PLANNING = 'templates/domain-planning.json';
 const CONTENT_PRODUCTION = 'templates/content-production.json';
 const RESEARCH = 'templates/research.json';
@@ -26,7 +27,8 @@ const TEMPLATE_FILES = readdirSync(join(ROOT, 'templates')).filter((f) => f.ends
 // sees in every preview built from the template, so each one must be deliberate (the code-review analyst runs git).
 /** @type {Record<string, string[]>} */
 const EXPECTED_ISSUES = {
-  [CODE_REVIEW]: ['warning AGENT_TOOL_BASH .claude/agents/change-review-analyst.md'],
+  [CODE_REVIEW]: ['analyst', 'qa', 'fixer'].map((id) => `warning AGENT_TOOL_BASH .claude/agents/change-review-${id}.md`),
+  [FEATURE_DEVELOPMENT]: ['qa', 'implementer'].map((id) => `warning AGENT_TOOL_BASH .claude/agents/feature-${id}.md`),
 };
 // A minimal code project: a package manifest and one source file.
 const CODE_PROJECT = { 'package.json': `${JSON.stringify({ name: 'shop' })}\n`, 'src/index.js': 'export const app = {};\n' };
@@ -136,44 +138,7 @@ test('templates.md lists every template file, and only those', () => {
   for (const m of listed) assert.equal(`${m[1]}.json`, m[2]);
 });
 
-test('the code-review template is a valid English execution blueprint for change-review', () => {
-  const bp = loadTemplate(CODE_REVIEW);
-  assert.equal(bp.schemaVersion, 1);
-  assert.equal(bp.kind, 'execution');
-  assert.equal(bp.language, 'en');
-  // Not "review": the harness must not shadow Claude Code's own review commands.
-  assert.equal(bp.name, 'change-review');
-  assert.equal(bp.workDir, 'work/change-review');
-  assert.equal(bp.entry.argumentHint, '[branch, commit range, PR or files to review]');
-  assert.match(bp.entry.body, /^Topic: \$ARGUMENTS$/m);
-  assert.deepEqual(bp.projectBaseline, { envProtection: true, envExceptions: ['.env.example'] });
-  assert.equal(bp.conventions, undefined, 'conventions come from analyzing a real project, never from the template');
-  assert.deepEqual(validateBlueprint(bp, { recipes }), []);
-  // The template texts never name the harness, so renaming it (templates.md, step 5) changes nothing else.
-  const texts = [bp.goal.summary, bp.entry.description, bp.entry.body, ...bp.flow.map((s) => s.input),
-    ...bp.roles.flatMap((r) => [r.description, r.body, r.playbook.description, r.playbook.body])];
-  for (const t of texts) assert.doesNotMatch(t, /change-review/);
-});
-
-test('the code-review roles have the tools and outputs templates.md describes', () => {
-  const bp = loadTemplate(CODE_REVIEW);
-  const shape = bp.roles.map((r) => ({ id: r.id, tools: r.tools }));
-  assert.deepEqual(shape, [
-    { id: 'analyst', tools: ['Read', 'Grep', 'Glob', 'Write', 'Bash'] },
-    { id: 'reviewer', tools: ['Read', 'Grep', 'Glob', 'Write'] },
-    { id: 'fixer', tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'] },
-  ]);
-  assert.deepEqual(bp.flow.map((s) => [s.step, s.role, s.output]), [[1, 'analyst', 'scope.md'], [2, 'reviewer', 'review.md'], [3, 'fixer', 'fixes.md']]);
-});
-
-test('the code-review hooks: bash-confirm on the analyst, output-check on the reviewer with its checklist verbatim', () => {
-  const bp = loadTemplate(CODE_REVIEW);
-  assert.deepEqual(bp.hooks.map((h) => [h.recipe, h.scope]), [['bash-confirm', 'role:analyst'], ['output-check', 'role:reviewer']]);
-  assert.deepEqual(bp.hooks[0].params, {});
-  const reviewer = bp.roles.find((r) => r.id === 'reviewer');
-  assert.ok(reviewer);
-  assert.deepEqual(bp.hooks[1].params.checklist, checklistOf(reviewer.playbook.body));
-});
+// --- Every template ---
 
 test('every template playbook ends with a completion report that repeats its checklist word for word, in order', () => {
   for (const file of TEMPLATE_FILES) {
@@ -188,49 +153,26 @@ test('every template playbook ends with a completion report that repeats its che
   }
 });
 
-test('the code-review template plans cleanly in an empty project (installable as written)', () => {
-  const plan = planIn(loadTemplate(CODE_REVIEW), {});
-  // The only issue is the expected Bash notice: the analyst reads the changes with git.
-  assert.deepEqual(plan.issues.map((i) => `${i.level} ${i.code} ${i.path}`), ['warning AGENT_TOOL_BASH .claude/agents/change-review-analyst.md']);
-  assert.equal(plan.ok, true);
-  assert.ok(plan.entries.every((e) => e.status === 'new'));
-});
-
-test('the code-review template adapted as templates.md describes plans cleanly in a Node project', () => {
-  // A project with Prettier, ESLint, a lockfile and a migrations folder, and the code the conventions cite.
-  const files = {
-    'package.json': `${JSON.stringify({ name: 'shop', devDependencies: { prettier: '^3.0.0', eslint: '^9.0.0' } })}\n`,
-    'package-lock.json': '{}\n',
-    'migrations/001-init.sql': 'create table orders (id int);\n',
-    'src/server.js': "export const routes = {};\n",
-  };
-  const bp = loadTemplate(CODE_REVIEW);
-  bp.hooks.push(
-    { recipe: 'auto-format', scope: 'role:fixer', params: { formatter: ['prettier'] } },
-    { recipe: 'lint-feedback', scope: 'role:fixer', params: { linter: ['eslint'] } },
-    { recipe: 'protect-paths', scope: 'role:fixer', params: { paths: ['package-lock.json', 'migrations/'] } },
-  );
-  bp.conventions = {
-    analyzedAt: '2026-12-09', commit: null, roles: ['reviewer', 'fixer'],
-    sections: [{ title: 'Architecture', rules: [{ text: 'Routes are exported from src/server.js', evidence: ['src/server.js:1'], confidence: 'medium' }] }],
-  };
-  const plan = planIn(bp, files);
-  assert.deepEqual(plan.issues.map((i) => `${i.level} ${i.code}`), ['warning AGENT_TOOL_BASH']);
-  assert.equal(plan.ok, true);
-  const fixer = plan.entries.find((e) => e.path === '.claude/agents/change-review-fixer.md');
-  assert.ok(fixer);
-  for (const text of ['auto-format.mjs', 'lint-feedback.mjs', 'protect-paths.mjs', 'change-review-conventions']) {
-    assert.ok(fixer.content.includes(text), `the fixer agent must include ${text}`);
+test('a role with two steps labels its checklist items by step and says so in its completion report', () => {
+  for (const file of TEMPLATE_FILES) {
+    const bp = loadTemplate(file);
+    for (const role of bp.roles) {
+      const steps = bp.flow.filter((s) => s.role === role.id);
+      const items = checklistOf(role.playbook.body);
+      if (steps.length < 2) {
+        assert.ok(items.every((i) => !/^[A-Z][a-z]+: /.test(i)), `${file} ${role.id}: one step, no labels`);
+        continue;
+      }
+      // Each item starts with the label of one of its steps, so output-check judges only the step the agent reports.
+      assert.ok(items.every((i) => /^[A-Z][a-z]+: /.test(i)), `${file} ${role.id}`);
+      assert.equal(new Set(items.map((i) => i.split(':')[0])).size, steps.length, `${file} ${role.id}: one label per step`);
+      assert.match(role.playbook.body, /Step: <the step you did>\nChecklist \(write "not this step" for the items of the other step\):/, `${file} ${role.id}`);
+    }
   }
-  // The same formatter is rejected in a project that does not have it, as hook-selection.md says.
-  const bare = planIn(bp, { 'src/server.js': 'export const routes = {};\n' });
-  assert.ok(bare.issues.some((i) => i.code === 'HOOK_PARAM_NOT_DETECTED'));
 });
-
-// --- Every template ---
 
 test('every template plans cleanly as written, in an empty project and in a code project', () => {
-  assert.ok(TEMPLATE_FILES.includes(DOMAIN_PLANNING) && TEMPLATE_FILES.includes(CONTENT_PRODUCTION) && TEMPLATE_FILES.includes(RESEARCH));
+  assert.equal(TEMPLATE_FILES.length, 5);
   for (const file of TEMPLATE_FILES) {
     for (const [label, files] of /** @type {Array<[string, Record<string, string>]>} */ ([['empty', {}], ['code', CODE_PROJECT]])) {
       const plan = planIn(loadTemplate(file), files);
@@ -248,16 +190,20 @@ test('every template is English only', () => {
   }
 });
 
-test('every template is a valid blueprint with protection on, no conventions or links, and texts that never name the harness', () => {
+test('every template is a valid schema 2 blueprint with protection on, no conventions or links, and texts that never name the harness', () => {
   for (const file of TEMPLATE_FILES) {
     const bp = loadTemplate(file);
-    assert.equal(bp.schemaVersion, 1, file);
+    assert.equal(bp.schemaVersion, 2, file);
     assert.deepEqual(validateBlueprint(bp, { recipes }), [], file);
     assert.deepEqual(bp.projectBaseline, { envProtection: true, envExceptions: ['.env.example'] }, file);
     assert.equal(bp.conventions, undefined, `${file}: conventions come from analyzing a real project, never from the template`);
     assert.equal(bp.links, undefined, `${file}: links are added only when a pair is built`);
-    // A rename (templates.md) changes only the name and the output folder, so no text may name the command, the generated
-    // agents and skills, or the folder. A hyphenated name is no ordinary word, so it must not appear at all.
+    assert.equal(outputDirOf(bp), bp.kind === 'planning' ? '.work/plan' : '.work/sdd', file);
+    assert.equal(bp.fixRounds, 2, file);
+    // Claude proposes a model for every role (judgment-heavy work opus, formulaic work sonnet).
+    for (const r of bp.roles) assert.ok(r.model === 'opus' || r.model === 'sonnet', `${file} ${r.id}`);
+    // A rename (templates.md) changes only the name, so no text may name the command, the generated agents and skills,
+    // or the folder. A hyphenated name is no ordinary word, so it must not appear at all.
     const forbidden = [`/${bp.name}`, `${bp.name}-`, outputDirOf(bp)];
     if (bp.name.includes('-')) forbidden.push(bp.name);
     for (const t of textsOf(bp)) {
@@ -283,11 +229,13 @@ test('every template agent and playbook body has the sections of writing-agents.
 
 test('every template entry body holds only what the generated sections cannot', () => {
   for (const file of TEMPLATE_FILES) {
-    const body = loadTemplate(file).entry.body;
-    assert.match(body, /^# .+\n\nTopic: \$ARGUMENTS\n\nIf the topic above is empty, /, file);
-    assert.deepEqual(headingsOf(body), ['Topic folder', 'Delegation rules', 'User checkpoint', 'Final report'], file);
-    // The step list, the interview, the handoff format and the link sections are added by the renderer.
-    assert.doesNotMatch(body, /generated by harness-kit|^## (Workflow|Interview|Handoff format|Plan handoff|After the handoff)/m, file);
+    const bp = loadTemplate(file);
+    assert.match(bp.entry.body, /^# .+\n\nTopic: \$ARGUMENTS\n\nIf the topic above is empty, use the .+ from this conversation; if there is none, ask the user /, file);
+    assert.deepEqual(headingsOf(bp.entry.body), bp.kind === 'planning' ? ['Topic', 'Decision', 'Final report'] : ['Task', 'Spec approval', 'Final report'], file);
+    // The team, the folders, the procedure, the failures and the link sections are added by the renderer.
+    assert.doesNotMatch(bp.entry.body, /generated by harness-kit|^## (Team|Task folder|Topic folder|Procedure|When something fails|Workflow|Interview|Handoff format|Plan handoff|After the handoff)/m, file);
+    // The orchestrator is also started from a plain request, so its description says when to use it.
+    assert.match(bp.entry.description, /Use it for /, file);
   }
 });
 
@@ -302,175 +250,148 @@ test("every template output-check checklist is its role's playbook checklist, wo
   }
 });
 
-test('the domain-planning, content-production and research templates put an output-check on every role', () => {
-  for (const file of [DOMAIN_PLANNING, CONTENT_PRODUCTION, RESEARCH]) {
+test('every role that runs commands in a template has bash-confirm', () => {
+  for (const file of TEMPLATE_FILES) {
     const bp = loadTemplate(file);
-    assert.deepEqual(bp.hooks.map((h) => [h.recipe, h.scope]), bp.roles.map((r) => ['output-check', `role:${r.id}`]), file);
+    const withBash = bp.roles.filter((r) => r.tools.includes('Bash')).map((r) => `role:${r.id}`);
+    assert.deepEqual(bp.hooks.filter((h) => h.recipe === 'bash-confirm').map((h) => h.scope).sort(), withBash.sort(), file);
   }
 });
 
-// --- domain-planning ---
+// --- The shape of each template (templates.md) ---
 
-test('the domain-planning template is a planning blueprint for domain-plan with its interview', () => {
+/** @param {Blueprint} bp @returns {Array<[number, string, string, string]>} */
+const flowShape = (bp) => bp.flow.map((s) => [s.step, s.role, s.stage, s.output]);
+
+test('feature-development: spec and contract, failing acceptance tests first, the build, then the verification', () => {
+  const bp = loadTemplate(FEATURE_DEVELOPMENT);
+  assert.deepEqual([bp.name, bp.kind, bp.tdd], ['feature', 'execution', { testCommand: 'npm test' }]);
+  assert.deepEqual(flowShape(bp), [
+    [1, 'spec-writer', 'spec', 'spec.md'], [2, 'spec-writer', 'contract', 'contract.md'], [3, 'qa', 'tests', 'tests.md'],
+    [4, 'implementer', 'build', 'notes.md'], [5, 'qa', 'verify', 'report.md'],
+  ]);
+  assert.deepEqual(bp.roles.map((r) => [r.id, r.model, r.tools.join(',')]), [
+    ['spec-writer', 'opus', 'Read,Grep,Glob,Write'], ['qa', 'opus', 'Read,Grep,Glob,Edit,Write,Bash'], ['implementer', 'sonnet', 'Read,Grep,Glob,Edit,Write,Bash'],
+  ]);
+  const implementer = /** @type {import('../scripts/lib/types.mjs').Role} */ (bp.roles.find((r) => r.id === 'implementer'));
+  assert.match(implementer.body, /Never change an acceptance test or a frozen file/);
+});
+
+test('code-review: the findings are the spec, the user chooses which to fix, regression tests come first', () => {
+  const bp = loadTemplate(CODE_REVIEW);
+  // Not "review": the harness must not shadow Claude Code's own review commands.
+  assert.deepEqual([bp.name, bp.kind, bp.tdd], ['change-review', 'execution', { testCommand: 'npm test' }]);
+  assert.deepEqual(flowShape(bp), [
+    [1, 'analyst', 'research', 'scope.md'], [2, 'reviewer', 'spec', 'review.md'], [3, 'qa', 'tests', 'tests.md'],
+    [4, 'fixer', 'build', 'fixes.md'], [5, 'qa', 'verify', 'report.md'],
+  ]);
+  assert.match(sectionOf(bp.entry.body, 'Spec approval'), /Ask which findings to fix; the default is every high and medium finding/);
+  assert.match(sectionOf(bp.entry.body, 'Spec approval'), /If the user chooses none, or there are no findings, the run ends with the review/);
+});
+
+test('code-review adapted as templates.md describes plans cleanly in a Node project', () => {
+  const files = {
+    'package.json': `${JSON.stringify({ name: 'shop', devDependencies: { prettier: '^3.0.0', eslint: '^9.0.0' } })}\n`,
+    'package-lock.json': '{}\n',
+    'migrations/001-init.sql': 'create table orders (id int);\n',
+    'src/server.js': "export const routes = {};\n",
+  };
+  const bp = loadTemplate(CODE_REVIEW);
+  bp.hooks.push(
+    { recipe: 'auto-format', scope: 'role:fixer', params: { formatter: ['prettier'] } },
+    { recipe: 'lint-feedback', scope: 'role:fixer', params: { linter: ['eslint'] } },
+    { recipe: 'protect-paths', scope: 'role:fixer', params: { paths: ['package-lock.json', 'migrations/'] } },
+  );
+  bp.conventions = {
+    analyzedAt: '2026-12-09', commit: null, roles: ['reviewer', 'fixer'],
+    sections: [{ title: 'Architecture', rules: [{ text: 'Routes are exported from src/server.js', evidence: ['src/server.js:1'], confidence: 'medium' }] }],
+  };
+  const plan = planIn(bp, files);
+  assert.deepEqual(plan.issues.map((i) => `${i.level} ${i.code}`), ['warning AGENT_TOOL_BASH', 'warning AGENT_TOOL_BASH', 'warning AGENT_TOOL_BASH']);
+  assert.equal(plan.ok, true);
+  const fixer = plan.entries.find((e) => e.path === '.claude/agents/change-review-fixer.md');
+  assert.ok(fixer);
+  for (const text of ['auto-format.mjs', 'lint-feedback.mjs', 'protect-paths.mjs', 'change-review-conventions', 'change-review-sdd']) {
+    assert.ok(fixer.content.includes(text), `the fixer agent must include ${text}`);
+  }
+  // The same formatter is rejected in a project that does not have it, as hook-selection.md says.
+  const bare = planIn(bp, { 'src/server.js': 'export const routes = {};\n' });
+  assert.ok(bare.issues.some((i) => i.code === 'HOOK_PARAM_NOT_DETECTED'));
+});
+
+test('code-review without tests to run: no tdd and no tests step still plans, and the QA verifies by review', () => {
+  const bp = withoutStep(loadTemplate(CODE_REVIEW), 'tests');
+  delete bp.tdd;
+  const plan = planIn(bp, {});
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
+});
+
+test('content-production: the planner writes the brief and checks the text; the writer and the editor build it', () => {
+  const bp = loadTemplate(CONTENT_PRODUCTION);
+  assert.deepEqual([bp.name, bp.kind, bp.tdd], ['content', 'execution', undefined]);
+  assert.deepEqual(flowShape(bp), [
+    [1, 'planner', 'spec', 'brief.md'], [2, 'writer', 'build', 'draft-notes.md'], [3, 'editor', 'build', 'edit-notes.md'], [4, 'planner', 'verify', 'check.md'],
+  ]);
+  assert.deepEqual(bp.hooks.map((h) => [h.recipe, h.scope]), bp.roles.map((r) => ['output-check', `role:${r.id}`]));
+});
+
+test('research: the lead frames and checks; the researcher, the analyst and the writer build the report', () => {
+  const bp = loadTemplate(RESEARCH);
+  assert.deepEqual([bp.name, bp.kind, bp.tdd], ['research', 'execution', undefined]);
+  assert.deepEqual(flowShape(bp), [
+    [1, 'lead', 'spec', 'brief.md'], [2, 'researcher', 'build', 'sources.md'], [3, 'analyst', 'build', 'findings.md'],
+    [4, 'writer', 'build', 'notes.md'], [5, 'lead', 'verify', 'check.md'],
+  ]);
+  assert.deepEqual(bp.roles.find((r) => r.id === 'researcher')?.tools, ['Read', 'Write', 'WebSearch', 'WebFetch']);
+  assert.deepEqual(bp.hooks.map((h) => [h.recipe, h.scope]), bp.roles.map((r) => ['output-check', `role:${r.id}`]));
+});
+
+test('domain-planning: research per angle, options and review, the decision, then the record as the handoff', () => {
   const bp = loadTemplate(DOMAIN_PLANNING);
-  assert.equal(bp.kind, 'planning');
-  assert.equal(bp.name, 'domain-plan');
-  assert.equal(bp.outputsDir, 'docs/domain-plan');
-  assert.equal(bp.workDir, undefined);
+  assert.deepEqual([bp.name, bp.kind, bp.workDir], ['domain-plan', 'planning', undefined]);
+  assert.deepEqual(flowShape(bp), [
+    [1, 'researcher', 'research', 'research.md'], [2, 'planner', 'options', 'options.md'], [3, 'reviewer', 'review', 'review.md'], [4, 'planner', 'record', 'handoff.md'],
+  ]);
   const interview = bp.interview ?? [];
-  assert.ok(interview.length > 0);
   for (const q of interview) assert.match(q, /^[A-Z][^\n]*\?$/, q);
-  // Users, the problem, the constraints, the existing system, the scope and success.
   const joined = interview.join('\n');
   for (const subject of [/Who will use/, /problem/, /constraints/, /existing system/, /in scope/, /succeeded/]) assert.match(joined, subject);
-});
-
-test('the domain-planning roles write one document each, in the order the documents build on each other', () => {
-  const bp = loadTemplate(DOMAIN_PLANNING);
-  const tools = ['Read', 'Grep', 'Glob', 'Write'];
-  assert.deepEqual(bp.roles.map((r) => ({ id: r.id, tools: r.tools })),
-    ['analyst', 'planner', 'designer', 'plan-writer', 'reviewer'].map((id) => ({ id, tools })));
-  assert.deepEqual(bp.flow.map((s) => [s.step, s.role, s.output]), [
-    [1, 'analyst', 'domain.md'], [2, 'planner', 'spec.md'], [3, 'designer', 'design.md'], [4, 'plan-writer', 'plan.md'], [5, 'reviewer', 'handoff.md'],
-  ]);
-});
-
-test('every domain-planning document but the handoff ends with Decision rationale and Open items; the reviewer checks the handoff sections', () => {
-  const bp = loadTemplate(DOMAIN_PLANNING);
-  for (const role of bp.roles.filter((r) => r.id !== 'reviewer')) {
-    const lines = sectionOf(role.playbook.body, 'Output format').split('\n');
-    const open = lines.indexOf('```markdown');
-    const close = lines.indexOf('```', open + 1);
-    assert.ok(open >= 0 && close > open, `${role.id}: the output format is a fenced example`);
-    const docHeadings = lines.slice(open + 1, close).filter((l) => l.startsWith('## ')).map((l) => l.slice(3));
-    assert.deepEqual(docHeadings.slice(-2), ['Decision rationale', 'Open items'], role.id);
+  // Every planning document but the handoff ends with Decision rationale and Open items.
+  for (const role of bp.roles) {
     const items = checklistOf(role.playbook.body);
-    for (const item of ['Decision rationale section filled in', 'Open items section filled in']) assert.ok(items.includes(item), `${role.id}: ${item}`);
+    const labelled = (/** @type {string} */ item) => items.includes(item) || items.includes(`Options: ${item}`);
+    for (const item of ['Decision rationale section filled in', 'Open items section filled in']) assert.ok(labelled(item), `${role.id}: ${item}`);
   }
-  // The reviewer writes handoff.md in the format the renderer appends to its playbook (it owns the last step).
-  const reviewer = bp.roles.find((r) => r.id === 'reviewer');
-  assert.ok(reviewer);
-  const items = checklistOf(reviewer.playbook.body);
-  for (const section of ['Confirmed decisions', 'Tasks', 'Open items', 'References']) assert.ok(items.includes(`${section} section filled in`), section);
-  assert.ok(items.includes('Contradictions, omissions and unfounded decisions listed as open items'));
-  assert.equal(sectionOf(reviewer.playbook.body, 'Output format').trim(), 'Write handoff.md in the format of the Handoff format section below.');
+  // The planner records the handoff in the format the renderer appends to its playbook (it owns the record step).
+  const planner = /** @type {import('../scripts/lib/types.mjs').Role} */ (bp.roles.find((r) => r.id === 'planner'));
+  for (const section of ['Confirmed decisions', 'Tasks', 'Open items', 'References']) assert.ok(checklistOf(planner.playbook.body).includes(`Record: ${section} section filled in`), section);
+  assert.match(planner.body, /Never turn a recommendation into a decision/);
   const plan = planIn(bp, {});
-  const rendered = plan.entries.find((e) => e.path === '.claude/skills/domain-plan-reviewer-playbook/SKILL.md');
+  const rendered = plan.entries.find((e) => e.path === '.claude/skills/domain-plan-planner-playbook/SKILL.md');
   assert.ok(rendered && rendered.content.includes('## Handoff format (generated by harness-kit)'));
 });
-
-test('the domain-planning designer is for code projects, reads the existing code and follows the code conventions', () => {
-  const designer = loadTemplate(DOMAIN_PLANNING).roles.find((r) => r.id === 'designer');
-  assert.ok(designer);
-  assert.match(designer.description, /^For code projects: reads the existing code/);
-  assert.match(designer.body, /This role is for code projects/);
-  assert.match(designer.body, /Read the existing code the design builds on, and design around it/);
-  assert.match(designer.body, /When you have a code conventions skill, follow its rules in the design/);
-});
-
-test('the domain-planning entry stops after the spec so the user confirms or corrects the requirements and the scope', () => {
-  const checkpoint = sectionOf(loadTemplate(DOMAIN_PLANNING).entry.body, 'User checkpoint');
-  assert.match(checkpoint, /^After the spec, before the design and the plan:\n/);
-  assert.match(checkpoint, /Show the requirements, the scope/);
-  assert.match(checkpoint, /delegate the spec step once more with the corrections/);
-  assert.match(checkpoint, /Go on to the next step only after the user confirms\./);
-});
-
-test('the domain-planning template without the designer (a project without code) still plans cleanly', () => {
-  const bp = withoutRole(loadTemplate(DOMAIN_PLANNING), 'designer');
-  assert.deepEqual(bp.flow.map((s) => [s.step, s.role, s.output]), [[1, 'analyst', 'domain.md'], [2, 'planner', 'spec.md'], [3, 'plan-writer', 'plan.md'], [4, 'reviewer', 'handoff.md']]);
-  // Only the inputs that named design.md change; the later roles read design.md "when the workflow gives it".
-  assert.deepEqual(bp.flow.slice(2).map((s) => s.input), ['domain.md, spec.md, and design.md', 'domain.md, spec.md, design.md, and plan.md']);
-  bp.flow[2].input = 'domain.md and spec.md';
-  bp.flow[3].input = 'domain.md, spec.md, and plan.md';
-  for (const id of ['plan-writer', 'reviewer']) {
-    const role = bp.roles.find((r) => r.id === id);
-    assert.ok(role);
-    assert.match(role.playbook.body, /design\.md when the workflow gives it/, id);
-  }
-  const plan = planIn(bp, {});
-  assert.deepEqual(plan.issues, []);
-  assert.equal(plan.ok, true);
-  assert.equal(plan.entries.filter((e) => e.path.includes('designer')).length, 0);
-});
-
-test('the domain-planning template with code conventions linked to the designer plans cleanly in a code project', () => {
-  const bp = loadTemplate(DOMAIN_PLANNING);
-  bp.conventions = {
-    analyzedAt: '2026-12-10', commit: null, roles: ['designer'],
-    sections: [{ title: 'Architecture', rules: [{ text: 'The app object is exported from src/index.js', evidence: ['src/index.js:1'], confidence: 'medium' }] }],
-  };
-  const plan = planIn(bp, CODE_PROJECT);
-  assert.deepEqual(plan.issues, []);
-  assert.equal(plan.ok, true);
-  const designer = plan.entries.find((e) => e.path === '.claude/agents/domain-plan-designer.md');
-  assert.ok(designer && designer.content.includes('domain-plan-conventions'));
-});
-
-// --- content-production and research ---
-
-test('the content-production template is an execution blueprint for content: planner, writer and editor', () => {
-  const bp = loadTemplate(CONTENT_PRODUCTION);
-  assert.equal(bp.kind, 'execution');
-  assert.equal(bp.name, 'content');
-  assert.equal(bp.workDir, 'work/content');
-  assert.equal(bp.outputsDir, undefined);
-  assert.deepEqual(bp.roles.map((r) => ({ id: r.id, tools: r.tools })), [
-    { id: 'planner', tools: ['Read', 'Grep', 'Glob', 'Write'] },
-    { id: 'writer', tools: ['Read', 'Write'] },
-    { id: 'editor', tools: ['Read', 'Grep', 'Glob', 'Write'] },
-  ]);
-  assert.deepEqual(bp.flow.map((s) => [s.step, s.role, s.output]), [[1, 'planner', 'outline.md'], [2, 'writer', 'draft.md'], [3, 'editor', 'final.md']]);
-  // The user confirms the outline before anything is written.
-  assert.match(sectionOf(bp.entry.body, 'User checkpoint'), /^After the outline, before the draft:\n/);
-  // The edit notes go in the editor's report, so final.md holds only the publishable text.
-  const editor = bp.roles.find((r) => r.id === 'editor');
-  assert.ok(editor);
-  assert.ok(checklistOf(editor.playbook.body).includes('Edit notes listed in the report'));
-  assert.match(editor.playbook.body, /\nEdit notes:\n/);
-});
-
-test('the research template is an execution blueprint for research: researcher, analyst and report writer', () => {
-  const bp = loadTemplate(RESEARCH);
-  assert.equal(bp.kind, 'execution');
-  assert.equal(bp.name, 'research');
-  assert.equal(bp.workDir, 'work/research');
-  assert.deepEqual(bp.roles.map((r) => ({ id: r.id, tools: r.tools })), [
-    { id: 'researcher', tools: ['Read', 'Write', 'WebSearch', 'WebFetch'] },
-    { id: 'analyst', tools: ['Read', 'Write', 'WebFetch'] },
-    { id: 'writer', tools: ['Read', 'Write'] },
-  ]);
-  assert.deepEqual(bp.flow.map((s) => [s.step, s.role, s.output]), [[1, 'researcher', 'sources.md'], [2, 'analyst', 'findings.md'], [3, 'writer', 'report.md']]);
-  // The user is asked first only when the question is vague.
-  const checkpoint = sectionOf(bp.entry.body, 'User checkpoint');
-  assert.match(checkpoint, /^Before step 1, only when the question is vague/);
-  assert.match(checkpoint, /When the question is clear, start step 1 without asking\./);
-});
-
-// --- A linked pair from two templates ---
 
 test('domain-planning renamed blog-plan and content-production plan cleanly together as a linked pair', () => {
   const planning = loadTemplate(DOMAIN_PLANNING);
   planning.name = 'blog-plan';
-  planning.outputsDir = 'docs/blog-plan';
-  planning.links = { feeds: ['content'] };
+  planning.links = { feeds: ['blog'] };
   const execution = loadTemplate(CONTENT_PRODUCTION);
+  execution.name = 'blog';
   execution.links = { planFrom: 'blog-plan' };
   const plan = planIn([planning, execution], {});
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   assert.deepEqual(plan.issues, []);
-  assert.equal(plan.ok, true);
-  assert.ok(plan.entries.every((e) => e.status === 'new'));
-  /** @param {string} p */
-  const contentOf = (p) => {
-    const entry = plan.entries.find((e) => e.path === p);
-    assert.ok(entry, p);
-    return entry.content;
-  };
-  const entry = contentOf('.claude/skills/content/SKILL.md');
-  assert.ok(entry.includes('## Plan handoff (generated by harness-kit)'));
-  assert.ok(entry.includes('1. Find the handoff documents: `docs/blog-plan/*/handoff.md`.'));
-  assert.ok(contentOf('.claude/skills/blog-plan/SKILL.md').includes('## After the handoff (generated by harness-kit)'));
-  for (const id of ['planner', 'writer', 'editor']) {
-    assert.ok(contentOf(`.claude/agents/content-${id}.md`).includes('If the workflow gives you a plan handoff (handoff.md), read it first'), id);
-  }
+  const entry = plan.entries.find((e) => e.path === '.claude/skills/blog/SKILL.md');
+  assert.ok(entry?.content.includes('## Plan handoff (generated by harness-kit)'));
 });
+
+/**
+ * Removes the step of a stage, renumbering the later steps; the caller removes what depended on it.
+ * @param {Blueprint} bp
+ * @param {string} stage
+ * @returns {Blueprint}
+ */
+function withoutStep(bp, stage) {
+  bp.flow = bp.flow.filter((s) => s.stage !== stage).map((s, i) => ({ ...s, step: i + 1 }));
+  return bp;
+}

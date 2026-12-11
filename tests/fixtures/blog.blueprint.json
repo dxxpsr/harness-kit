@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "blog",
   "kind": "execution",
   "language": "en",
@@ -7,7 +7,7 @@
     "request": "I want a writing team that turns each planned blog post into a finished text, following the plan the planning team hands over",
     "summary": "A blog writing harness that builds from the blog planning team's handoff: a writer drafts the post and an editor turns the draft into the final text"
   },
-  "workDir": "work/blog",
+  "workDir": ".work/sdd",
   "links": { "planFrom": "blog-plan" },
   "roles": [
     {
@@ -36,8 +36,9 @@
     }
   ],
   "flow": [
-    { "step": 1, "role": "writer", "input": "the blog topic the user gave", "output": "draft.md" },
-    { "step": 2, "role": "editor", "input": "draft.md", "output": "final.md" }
+    { "step": 1, "role": "writer", "stage": "spec", "input": "the blog topic the user gave", "output": "draft.md" },
+    { "step": 2, "role": "editor", "stage": "build", "input": "draft.md", "output": "final.md" },
+    { "step": 3, "role": "writer", "stage": "verify", "input": "draft.md and final.md", "output": "check.md" }
   ],
   "entry": {
     "description": "Writes a blog post. Given a topic, it builds from the blog planning team's handoff: a writer drafts the post and an editor turns it into the final text.",

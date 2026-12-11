@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "blog-plan",
   "kind": "planning",
   "language": "en",
@@ -7,7 +7,7 @@
     "request": "I want a team that plans each blog post before anyone writes it: who it is for, what it says and how it is built, ending in a handoff the writing team can follow",
     "summary": "A blog planning harness that interviews the user about a topic and writes the domain notes, the spec, the plan and a handoff for the writing team"
   },
-  "outputsDir": "docs/blog-plan",
+  "outputsDir": ".work/plan",
   "interview": [
     "Who is the post for, and what should a reader be able to do after reading it?",
     "What is the one point the post must get across?",
@@ -65,10 +65,10 @@
     }
   ],
   "flow": [
-    { "step": 1, "role": "analyst", "input": "the blog topic the user gave", "output": "domain.md" },
-    { "step": 2, "role": "planner", "input": "domain.md", "output": "spec.md" },
-    { "step": 3, "role": "plan-writer", "input": "domain.md and spec.md", "output": "plan.md" },
-    { "step": 4, "role": "reviewer", "input": "domain.md, spec.md, and plan.md", "output": "handoff.md" }
+    { "step": 1, "role": "analyst", "stage": "research", "input": "the blog topic the user gave", "output": "domain.md" },
+    { "step": 2, "role": "planner", "stage": "options", "input": "domain.md", "output": "spec.md" },
+    { "step": 3, "role": "plan-writer", "stage": "review", "input": "domain.md and spec.md", "output": "plan.md" },
+    { "step": 4, "role": "reviewer", "stage": "record", "input": "domain.md, spec.md, and plan.md", "output": "handoff.md" }
   ],
   "entry": {
     "description": "Plans a blog post. Given a topic, it interviews you, then writes the domain notes, the spec, the plan and a handoff for the writing team.",

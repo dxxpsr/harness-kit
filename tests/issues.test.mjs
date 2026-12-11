@@ -157,6 +157,45 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   collect('env', checkEnvExceptions(['.env.example', '.env.sample', '.env.a.example'], recipes, { listPath: 'L', itemPath: (i) => `L[${i}]`, withBashCheck: true }));
 }
 
+// --- Stages, test-first commands, models, areas and rounds (0.2.0). --------------------------------------------------------
+{
+  const feature = loadFeatureBlueprint();
+  const planning = loadPlanningBlueprint();
+  const tdd = { testCommand: 'npm test' };
+  /** @param {(bp: any) => void} change @param {Blueprint} [base] */
+  const variant = (change, base = feature) => { const bp = structuredClone(base); change(bp); return bp; };
+  // A test-first flow: the planner writes the spec, the tester the acceptance tests, the implementer builds, the reviewer verifies.
+  const testFirst = variant((bp) => {
+    bp.tdd = tdd;
+    bp.flow = [
+      { ...bp.flow[0] }, { ...bp.flow[2], step: 2, stage: 'tests' }, { ...bp.flow[1], step: 3 }, { ...bp.flow[3] },
+    ];
+  });
+  const code = { languages: ['javascript'], packageManager: 'npm', formatters: [], linters: [], migrationDirs: [], lockfiles: [] };
+  const cases = [
+    { ...feature, schemaVersion: 1 },
+    { ...feature, fixRounds: 0 },
+    { ...planning, tdd },
+    ...[3, { testCommand: 'npm test', zz: 1 }, { testCommand: 'npm test; rm -rf x' }, { testCommand: 'npm test --watch' }, { testCommand: 'npm test', verifyCommands: [] }]
+      .map((t) => ({ ...feature, tdd: t })),
+    { ...feature, tdd },
+    { ...testFirst, tdd: undefined },
+    testFirst,
+    variant((bp) => { bp.roles[0].model = 'gpt-4'; }),
+    variant((bp) => { bp.roles[0].area = 'x'; }, planning),
+    variant((bp) => { bp.roles[1].area = 'Back End'; }),
+    variant((bp) => { bp.roles[1].area = 'backend'; bp.roles[2].area = 'backend'; }),
+    variant((bp) => { bp.flow = bp.flow.slice(0, 3); }),
+    variant((bp) => { bp.flow[1].stage = 'spec'; }),
+    variant((bp) => { bp.flow[0].stage = 'build'; bp.flow[1].stage = 'spec'; }),
+    variant((bp) => { bp.flow[3].role = 'tester'; }),
+    variant((bp) => { bp.flow[2].role = 'planner'; }, planning),
+    variant((bp) => { bp.flow[0].output = 'Plan.md'; }),
+  ];
+  for (const bp of cases) collect('stages', validateBlueprint(bp, { recipes }));
+  collect('stages', validateBlueprint(feature, { recipes, tooling: code }));
+}
+
 // --- Pairs. ------------------------------------------------------------------------------------------------------------
 {
   const [planning, execution] = loadBlogPair();
@@ -295,9 +334,10 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   const [planning, execution] = loadBlogPair();
   collect('links', computePlan(pairDir, [], deps({ remove: ['blog-plan'] })).issues);
   collect('links', computePlan(pairDir, [{ ...planning, links: null }], deps({ edit: true })).issues);
-  collect('links', computePlan(pairDir, [{ ...planning, kind: 'execution', workDir: 'work/x', outputsDir: undefined, interview: undefined, links: null }], deps({ edit: true })).issues);
-  collect('links', computePlan(pairDir, [{ ...planning, outputsDir: 'docs/blog-plan/x' }], deps({ edit: true })).issues);
-  collect('links', computePlan(pairDir, [{ ...execution, workDir: 'docs/blog-plan/w' }], deps({ edit: true })).issues);
+  const asExecutionFlow = planning.flow.map((f, i) => ({ ...f, stage: ['spec', 'build', 'build', 'verify'][i] }));
+  collect('links', computePlan(pairDir, [{ ...planning, kind: 'execution', flow: asExecutionFlow, workDir: 'work/x', outputsDir: undefined, interview: undefined, links: null }], deps({ edit: true })).issues);
+  collect('links', computePlan(pairDir, [{ ...planning, outputsDir: '.work/sdd/x' }], deps({ edit: true })).issues);
+  collect('links', computePlan(pairDir, [{ ...execution, workDir: '.work/plan/w' }], deps({ edit: true })).issues);
   collect('links', computePlan(pairDir, [{ ...execution, links: { planFrom: 'nope-plan' } }], deps({ edit: true })).issues);
   collect('links', computePlan(dir, [{ ...execution, links: { planFrom: 'feature' } }], deps({ edit: true })).issues);
   collect('links', computePlan(dir, [{ ...planning, links: { feeds: ['feature'] } }], deps({ edit: true })).issues);

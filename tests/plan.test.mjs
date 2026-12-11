@@ -18,6 +18,7 @@ import {
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const GUARD = '.claude/hooks/harness-kit/env-guard.mjs';
+const WORK_IGNORE = '.work/.gitignore';
 
 /** @param {Record<string, unknown>} [over] */
 const deps = (over = {}) => ({ recipes, homeDir: makeTempProject({}), now: '2026-12-09T00:00:00Z', kitVersion: '0.1.0', ...over });
@@ -41,7 +42,7 @@ test('empty project: all new, settings created, ok, nothing written', () => {
   const before = snapshot(dir);
   const p = computePlan(dir, bp, deps());
   assert.equal(p.ok, true);
-  assert.equal(p.entries.length, 12);
+  assert.equal(p.entries.length, 15);
   assert.ok(p.entries.every((e) => e.status === 'new'));
   assert.ok(p.settings);
   assert.equal(p.settings?.before, null);
@@ -511,7 +512,7 @@ test('the planning fixture plans cleanly in an empty project, without any issue,
     ['.claude/skills/blog-plan-plan-writer-playbook/SKILL.md', 'new'], ['.claude/skills/blog-plan-reviewer-playbook/SKILL.md', 'new'],
     ['.claude/agents/blog-plan-analyst.md', 'new'], ['.claude/agents/blog-plan-planner.md', 'new'],
     ['.claude/agents/blog-plan-plan-writer.md', 'new'], ['.claude/agents/blog-plan-reviewer.md', 'new'],
-    ['.claude/skills/blog-plan/SKILL.md', 'new'],
+    ['.claude/skills/blog-plan/SKILL.md', 'new'], [WORK_IGNORE, 'new'],
     ['.claude/harness-kit/blog-plan.json', 'new'], ['.claude/harness-kit/_project.json', 'new'],
   ]);
   assert.ok(p.settings);
@@ -544,6 +545,7 @@ const BLOG_PLAN_FILES = [
 ];
 const BLOG_FILES = [
   '.claude/skills/blog-writer-playbook/SKILL.md', '.claude/skills/blog-editor-playbook/SKILL.md',
+  '.claude/skills/blog-sdd/SKILL.md', '.claude/skills/blog-sdd/sdd.mjs',
   '.claude/agents/blog-writer.md', '.claude/agents/blog-editor.md',
   '.claude/skills/blog/SKILL.md',
 ];
@@ -557,7 +559,7 @@ test('the blog pair plans cleanly in an empty project: one plan, both harnesses,
   assert.equal(p.ok, true, JSON.stringify(p.issues));
   assert.deepEqual(p.issues, []);
   assert.deepEqual(p.entries.map((e) => [e.path, e.status]), [
-    [GUARD, 'new'], ...BLOG_PLAN_FILES.map((f) => [f, 'new']), ...BLOG_FILES.map((f) => [f, 'new']),
+    [GUARD, 'new'], ...BLOG_PLAN_FILES.map((f) => [f, 'new']), [WORK_IGNORE, 'new'], ...BLOG_FILES.map((f) => [f, 'new']),
     ['.claude/harness-kit/blog-plan.json', 'new'], ['.claude/harness-kit/blog.json', 'new'], [PROJECT_RECORD, 'new'],
   ]);
   assert.equal(p.digest.length, 12);
@@ -578,8 +580,8 @@ test('each harness record stores its own blueprint with links and lists only its
   assert.deepEqual(exec.blueprint.links, { planFrom: 'blog-plan' });
   assert.deepEqual(plan.files.map((/** @type {{ path: string }} */ f) => f.path), BLOG_PLAN_FILES);
   assert.deepEqual(exec.files.map((/** @type {{ path: string }} */ f) => f.path), BLOG_FILES);
-  // The shared env-guard script belongs to the project record only, once.
-  assert.deepEqual(plannedProjectRecord(p).files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD]);
+  // The shared env-guard script and .work/.gitignore belong to the project record only, once.
+  assert.deepEqual(plannedProjectRecord(p).files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, WORK_IGNORE]);
   removeTempProject(dir);
 });
 
@@ -589,7 +591,7 @@ test('a pair keeps the argument order of its blueprints; an array of one plans e
   const reversed = computePlan(dir, [execution, planning], deps());
   assert.equal(reversed.ok, true, JSON.stringify(reversed.issues));
   assert.deepEqual(reversed.entries.map((e) => e.path), [
-    GUARD, ...BLOG_FILES, ...BLOG_PLAN_FILES, '.claude/harness-kit/blog.json', '.claude/harness-kit/blog-plan.json', PROJECT_RECORD,
+    GUARD, ...BLOG_FILES, WORK_IGNORE, ...BLOG_PLAN_FILES, '.claude/harness-kit/blog.json', '.claude/harness-kit/blog-plan.json', PROJECT_RECORD,
   ]);
   for (const single of [bp, loadPlanningBlueprint()]) {
     assert.deepEqual(computePlan(dir, [single], deps()), computePlan(dir, single, deps()));
@@ -609,7 +611,7 @@ test('a pair whose harnesses share a hook recipe plans its script once and recor
   assert.deepEqual(p.entries.slice(0, 2).map((e) => [e.path, e.owner]), [[GUARD, 'project'], [SCRIPT, 'project']]);
   const rec = plannedProjectRecord(p);
   assert.deepEqual(rec.scriptUsers, { [SCRIPT]: ['blog', 'blog-plan'] });
-  assert.deepEqual(rec.files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, SCRIPT]);
+  assert.deepEqual(rec.files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, SCRIPT, WORK_IGNORE]);
   removeTempProject(dir);
 });
 
@@ -620,8 +622,8 @@ test('a script only one harness of the pair uses lists only that harness', () =>
   const p = computePlan(dir, [planning, execution], fakeDeps());
   assert.equal(p.ok, true, JSON.stringify(p.issues));
   assert.deepEqual(plannedProjectRecord(p).scriptUsers, { [SCRIPT]: ['blog'] });
-  // The script comes with the execution harness's files, after the planning harness's.
-  assert.equal(p.entries.findIndex((e) => e.path === SCRIPT), 1 + BLOG_PLAN_FILES.length);
+  // The script comes with the execution harness's files, after the planning harness's (and its .work/.gitignore).
+  assert.equal(p.entries.findIndex((e) => e.path === SCRIPT), 1 + BLOG_PLAN_FILES.length + 1);
   removeTempProject(dir);
 });
 
@@ -730,7 +732,7 @@ test('PAIR_INVALID: output folders that are the same or nested, compared by path
     if (!overlap) { assert.equal(p.ok, true, `${outputsDir} ${workDir}: ${JSON.stringify(p.issues)}`); continue; }
     assert.deepEqual(p.issues, [{
       level: 'error', code: 'PAIR_INVALID',
-      message: `The output folders of the pair overlap: '${outputsDir}' (outputsDir of 'blog-plan') and '${workDir}' (workDir of 'blog'). Give each harness its own folder, neither inside the other, such as docs/<planning name> and work/<execution name>.`,
+      message: `The output folders of the pair overlap: '${outputsDir}' (outputsDir of 'blog-plan') and '${workDir}' (workDir of 'blog'). Give each harness its own folder, neither inside the other, such as .work/plan for the planning harness and .work/sdd for the execution harness.`,
     }], `${outputsDir} ${workDir}`);
   }
   removeTempProject(dir);
@@ -744,7 +746,7 @@ test('NAME_COLLISION across the pair: an agent both harnesses would install, rep
   planning.flow[2].role = 'writer';
   planning.hooks[2].scope = 'role:writer';
   execution.roles[0].id = 'plan-writer';
-  execution.flow[0].role = 'plan-writer';
+  for (const f of execution.flow) if (f.role === 'writer') f.role = 'plan-writer';
   execution.hooks[0].scope = 'role:plan-writer';
   const p = computePlan(dir, [planning, execution], deps());
   assert.deepEqual([p.ok, p.entries, p.digest], [false, [], '']);

@@ -6,37 +6,42 @@ What to tell the user after `apply` installed the harness (exit 0, `Installed.`)
 
 Fill in each part for the installed harness. Leave out a part only when it does not apply (for example the hook part when `hooks[]` is empty).
 
-1. **Ready**: one line: `/<name>` is installed, with its roles (by title) and the output folder `<workDir>/<topic>/` (for a planning harness `<outputsDir>/<topic>/`, and say that `/<name>` first asks the interview questions). For a linked pair, one line per harness, then the order of use from "Planning harnesses and linked pairs" below.
-2. **Try it**: 2-3 real example commands for the user's own goal, each with one line on what happens. For a feature harness: `/feature password reset API`, `/feature export orders as CSV`. For a pair, show the order: `/blog-plan spring release notes` (the interview, then the documents and `handoff.md`), then `/blog` (it offers that handoff and builds from it).
-3. **Automatic rules**: one plain sentence per installed rule (roles with the same rule can share one sentence):
+1. **Ready**: one line: `/<name>` is installed, with its roles (by title). For a linked pair, one line per harness, then the order of use from "Planning harnesses and linked pairs" below.
+2. **How a run goes**: two or three sentences from "How a run goes" below, for this harness: the task check, the spec the user approves before anything is built, the acceptance tests seen failing first (with `tdd`), the verification with its fix rounds; for a planning harness, the questions, the options and the user's decision. Say that the notes go to `<workDir>/<task>/` (planning: `<outputsDir>/<NN>-<topic>/`) and are not committed by default ("Process notes in .work/" below).
+3. **Try it**: 2-3 real example requests for the user's own goal, each with one line on what happens. Both forms start the team: `/feature password reset API`, or in plain words "add a password reset API" (the description of `/<name>` matches it). For a pair, show the order: `/blog-plan spring release notes` (the questions, the options, your decision, then `handoff.md`), then `/blog` (it offers that handoff and builds from it).
+4. **Automatic rules**: one plain sentence per installed rule (roles with the same rule can share one sentence):
    - each `output-check`: "When the <role> finishes, Claude checks that its report covers <checklist items>. If something is missing, the <role> is sent back to finish it."
    - each `bash-confirm`: "Before the <role> runs a command that deletes files recursively or by force, discards or rewrites git history, pushes, publishes a package, deploys or drops data, Claude Code asks you first." With `extra`, add: "It also asks before <the extra commands>."
    - each `auto-format`: "Each time the <role> writes or edits a file, the project's <formatter> formats it."
    - each `lint-feedback`: "Each time the <role> writes or edits a file, the project's <linter> checks it; if it finds problems, the <role> is told and fixes them before going on."
    - each `protect-paths`: "Before the <role> writes or edits <paths>, Claude Code asks you first."
    - project protection (whether installed now or already there): "Claude cannot read `.env`, `.env.*` or `.envrc` files anywhere in this project (`.env.example` stays readable). Simple commands that read one of those files, such as `cat .env`, are blocked outright. For other Bash commands that mention one, such as a `node -e` one-liner or a script, Claude Code asks you before running it."
-4. **Code conventions** (only when the harness has them): one or two sentences from "Code conventions" below: the <roles> follow the rules found in the code, kept in `.claude/skills/<name>-conventions/SKILL.md`; `CLAUDE.md` wins where they differ; a wrong rule can be edited or deleted in that file.
-5. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences, the last one naming the optional sandbox ("Optional layer 3: the sandbox") as the way to block secret reads by every command too.
-6. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below. When a role has `WebSearch` or `WebFetch`, add one sentence from "Roles that use the web" below.
-7. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
-8. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text. When the harness or the project protection has command hooks, add one sentence from "Teammates without Node.js" below: teammates need Node.js 18.3 or later for those hooks to run.
-9. **Checking and changing later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing. To change the team later (add or remove a role or a hook, link a planning team, remove the team, or adjust the `.env` protection), use `/harness-kit:edit`. It can also undo a change it made: ask it to 'undo the last change'."
-10. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
+5. **Code conventions** (only when the harness has them): one or two sentences from "Code conventions" below: the <roles> follow the rules found in the code, kept in `.claude/skills/<name>-conventions/SKILL.md`; `CLAUDE.md` wins where they differ; a wrong rule can be edited or deleted in that file.
+6. **Limits of the protection**: if `status` listed `signals.envFiles`, say that those files are covered by the protection (name the paths, never open them). Then see "Project protection: scope and limits" below. Say it in two or three sentences, the last one naming the optional sandbox ("Optional layer 3: the sandbox") as the way to block secret reads by every command too.
+7. **When hooks run**: the rules in "When hooks run" below, in two or three sentences: hooks in agent files need the folder-trust dialog accepted interactively (this also applies to `claude -p` and Agent SDK runs); the `settings.json` hook runs in `-p`/SDK runs without a dialog. With `bash-confirm` or `protect-paths`, add one sentence from "When a hook asks" below; with `auto-format` or `lint-feedback`, one sentence from "Format and lint hooks" below. When a role has `WebSearch` or `WebFetch`, add one sentence from "Roles that use the web" below.
+8. **Turning hooks off**: one or two lines pointing to "Turning hooks off" below.
+9. **What to commit**: the short list from "What to commit" below, including that the record contains the original request text and that `.work/` is left out unless the user removes `.work/.gitignore`. When the harness or the project protection has command hooks, add one sentence from "Teammates without Node.js" below: teammates need Node.js 18.3 or later for those hooks to run (the helper script of an execution harness needs it too).
+10. **Checking and changing later**: "If something seems off later, `/harness-kit:check` checks the installed files and explains any problem in plain words. It changes nothing. To change the team later (add or remove a role or a hook, link a planning team, remove the team, or adjust the `.env` protection), use `/harness-kit:edit`. It can also undo a change it made: ask it to 'undo the last change'."
+11. **If `/<name>` does not appear**: "Run `/reload-skills`, or restart Claude Code."
 
 ## Example (feature harness, English)
 
 ```text
-/feature is ready: a planner, an implementer, a tester and a reviewer. Their files go to work/feature/<topic>/.
+/feature is ready: a spec writer, a QA engineer and an implementer.
+
+How a run goes: the spec writer writes a spec with numbered acceptance criteria, and nothing is built
+until you approve it. The QA engineer then writes tests for the criteria and sees them fail first; the
+implementer builds until they pass; the QA engineer checks every criterion, with up to 2 fix rounds before
+it stops and reports. The notes of each task go to .work/sdd/<task>/, which is not committed.
 
 Try it:
-- /feature password reset API: plan.md, changes.md, test-report.md, then review.md
-- /feature export orders as CSV
+- /feature password reset API: a spec for you to approve, then tests, code and a verification report
+- or just ask "add CSV export to the orders page" and the team starts the same way
 
 Automatic rules:
-- When the reviewer finishes, Claude checks that its report covers every changed file, the acceptance
-  criteria and the severity ranking of the findings. If something is missing, the reviewer is sent back
-  to finish it.
-- Before the implementer or the tester runs a command that deletes files recursively or by force,
+- When the spec writer, the QA engineer or the implementer finishes a step, Claude checks that its report
+  covers its checklist. If something is missing, it is sent back to finish it.
+- Before the QA engineer or the implementer runs a command that deletes files recursively or by force,
   discards or rewrites git history, pushes, publishes a package, deploys or drops data, Claude Code asks
   you first.
 - Claude cannot read .env, .env.* or .envrc files in this project (.env.example stays readable).
@@ -44,15 +49,16 @@ Automatic rules:
   commands that mention one (for example a node -e one-liner or a script), Claude Code asks you first.
   This keeps secret values out of the conversation; it cannot stop a program from reading the file itself.
 
-The reviewer's check and the command check run only after you have accepted Claude Code's "trust this
+The step checks and the command check run only after you have accepted Claude Code's "trust this
 folder" prompt here in an interactive session; until then they are skipped, also in `claude -p` runs.
 If a step reports a command as refused by that check, run the command yourself if you meant it.
 To turn hooks off just for you, add "disableAllHooks": true to .claude/settings.local.json; this turns off
 every hook, including the .env check (the .env read block stays).
 Commit .claude/agents, .claude/skills, .claude/hooks/harness-kit, .claude/settings.json and
 .claude/harness-kit/*.json so teammates can use /feature without harness-kit (the record includes your
-original request text). If something seems off later, /harness-kit:check explains what it finds;
-to change the team later, or undo such a change, use /harness-kit:edit.
+original request text). .work/ stays out of git; delete .work/.gitignore if you want to commit the notes.
+If something seems off later, /harness-kit:check explains what it finds; to change the team later, or
+undo such a change, use /harness-kit:edit.
 If /feature does not show up, run /reload-skills.
 ```
 
@@ -116,11 +122,24 @@ The generated harness needs no Node.js to run: its agents, skills and entry comm
 - Without the tool installed they do nothing, silently; the same on native Windows (outside WSL) in this version. If the user expects formatting and sees none, the first thing to check is that the project's dependencies are installed.
 - `auto-format` prints nothing; the file simply comes out formatted. `lint-feedback` speaks only when the linter finds problems, and then the role fixes them before it goes on.
 
+### How a run goes
+
+- **Execution harness**: the leader (the main conversation) first checks the request: a one- or two-file fix is done directly; an unfinished task resumes where it stopped; otherwise a new task folder starts with the user's words verbatim. The spec role writes numbered acceptance criteria, and **nothing is built until the user approves them**. The spec (and the contract) are frozen by hash. With `tdd`, the QA role writes one acceptance test per automatic criterion and sees each fail first; those tests are frozen too, and the build roles never change them. The build roles work test-first. The verification checks every criterion; failures go back to the build for up to `fixRounds` rounds (2 by default), and then the run stops and reports instead of looping. The final report lists every criterion with pass or fail and what the user should check by hand.
+- **Planning harness**: the leader asks the questions and narrows the topic to one or two decisions, researchers look at it from several angles at once, the planner writes options with a recommendation, the reviewer checks them, and **the user decides**: a recommendation never becomes a decision on its own. The planner then records the decision as `handoff.md`.
+- **Starting a run**: `/<name> <request>`, or a plain request that matches the description. A team that starts by accident stops at the task check or the spec approval, before anything is built.
+- **Agents keep their context**: the leader starts each agent once and continues it with SendMessage for later steps and fixes. If SendMessage is not available in the user's Claude Code, the leader starts a new agent with the earlier files instead.
+
+### Process notes in .work/
+
+- Execution harnesses write their notes to `.work/sdd/<task>/`, planning harnesses to `.work/plan/<NN>-<topic>/` (with the index `.work/plan/decisions.md`). The results themselves are project files: the code and the tests, or the text or report at the path the spec names.
+- harness-kit writes `.work/.gitignore` containing `*`, so git ignores the notes without any change to the project's own `.gitignore`. To commit them (for example the planning decisions), delete `.work/.gitignore`; harness-kit does not write it again.
+- The helper script `.claude/skills/<name>-sdd/sdd.mjs` freezes and checks files, checks that every automatic criterion has a test, and runs the tests one at a time (a lock under `.work/.locks/` keeps parallel agents from running tests together). It uses only Node.js.
+
 ### Planning harnesses and linked pairs
 
-- **Order of use for a pair**: first `/<p> <topic>` makes a plan; then `/<e>` builds from it. Each run of `/<e>` looks for the handoffs in `<outputsDir of p>/*/handoff.md`: with one, it uses it; with several, it asks which one and offers the most recently changed one first. Without any, it says a plan can be made first with `/<p>`, and goes on without a handoff only if the user wants.
-- **The interview**: `/<p>` (or a planning harness alone) asks its questions in the conversation before the first role starts, because the roles cannot ask the user. The answers are saved to `interview.md` in the topic folder and given to every role.
-- **Where the documents go**: `docs/<p>/<topic>/` holds `interview.md`, one document per role and `handoff.md`. They are meant to be kept and reviewed, like other project documents; whether to commit them is the user's decision.
+- **Order of use for a pair**: first `/<p> <topic>` settles the decisions; then `/<e>` builds from them. Each run of `/<e>` looks for the handoffs in `<outputsDir of p>/*/handoff.md`: with one, it uses it; with several, it asks which one and offers the most recently changed one first. Without any, it says a plan can be made first with `/<p>`, and goes on without a handoff only if the user wants.
+- **The interview**: `/<p>` (or a planning harness alone) asks its questions in the conversation before the research starts, because the roles cannot ask the user. The user's words are saved verbatim to `00_input.md` in the topic folder and given to every role.
+- **Where the documents go**: `.work/plan/<NN>-<topic>/` holds `00_input.md` (with the user's decision), the research, the options, the review and `handoff.md`; `.work/plan/decisions.md` lists every decided topic. They are not committed by default ("Process notes in .work/").
 - **The handoff**: `handoff.md` always has the same four sections: confirmed decisions, tasks, open items and references. The execution team follows its confirmed decisions and tasks, and reports a conflict as an open question instead of reopening a decision.
 - **Already installed harnesses**: `/harness-kit:edit` links two installed harnesses, unlinks them, or adds a new planning or execution team linked to an installed one, in one preview.
 
@@ -157,10 +176,10 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | Yes | Records which files belong to which harness and the blueprint each was built from, so `/harness-kit:edit` (and later versions of harness-kit) can change them safely. **The record contains the user's original request text verbatim**: tell the user so they can check they are comfortable sharing it |
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
 | `.claude/harness-kit/backups/` | No | The previous versions of the files an edit replaced or deleted. harness-kit puts a `.gitignore` there, so git ignores them |
-| `work/<name>/` | The user's call | It is the user's own content produced by the harness |
-| `docs/<name>/` (planning harness) | The user's call | The planning documents and handoffs are meant to be kept and reviewed like other project documents, so they are often committed; the user decides |
+| `.work/` | No, by default | The process notes of the tasks and topics. harness-kit puts a `.gitignore` there; the user deletes it to commit the notes (for example the planning decisions) |
+| `work/<name>/`, `docs/<name>/` (harnesses from before 0.2.0) | The user's call | The outputs of earlier runs; harness-kit never moves or deletes them |
 
-If the project runs a lint or format check over the whole folder (for example `eslint .` or `prettier --check .`), the files under `.claude/` are written in Claude Code's formats, not in the project's style, so the check may list them. Tell the user they can add `.claude/` (and `work/` if they commit it) to that tool's ignore list (for example `.prettierignore`, or `ignores` in `eslint.config.js`). harness-kit does not change those files.
+If the project runs a lint or format check over the whole folder (for example `eslint .` or `prettier --check .`), the files under `.claude/` are written in Claude Code's formats, not in the project's style, so the check may list them. Tell the user they can add `.claude/` (and `.work/` if they commit it) to that tool's ignore list (for example `.prettierignore`, or `ignores` in `eslint.config.js`). harness-kit does not change those files.
 
 ### Changing the harness later
 

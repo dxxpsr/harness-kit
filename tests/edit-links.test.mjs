@@ -114,7 +114,7 @@ test('a removed file the user edited says the backup keeps it; a file already go
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   assert.equal(entryOf(plan, planner)?.reason, "The harness 'feature' is removed, so this file moves to the backup. You edited it after it was installed; the backup keeps your version.");
   assert.equal(entryOf(plan, tester), undefined);
-  assert.equal(plan.editContext?.removed[0].files, 8);
+  assert.equal(plan.editContext?.removed[0].files, 10);
   removeTempProject(dir);
 });
 
@@ -320,7 +320,9 @@ test('a kind change of a linked harness: the plan side is LINK_NOT_MUTUAL, the i
   const pair = installed([planning, execution]);
   // The planning harness becomes an execution harness: the installed blog can no longer build from it.
   const { interview: _interview, outputsDir: _outputsDir, links: _links, ...rest } = structuredClone(planning);
-  const asExecution = /** @type {Blueprint} */ ({ ...rest, kind: 'execution', workDir: 'work/blog-plan' });
+  const stages = ['spec', 'build', 'build', 'verify'];
+  const flow = rest.flow.map((f, i) => ({ ...f, stage: stages[i] }));
+  const asExecution = /** @type {Blueprint} */ ({ ...rest, flow, kind: 'execution', workDir: 'work/blog-plan' });
   const changed = computePlan(pair, asExecution, deps());
   assert.ok(changed.issues.some((i) => i.code === 'LINKED_PEER_NOT_IN_PLAN' && /makes it an execution harness, and links\.planFrom must name a planning harness/.test(i.message)), JSON.stringify(changed.issues));
   removeTempProject(pair);
@@ -349,15 +351,15 @@ test('a new planning harness linked to an installed execution harness needs that
 test('LINK_FOLDERS_OVERLAP: linked harnesses with the same or nested output folders, compared by segments and case', () => {
   const dir = installed(loadFeatureBlueprint());
   const execution = withLinks(loadFeatureBlueprint(), { planFrom: 'feature-plan' });
-  for (const outputsDir of ['work/feature', 'Work/Feature/plans', 'work']) {
+  for (const outputsDir of ['.work/sdd', '.Work/SDD/plans', '.work']) {
     const planning = withLinks({ ...loadPlanningBlueprint(), name: 'feature-plan', outputsDir }, { feeds: ['feature'] });
     const plan = computePlan(dir, [planning, execution], deps());
     assert.deepEqual([plan.ok, plan.digest], [false, ''], outputsDir);
     assert.deepEqual(plan.issues.map((i) => [i.code, i.path]), [['LINK_FOLDERS_OVERLAP', undefined]], outputsDir);
-    assert.equal(plan.issues[0].message, `The output folders of the linked harnesses 'feature-plan' and 'feature' overlap: '${outputsDir}' (outputsDir of 'feature-plan') and 'work/feature' (workDir of 'feature'). Give each harness its own folder, neither inside the other, such as docs/<planning name> and work/<execution name>.`);
+    assert.equal(plan.issues[0].message, `The output folders of the linked harnesses 'feature-plan' and 'feature' overlap: '${outputsDir}' (outputsDir of 'feature-plan') and '.work/sdd' (workDir of 'feature'). Give each harness its own folder, neither inside the other, such as .work/plan for the planning harness and .work/sdd for the execution harness.`);
   }
   // A sibling folder with a shared prefix does not overlap.
-  const sibling = withLinks({ ...loadPlanningBlueprint(), name: 'feature-plan', outputsDir: 'work/feature-plan' }, { feeds: ['feature'] });
+  const sibling = withLinks({ ...loadPlanningBlueprint(), name: 'feature-plan', outputsDir: '.work/sdd-plan' }, { feeds: ['feature'] });
   assert.equal(computePlan(dir, [sibling, execution], deps()).ok, true);
   removeTempProject(dir);
 });
@@ -366,7 +368,7 @@ test('LINK_FOLDERS_OVERLAP also holds between a plan blueprint and an installed 
   const [planning, execution] = loadBlogPair();
   const dir = installed([planning, execution]);
   // The execution harness moves into the planning harness's folder while the installed planning harness stays as it is.
-  const plan = computePlan(dir, { ...structuredClone(execution), workDir: 'docs/blog-plan/written' }, deps());
+  const plan = computePlan(dir, { ...structuredClone(execution), workDir: '.work/plan/written' }, deps());
   assert.deepEqual(plan.issues.map((i) => i.code), ['LINK_FOLDERS_OVERLAP']);
   removeTempProject(dir);
 });

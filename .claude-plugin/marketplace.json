@@ -11,7 +11,7 @@
     {
       "name": "harness-kit",
       "source": "./",
-      "description": "Turns a plain-language goal into a reviewed, project-scoped Claude Code agent team (role agents, playbook skills, an entry command, vetted hooks and .env protection), installed only after you approve the exact preview."
+      "description": "Turns a plain-language goal into a reviewed, project-scoped Claude Code agent team that works spec-first and test-first (role agents, playbook skills, an orchestrator command, vetted hooks and .env protection), installed only after you approve the exact preview."
     }
   ]
 }

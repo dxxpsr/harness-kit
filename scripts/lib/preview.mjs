@@ -1,10 +1,13 @@
 // @ts-check
 // Preview text shown to the user before approval. Everything the install will do must be visible here, because the approval code covers exactly this plan.
-import { agentNameOf, conventionsNameOf, outputDirOf } from './blueprint.mjs';
+import {
+  agentNameOf, conventionsNameOf, fixRoundsOf, isTddHarness, outputDirOf, stepFileOf, verifyCommandsOf,
+} from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath, scopeLabel } from './recipes.mjs';
 import { renderSettingsAdditions } from './render.mjs';
 import { linkedPeerOf } from './links.mjs';
-import { HANDOFF_FILE, INTERVIEW_FILE } from './constants.mjs';
+import { DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, WORK_GITIGNORE, WORK_ROOT } from './constants.mjs';
+import { freezePointsOf, isUnderWork, taskDirOf, toolPathOf } from './orchestrator.mjs';
 import { BACKUPS_DIR } from './apply.mjs';
 import { describeChanges } from './changes.mjs';
 import { formatHunks, lineDiff } from './diff.mjs';
@@ -84,6 +87,81 @@ function conventionsLines(harnessName, conventions, lang) {
 }
 
 /**
+ * The workflow of a harness as the preview's one line: the leader's checks and gates between the agents' steps, each
+ * step with its stage and the file it writes, so the user sees who works when, where the results go and where the run
+ * stops for them.
+ * @param {Blueprint} bp
+ * @param {Blueprint | undefined} peer the linked harness, when the plan has one
+ * @param {Lang} lang
+ * @returns {string[]}
+ */
+function workflowSteps(bp, peer, lang) {
+  const dir = taskDirOf(bp);
+  const rounds = fixRoundsOf(bp);
+  /** @type {string[]} */
+  const steps = [];
+  /** @param {import('./types.mjs').FlowStep} f */
+  const key = (f) => (f.stage === 'verify' ? 'preview.workflow.stepFixRounds'
+    : f.stage === 'review' ? 'preview.workflow.stepRevisionRounds' : 'preview.workflow.step');
+  /** @param {import('./types.mjs').FlowStep} f */
+  const stepText = (f) => t(lang, key(f), {
+    role: f.role, stage: t(lang, `stage.${f.stage}`),
+    path: `${dir}/${f.stage === 'research' ? `${String(f.step).padStart(2, '0')}_${f.role}_<angle>.md` : stepFileOf(f)}`,
+    rounds,
+  });
+  const flow = [...bp.flow].sort((a, b) => a.step - b.step);
+  if (bp.kind === 'planning') {
+    steps.push(t(lang, 'preview.workflow.statusCheck'), t(lang, 'preview.workflow.interview', { path: `${dir}/${INPUT_FILE}` }));
+    for (const f of flow) {
+      if (f.stage === 'record') steps.push(t(lang, 'preview.workflow.decision'));
+      steps.push(stepText(f));
+    }
+    return steps;
+  }
+  steps.push(t(lang, 'preview.workflow.taskCheck', { path: `${dir}/${INPUT_FILE}` }));
+  if (peer !== undefined) steps.push(t(lang, 'preview.workflow.handoff', { path: `${taskDirOf(peer)}/${HANDOFF_FILE}` }));
+  const freezes = freezePointsOf(bp);
+  for (const f of flow) {
+    steps.push(stepText(f));
+    if (f.stage === 'spec') steps.push(t(lang, 'preview.workflow.approval'));
+    if (freezes.some((p) => p.after === f)) steps.push(t(lang, 'preview.workflow.freeze'));
+  }
+  steps.push(t(lang, 'preview.workflow.report'));
+  return steps;
+}
+
+/**
+ * The method block: the folder, whether it is committed, the gates, the test-first commands, the rounds and the helper
+ * script. Commands and paths are shown exactly as the generated files hold them.
+ * @param {Blueprint} bp
+ * @param {Lang} lang
+ * @returns {string[]}
+ */
+function methodLines(bp, lang) {
+  const root = outputDirOf(bp);
+  /** @type {string[]} */
+  const out = [];
+  if (bp.kind === 'planning') {
+    out.push(t(lang, 'preview.method.topicFolder', { dir: taskDirOf(bp), decisions: `${root}/${DECISIONS_FILE}` }));
+  } else {
+    out.push(t(lang, 'preview.method.taskFolder', { dir: taskDirOf(bp) }));
+  }
+  if (isUnderWork(bp)) out.push(t(lang, 'preview.method.notCommitted', { path: WORK_GITIGNORE, root: WORK_ROOT }));
+  if (bp.kind === 'planning') {
+    out.push(t(lang, 'preview.method.revisionRounds', { count: fixRoundsOf(bp) }));
+    return out.map((l) => `- ${l}`);
+  }
+  out.push(t(lang, 'preview.method.approval'));
+  if (isTddHarness(bp)) {
+    out.push(t(lang, 'preview.method.testFirst', { command: bp.tdd?.testCommand ?? '' }));
+    out.push(t(lang, 'preview.method.verify', { commands: verifyCommandsOf(bp).join(' · ') }));
+  }
+  out.push(t(lang, 'preview.method.fixRounds', { count: fixRoundsOf(bp) }));
+  out.push(t(lang, 'preview.method.tool', { path: toolPathOf(bp) }));
+  return out.map((l) => `- ${l}`);
+}
+
+/**
  * The blocks of one harness: roles, interview (planning), workflow, links (linked pair), code conventions and hooks.
  * Every block starts with an empty line. `peers` are the other blueprints of the plan (empty for a single harness, so
  * no link block or plan handoff step appears).
@@ -97,7 +175,10 @@ function conventionsLines(harnessName, conventions, lang) {
 function harnessLines(bp, peers, recipes, lang) {
   const out = [];
   out.push('', t(lang, 'preview.section.roles'));
-  for (const r of bp.roles) out.push(`- ${agentNameOf(bp.name, r.id)} · ${r.responsibility} · ${r.tools.join(', ')}`);
+  for (const r of bp.roles) {
+    const model = t(lang, 'preview.role.model', { model: r.model ?? 'inherit' });
+    out.push(`- ${agentNameOf(bp.name, r.id)} · ${r.responsibility} · ${r.tools.join(', ')} · ${model}`);
+  }
 
   // Every question is shown in full: the entry skill asks exactly these, so the user approves each one.
   const isPlanning = bp.kind === 'planning';
@@ -112,16 +193,16 @@ function harnessLines(bp, peers, recipes, lang) {
 
   out.push('', t(lang, 'preview.section.workflow'));
   const dir = outputDirOf(bp);
-  const steps = [...bp.flow].sort((a, b) => a.step - b.step).map((s) => `${s.role} (${dir}/<topic>/${s.output})`);
-  if (isPlanning) steps.unshift(t(lang, 'preview.workflow.interview', { path: `${dir}/<topic>/${INTERVIEW_FILE}` }));
-  if (!isPlanning && peer !== undefined) steps.unshift(t(lang, 'preview.workflow.handoff', { path: `${outputDirOf(peer)}/<topic>/${HANDOFF_FILE}` }));
-  out.push(t(lang, 'preview.workflow.line', { name: bp.name, steps: steps.join(' → ') }));
+  // The command and the arrows are the same in every language, so the line is joined here, not in the catalog.
+  out.push([`/${bp.name}`, ...workflowSteps(bp, peer, lang)].join(' → '));
+
+  out.push('', t(lang, 'preview.section.method'), ...methodLines(bp, lang));
 
   if (peer !== undefined) {
     out.push('', t(lang, 'preview.section.links'));
     out.push(isPlanning
-      ? t(lang, 'preview.links.feeds', { peer: peer.name, file: HANDOFF_FILE, dir })
-      : t(lang, 'preview.links.buildsFrom', { peer: peer.name, path: `${outputDirOf(peer)}/<topic>/${HANDOFF_FILE}` }));
+      ? t(lang, 'preview.links.feeds', { peer: peer.name, file: HANDOFF_FILE, dir: taskDirOf(bp) })
+      : t(lang, 'preview.links.buildsFrom', { peer: peer.name, path: `${taskDirOf(peer)}/${HANDOFF_FILE}` }));
   }
 
   if (bp.conventions) out.push('', ...conventionsLines(bp.name, bp.conventions, lang));

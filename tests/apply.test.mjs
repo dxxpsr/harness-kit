@@ -43,7 +43,7 @@ test('installing into an empty project creates all files and records, with no va
   const r = applyPlan(dir, computePlan(dir, bp, deps(dir)));
   assert.equal(r.ok, true);
   assert.equal(r.rolledBack, false);
-  assert.equal(r.written.length, 13); // 10 rendered + 2 records + 1 settings
+  assert.equal(r.written.length, 16); // 13 rendered (method skill, helper script and .work/.gitignore included) + 2 records + 1 settings
   assert.deepEqual(validateProject(dir).filter((i) => i.level === 'error'), []);
   removeTempProject(dir);
 });
@@ -306,7 +306,7 @@ test('apply writes a shared harness hook script with its record, and a failed in
   assert.equal(readText(dir, SCRIPT), fakes.get('fake-format')?.scriptSource);
   const rec = JSON.parse(readText(dir, '.claude/harness-kit/_project.json'));
   assert.deepEqual(rec.scriptUsers, { [SCRIPT]: ['feature'] });
-  assert.deepEqual(rec.files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, SCRIPT]);
+  assert.deepEqual(rec.files.map((/** @type {{ path: string }} */ f) => f.path), [GUARD, SCRIPT, '.work/.gitignore']);
   assert.deepEqual(validateProject(dir).filter((i) => i.level === 'error'), []);
   removeTempProject(dir);
 });
@@ -326,7 +326,7 @@ test('a pair installs both harnesses in one apply, writes both records, and dele
   const r = applyPlan(dir, computePlan(dir, loadBlogPair(), deps(dir)), { draftPaths: DRAFTS });
   assert.equal(r.ok, true, JSON.stringify(r.issues));
   assert.deepEqual(r.issues, []);
-  assert.equal(r.written.length, 19); // 15 rendered + 3 records + 1 settings
+  assert.equal(r.written.length, 22); // 18 rendered (blog's method skill and helper script, .work/.gitignore once) + 3 records + 1 settings
   for (const rel of ['.claude/skills/blog-plan/SKILL.md', '.claude/skills/blog/SKILL.md', '.claude/agents/blog-writer.md', '.claude/agents/blog-plan-reviewer.md']) {
     assert.ok(existsSync(join(dir, rel)), rel);
   }

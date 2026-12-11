@@ -585,17 +585,17 @@ test('a deleted file is not counted as existing by the plan\'s file checks', () 
   removeTempProject(dir);
 });
 
-test('non-edit plans are byte-identical to phase 3: pinned approval codes and preview hashes of the fixtures', () => {
-  // Pinned from the phase 3 code (commit 60643b4) for these exact inputs. Why pinned: phase 4 must not change what an
-  // install previews or which code approves it; a change here needs a deliberate decision, not a side effect.
+test('install plans are pinned: approval codes and preview hashes of the fixtures', () => {
+  // Pinned from harness-kit 0.2.0 (the spec-first render) for these exact inputs. Why pinned: what an install previews
+  // and which code approves it must not change as a side effect; a change here needs a deliberate decision and a re-pin.
   const sha = (/** @type {string} */ text) => createHash('sha256').update(text).digest('hex');
   const [planning, execution] = loadBlogPair();
   /** @type {Array<[string, Blueprint | Blueprint[], Record<string, string>, string, string]>} */
   const cases = [
-    ['feature', loadFeatureBlueprint(), {}, '1e409ae822e7', 'd7ef7f36c1a96cb286a864ddebe89d2b7a5963451fb3d8c7f38fd7f558335731'],
-    ['feature-conventions', loadConventionsBlueprint(), CONVENTIONS_PROJECT_FILES, '6d948ad15179', '8356124fe9d5480dcb74ba3adcc8a5353418cf6374c291df856fd72347c1206b'],
-    ['blog-plan', loadPlanningBlueprint(), {}, '8cf2ebdd4010', '3c75d5fda5eedf347d11e0bab073890ad9eaad7937da8a1bdc6110ddb0a0b960'],
-    ['blog pair', [planning, execution], {}, 'f2dfc54011cf', 'fdff71595cd564df4610b296416c07a03636d41c7d7876ce82530bff9701990a'],
+    ['feature', loadFeatureBlueprint(), {}, 'e4d06577e675', 'b1886921cf5dd582387876338bb39a10f9dcb15b0a181fd211f70080b38e9f90'],
+    ['feature-conventions', loadConventionsBlueprint(), CONVENTIONS_PROJECT_FILES, '41d9c3591287', '79b0e510b5322f3c8427b7f5d02113a3bab63785e1f50aa1fdc884cfcaa4ab99'],
+    ['blog-plan', loadPlanningBlueprint(), {}, 'a0b78505b02a', '9a04c0ed2f02497c286cafbd74b9cf8e261d6dfd4215c827abf2e655268c61df'],
+    ['blog pair', [planning, execution], {}, '4c07899ffb7f', '0e743258c143f76b3e8a8145c3ee1e898f4bd423c50083452da4e42d68f63b0f'],
   ];
   for (const [name, input, files, digest, previewSha] of cases) {
     const dir = makeTempProject(files);
@@ -607,9 +607,9 @@ test('non-edit plans are byte-identical to phase 3: pinned approval codes and pr
   const bp = loadFeatureBlueprint();
   const dir = installed(bp);
   const again = computePlan(dir, bp, deps({ edit: false, now: INSTALLED_AT }));
-  assert.deepEqual([again.digest, sha(formatPreview(bp, again, recipes))], ['910572a4460a', '0d76b7317b49e51e22308abfc81679f2c0301c6c3290a857321e387ae699d52f']);
+  assert.deepEqual([again.digest, sha(formatPreview(bp, again, recipes))], ['cdb9c13e2707', '63565aac2f774966857dd4a4016938decd80ff4ebda07091e72e9b2809acbef7']);
   const other = { ...bp, name: 'other' };
   const second = computePlan(dir, other, deps({ edit: false, now: INSTALLED_AT }));
-  assert.deepEqual([second.digest, sha(formatPreview(other, second, recipes))], ['5536dddd3c78', 'f48612f0609774d95071fd40f0742b4fecab4fc82b5535381277199aa7bbf741']);
+  assert.deepEqual([second.digest, sha(formatPreview(other, second, recipes))], ['c8535b1cd477', 'e7fb4ede1c7aaf83ccaf0cb50bd593ec3de8f5de592b1cadd8f0cac29069665c']);
   removeTempProject(dir);
 });

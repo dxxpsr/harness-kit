@@ -4,7 +4,7 @@
 // Why: the harness sections of the preview show the harness as it will be, which does not say what is different; this
 // summary lets the user check that the edit changes what they asked for and nothing else.
 import { isDeepStrictEqual } from 'node:util';
-import { agentNameOf, outputDirOf } from './blueprint.mjs';
+import { agentNameOf, fixRoundsOf, outputDirOf } from './blueprint.mjs';
 import { scopeLabel } from './recipes.mjs';
 import { kindText, recipeText, t } from './messages.mjs';
 
@@ -16,11 +16,11 @@ import { kindText, recipeText, t } from './messages.mjs';
 /** @typedef {'same' | 'changed' | 'added'} PairState how a new hook was paired with a previous one */
 
 /** The role fields a `~ role` line names, in this order. */
-const ROLE_FIELDS = /** @type {const} */ (['title', 'description', 'responsibility', 'tools', 'body', 'playbook']);
+const ROLE_FIELDS = /** @type {const} */ (['title', 'description', 'responsibility', 'tools', 'body', 'playbook', 'model', 'area']);
 /** The entry fields a `~ entry` line names, in this order (the words for them are `changes.field.<field>`). */
 const ENTRY_FIELDS = /** @type {const} */ (['description', 'body', 'argumentHint']);
 /** The flow step fields a `~ workflow step` line names (the role and the step number are its order). */
-const STEP_FIELDS = /** @type {const} */ (['input', 'output']);
+const STEP_FIELDS = /** @type {const} */ (['stage', 'input', 'output']);
 
 /**
  * The words of the fields a change line names, joined with `, `.
@@ -210,6 +210,16 @@ export function describeChanges(prev, next, recipes, lang = 'en') {
 
   if (outputDirOf(prev) !== outputDirOf(next)) {
     out.push(`~ ${t(lang, 'changes.outputFolder', { before: outputDirOf(prev), after: outputDirOf(next) })}`);
+  }
+  if (fixRoundsOf(prev) !== fixRoundsOf(next)) {
+    out.push(`~ ${t(lang, 'changes.fixRounds', { before: fixRoundsOf(prev), after: fixRoundsOf(next) })}`);
+  }
+  // The commands are shown as written (they run as is); the word for no commands follows the language.
+  const tddText = (/** @type {Blueprint} */ bp) => (bp.tdd
+    ? [bp.tdd.testCommand, ...(bp.tdd.verifyCommands ?? [])].join(' · ')
+    : t(lang, 'changes.tddNone'));
+  if (!isDeepStrictEqual(prev.tdd ?? null, next.tdd ?? null)) {
+    out.push(`~ ${t(lang, 'changes.tdd', { before: tddText(prev), after: tddText(next) })}`);
   }
   return out.length > 0 ? out : [t(lang, 'changes.none')];
 }

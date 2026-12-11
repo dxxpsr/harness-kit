@@ -32,18 +32,19 @@ Each command recipe's script is copied once into `.claude/hooks/harness-kit/` an
 ## `output-check` goes on roles that produce file outputs
 
 - Candidates are the roles that write an output file in `flow`, which in practice is every role.
-- Put an `output-check` on the role that produces the final deliverable (usually the last step, such as the reviewer), and on every other role where a missing checklist item would break the next step (for example a plan handed over without acceptance criteria). One `output-check` per role is enough: a second one on the same role repeats the same check. In the feature example only the reviewer has one: the reviewer reads the plan, the changes and the test report itself, so a gap in an earlier file surfaces in the review.
+- Put an `output-check` on the spec role (a spec handed to the user without failure branches or open questions costs a round with the user), on the tests and verify role, on the build roles, and on every other role where a missing checklist item would break the next step. One `output-check` per role is enough: a second one on the same role repeats the same check.
+- **A role with two steps** labels its checklist items by step (`Spec: ...`, `Contract: ...`; `Tests: ...`, `Verify: ...`; `Options: ...`, `Record: ...`), and its completion report says which step it did. The hook judges only the items of the step the agent reports, so the first step is not sent back for the second step's items (`writing-skills.md`).
 - **The checklist comes from that role's playbook.** Copy the items of the playbook's `## Checklist` section into `params.checklist` verbatim: the same wording, the same order, at most 10 items.
 - Why verbatim: the hook does not open any files. It reads only the agent's final message (`last_assistant_message`) and checks it against the checklist. The playbook's completion report repeats every checklist item with done or not done, so the hook can judge it. If the wording differs, the hook may send the agent back for work it already did.
 - Good items are short phrases that the agent can report as done or not done: `Changed files listed`, `Tests pass`, `Acceptance criteria checked`. Do not use file paths, commands or multi-line text.
-- **In a planning harness, put an `output-check` on every role.** Each document feeds the later documents and the handoff, so a gap is cheapest to catch where it is written. The checklist of each role that writes a document other than `handoff.md` includes `Decision rationale section filled in` and `Open items section filled in`. The checklist of the role that writes `handoff.md` covers its four sections (`Confirmed decisions section filled in`, `Tasks section filled in`, `Open items section filled in`, `References section filled in`), together with its review items. Without an `output-check` on that role, `plan` warns `BP_HANDOFF_UNCHECKED` (`planning-harness.md`, "Hooks").
+- **In a planning harness, put an `output-check` on every role.** Each document feeds the later documents and the handoff, so a gap is cheapest to catch where it is written. The checklist of each role that writes a document other than `handoff.md` includes `Decision rationale section filled in` and `Open items section filled in`. The checklist of the role that writes `handoff.md` covers its four sections (`Confirmed decisions section filled in`, `Tasks section filled in`, `Open items section filled in`, `References section filled in`), each with the `Record: ` label when the role also writes the options. Without an `output-check` on that role, `plan` warns `BP_HANDOFF_UNCHECKED` (`planning-harness.md`, "Hooks").
 - Avoid scope `entry`. It judges the main conversation's final message, and it can fire whenever the main conversation stops while `/<name>` is active, including at user checkpoints, which pushes Claude to continue instead of waiting for the user. Use role scope.
 
 Example (`hooks[]` entry for the feature reviewer):
 
 ```text
-{ "recipe": "output-check", "scope": "role:reviewer",
-  "params": { "checklist": ["Every changed file reviewed", "Acceptance criteria checked", "Findings ranked by severity"] } }
+{ "recipe": "output-check", "scope": "role:implementer",
+  "params": { "checklist": ["Acceptance tests pass", "Unit tests added first", "No acceptance test changed", "Notes written"] } }
 ```
 
 Planning roles have no `Bash` and change no code, so the recipes below do not apply to them. The execution harness of a linked pair gets its hooks by the same rules as any execution harness.

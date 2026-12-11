@@ -19,7 +19,7 @@ import { hasMessage, issue, issueAt } from './messages.mjs';
 // so a half-finished install never has a record, agent or hook registration that points at a file not written yet.
 // `settings` is the kind of settings.json as an entry of a restore plan (other plans change it through `plan.settings`,
 // which is written after every entry): last here too, for the same reason.
-const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'agent', 'entry', 'record', 'settings'];
+const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'method', 'tool', 'agent', 'entry', 'workignore', 'record', 'settings'];
 // Delete order (edit plans), after every write: the reverse of the write order, so an entry or agent goes before the
 // skills and scripts it points at, and an interrupted apply never leaves a file pointing at one already removed.
 const DELETE_ORDER = [...KIND_ORDER].reverse();

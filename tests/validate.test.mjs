@@ -18,7 +18,7 @@ import { CONVENTIONS_PROJECT_FILES, loadBlogPair, loadConventionsBlueprint, make
 const recipes = loadRecipes(fileURLToPath(new URL('../recipes', import.meta.url)));
 const bp = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/feature.blueprint.json', import.meta.url)), 'utf8'));
 const rendered = renderHarness(bp, recipes);
-const okCtx = { skillNames: new Set(['feature', 'feature-planner-playbook', 'feature-implementer-playbook', 'feature-tester-playbook', 'feature-reviewer-playbook']), fileExists: () => true };
+const okCtx = { skillNames: new Set(['feature', 'feature-sdd', 'feature-planner-playbook', 'feature-implementer-playbook', 'feature-tester-playbook', 'feature-reviewer-playbook']), fileExists: () => true };
 /** @param {string} p @param {string} content @param {boolean} [owned] */
 const agent = (p, content, owned = true) => ({ path: `.claude/agents/${p}.md`, content, owned });
 /**

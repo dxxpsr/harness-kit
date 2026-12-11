@@ -87,11 +87,11 @@ test('buildProjectRecord: protection settings and merging with the previous reco
   const adds = renderSettingsAdditions(bp, recipes);
   const rec = buildProjectRecord(null, files, adds, { kitVersion: '0.1.0' });
   assert.equal(rec.envProtection.enabled, adds.denyRules.length > 0);
-  assert.deepEqual(rec.files.map((f) => f.path), ['.claude/hooks/harness-kit/env-guard.mjs']);
+  assert.deepEqual(rec.files.map((f) => f.path), ['.claude/hooks/harness-kit/env-guard.mjs', '.work/.gitignore']);
   // Other files from the previous record stay, and for the same path the new hash wins
   const prev = { ...rec, files: [{ path: 'old.mjs', kind: /** @type {const} */ ('hook-script'), sha256: 'x' }, { path: rec.files[0].path, kind: /** @type {const} */ ('hook-script'), sha256: 'stale' }] };
   const merged = buildProjectRecord(prev, files, adds, { kitVersion: '0.1.0' });
-  assert.deepEqual(merged.files.map((f) => f.path).sort(), ['.claude/hooks/harness-kit/env-guard.mjs', 'old.mjs']);
+  assert.deepEqual(merged.files.map((f) => f.path).sort(), ['.claude/hooks/harness-kit/env-guard.mjs', '.work/.gitignore', 'old.mjs']);
   assert.equal(merged.files.find((f) => f.path === rec.files[0].path)?.sha256, rec.files[0].sha256);
   // Previous protection is kept even when the additions are empty
   const kept = buildProjectRecord(rec, [], { denyRules: [], hooks: [] }, { kitVersion: '0.1.0' });

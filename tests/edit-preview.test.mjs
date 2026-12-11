@@ -90,22 +90,23 @@ test('an edit of one harness: the edit header, its change summary, then the harn
   const { plan, out } = editPreview(dir, withRole(bp, 'documenter'));
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   assert.ok(out.startsWith([
-    'Harness plan: feature  (edit · execution harness · 5 roles · 12 files · 1 hooks · project protection on)',
+    'Harness plan: feature  (edit · execution harness · 5 roles · 15 files · 1 hooks · project protection on)',
     '',
     '[Changes · feature]',
     '+ role documenter (feature-documenter · Writing the documentation (documenter.md))',
-    '~ workflow: planner → implementer → tester → reviewer ⇒ planner → implementer → tester → reviewer → documenter',
+    '~ workflow: planner → implementer → tester → reviewer ⇒ planner → implementer → tester → documenter → reviewer',
     '',
     '[Roles]',
-    '- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write',
+    '- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write · model: inherit',
   ].join('\n')), out);
   assert.ok(out.includes([
     '[Workflow]',
-    '/feature → planner (work/feature/<topic>/plan.md) → implementer (work/feature/<topic>/changes.md) → tester (work/feature/<topic>/test-report.md) → reviewer (work/feature/<topic>/review.md) → documenter (work/feature/<topic>/documenter.md) → user review',
+    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → documenter (build: .work/sdd/<task>/04_documenter_documenter.md) → reviewer (verification: .work/sdd/<task>/05_reviewer_review.md, up to 2 fix rounds) → report',
   ].join('\n')), out);
   // The replaced entry skill makes a backup; nothing the user edited, so no [Your edited files] block.
   assert.ok(out.includes([
     ' [update] .claude/skills/feature/SKILL.md',
+    ' [same] .work/.gitignore',
     ` [update] ${RECORD}`,
     ' [same] .claude/harness-kit/_project.json',
     '',
@@ -228,13 +229,14 @@ test('an edit of one side of an installed pair shows its links, rendered with th
   const next = withRole(execution, 'social');
   const { plan, out } = editPreview(dir, next);
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
-  assert.ok(out.startsWith('Harness plan: blog  (edit · execution harness · 3 roles · 8 files · 2 hooks · project protection on)\n'), out);
+  assert.ok(out.startsWith('Harness plan: blog  (edit · execution harness · 3 roles · 11 files · 2 hooks · project protection on)\n'), out);
   assert.ok(out.includes([
     '[Workflow]',
-    '/blog → plan handoff (docs/blog-plan/<topic>/handoff.md) → writer (work/blog/<topic>/draft.md) → editor (work/blog/<topic>/final.md) → social (work/blog/<topic>/social.md) → user review',
-    '',
+    '/blog → task check (.work/sdd/<task>/00_input.md) → plan handoff (.work/plan/<NN>-<topic>/handoff.md) → writer (spec: .work/sdd/<task>/01_writer_draft.md) → user approval → freeze → editor (build: .work/sdd/<task>/02_editor_final.md) → social (build: .work/sdd/<task>/03_social_social.md) → writer (verification: .work/sdd/<task>/04_writer_check.md, up to 2 fix rounds) → report',
+  ].join('\n')), out);
+  assert.ok(out.includes([
     '[Links]',
-    'builds from /blog-plan: reads docs/blog-plan/<topic>/handoff.md before step 1',
+    'builds from /blog-plan: reads .work/plan/<NN>-<topic>/handoff.md in its task check',
   ].join('\n')), out);
   removeTempProject(dir);
 });
@@ -255,7 +257,7 @@ test('several harnesses: one header naming what happens to each, a change summar
     '',
     '[Changes · blog]',
     '+ role social (blog-social · Writing the documentation (social.md))',
-    '~ workflow: writer → editor ⇒ writer → editor → social',
+    '~ workflow: writer → editor → writer ⇒ writer → editor → social → writer',
     '',
     '== blog-plan  (planning harness · 4 roles · 4 hooks)',
     '',
@@ -263,7 +265,7 @@ test('several harnesses: one header naming what happens to each, a change summar
   ].join('\n')), out);
   assert.ok(out.includes([
     '[Links]',
-    'feeds /blog: each run of /blog starts from a handoff.md in docs/blog-plan/<topic>/',
+    'feeds /blog: each run of /blog starts from a handoff.md in .work/plan/<NN>-<topic>/',
     '',
     '[Hooks · owned by this harness]',
     '1. Output check · Stop · analyst scope', ...OUTPUT_CHECK,
@@ -279,7 +281,7 @@ test('an installed harness and a new one: edit and install in the header, and no
   const planning = loadPlanningBlueprint();
   const { plan, out } = editPreview(dir, [withRole(bp, 'documenter'), planning]);
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
-  assert.ok(out.startsWith('Harness plan: edit feature; install blog-plan  (2 harnesses · 21 files · project protection on)\n\n[Changes · feature]\n'), out);
+  assert.ok(out.startsWith('Harness plan: edit feature; install blog-plan  (2 harnesses · 24 files · project protection on)\n\n[Changes · feature]\n'), out);
   assert.ok(!out.includes('[Changes · blog-plan]'));
   assert.ok(out.includes('\n== feature  (execution harness · 5 roles · 1 hooks)\n'));
   assert.ok(out.includes('\n== blog-plan  (planning harness · 4 roles · 4 hooks)\n'));
@@ -352,7 +354,7 @@ test('a removal with an edit: remove in the header, the removed line after the c
     '[Changes · blog-plan]',
     '~ links: feeds /blog ⇒ none',
     '',
-    '== removed: blog  (execution harness · its 5 files move to the backup)',
+    '== removed: blog  (execution harness · its 7 files move to the backup)',
     '',
     '== blog-plan  (planning harness · 4 roles · 4 hooks)',
     '',
@@ -379,9 +381,9 @@ test('a removal-only plan previews without a blueprint: header, removed line, th
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const lines = out.split('\n');
   assert.deepEqual(lines.slice(0, 8), [
-    'Harness plan: remove feature  (1 harnesses · 9 files · project protection already installed, kept)',
+    'Harness plan: remove feature  (1 harnesses · 11 files · project protection already installed, kept)',
     '',
-    '== removed: feature  (execution harness · its 9 files move to the backup)',
+    '== removed: feature  (execution harness · its 11 files move to the backup)',
     '',
     '[Project protection (shared) · installed once, kept when harnesses are removed]',
     ' already installed in this project; removing harnesses keeps it as it is',
@@ -394,7 +396,7 @@ test('a removal-only plan previews without a blueprint: header, removed line, th
   off.projectBaseline = { envProtection: false, envExceptions: [] };
   const bare = installed(off);
   const unprotected = removalPreview(bare, [], ['feature']).out;
-  assert.ok(unprotected.startsWith('Harness plan: remove feature  (1 harnesses · 9 files · project protection off)\n'), unprotected);
+  assert.ok(unprotected.startsWith('Harness plan: remove feature  (1 harnesses · 11 files · project protection off)\n'), unprotected);
   assert.ok(unprotected.includes('\n[Project protection (shared) · installed once, kept when harnesses are removed]\n (off)\n'), unprotected);
   removeTempProject(dir);
   removeTempProject(bare);

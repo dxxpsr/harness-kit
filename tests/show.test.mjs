@@ -41,7 +41,7 @@ test('show reports the record and every harness file as unchanged right after an
   if (!r.ok) return;
   assert.deepEqual([r.report.name, r.report.kind, r.report.createdAt, r.report.updatedAt, r.report.links], ['feature', 'execution', NOW, NOW, null]);
   assert.deepEqual(r.report.blueprint, bp);
-  assert.equal(r.report.files.length, 9);
+  assert.equal(r.report.files.length, 11);
   for (const f of r.report.files) {
     assert.deepEqual([f.state, f.custom, f.currentSha256, f.renderChanged], ['unchanged', false, hashContent(readText(dir, f.path)), false]);
   }
