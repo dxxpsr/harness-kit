@@ -1119,14 +1119,25 @@ test('the names and versions in plugin.json and marketplace.json match', () => {
   assert.ok(Array.isArray(market.plugins) && market.plugins.length === 1);
   const entry = /** @type {Record<string, unknown>} */ (market.plugins[0]);
   assert.equal(entry.name, plugin.name);
-  assert.equal(entry.version, plugin.version);
+  // The version lives in plugin.json only: the docs say not to set it in both places (plugin.json wins on a conflict).
+  assert.equal('version' in entry, false);
   assert.equal(entry.source, './');
   // kit.mjs reads its version from plugin.json for the install records, so package.json must not drift from it.
   assert.equal(plugin.version, pkg.version);
-  assert.deepEqual(plugin.author, { name: 'harness-kit contributors' });
-  assert.deepEqual(market.owner, { name: 'harness-kit contributors' });
-  // The license is decided by the user in phase 5; shipping a guessed one would be wrong.
-  assert.equal('license' in plugin, false);
+  const owner = { name: 'dxxpsr', url: 'https://github.com/dxxpsr' };
+  assert.deepEqual(plugin.author, owner);
+  assert.deepEqual(market.owner, owner);
+  assert.equal(plugin.homepage, 'https://github.com/dxxpsr/harness-kit');
+  assert.equal(plugin.repository, 'https://github.com/dxxpsr/harness-kit');
+  // MIT, chosen by the user on 2026-12-11; the LICENSE file and the manifests must agree.
+  assert.equal(plugin.license, 'MIT');
+  assert.equal(pkg.license, 'MIT');
+  assert.ok(read('LICENSE').startsWith('MIT License\n'), 'LICENSE must be the MIT license text');
+  // The READMEs install from the published repository, not from a local path.
+  for (const readme of ['README.md', 'README.ko.md']) {
+    assert.ok(read(readme).includes('/plugin marketplace add dxxpsr/harness-kit\n'), `${readme} must install from GitHub`);
+    assert.ok(read(readme).includes('https://github.com/dxxpsr/harness-kit.git'), `${readme} must give the HTTPS address`);
+  }
 });
 
 test('the docs set no limit on the role count, the hook count or design questions', () => {

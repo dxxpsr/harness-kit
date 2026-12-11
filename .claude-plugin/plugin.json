@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "description": "Turns a plain-language goal into a reviewed, project-scoped Claude Code agent team (role agents, playbook skills, an entry command, vetted hooks and .env protection), installed only after you approve the exact preview.",
   "author": {
-    "name": "harness-kit contributors"
+    "name": "dxxpsr",
+    "url": "https://github.com/dxxpsr"
   },
+  "homepage": "https://github.com/dxxpsr/harness-kit",
+  "repository": "https://github.com/dxxpsr/harness-kit",
+  "license": "MIT",
   "keywords": ["harness", "agents", "skills", "hooks", "claude-code"]
 }

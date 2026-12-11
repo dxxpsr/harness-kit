@@ -34,14 +34,17 @@ The generated harness works without harness-kit: teammates who clone the reposit
 
 ## Install
 
-From a local copy of this repository, inside Claude Code:
+Inside Claude Code:
 
 ```text
-/plugin marketplace add /path/to/harness-kit
+/plugin marketplace add dxxpsr/harness-kit
 /plugin install harness-kit@harness-kit
 ```
 
-To try the plugin while developing it, without installing, start Claude Code with:
+- `dxxpsr/harness-kit` is cloned over SSH first. Without an SSH key for GitHub, add the marketplace by its full address instead: `/plugin marketplace add https://github.com/dxxpsr/harness-kit.git` (or set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`).
+- A new version reaches you when you update the plugin: `claude plugin update harness-kit@harness-kit` in a shell, or `/plugin`, the Installed tab, Update now. Automatic updates for this marketplace are off until you turn them on in `/plugin`, the Marketplaces tab.
+
+To try a local copy while developing it, without installing, start Claude Code with:
 
 ```bash
 claude --plugin-dir /path/to/harness-kit
@@ -350,4 +353,4 @@ tests/               node:test suites and fixtures
 
 ## License
 
-Not decided yet.
+MIT. See [LICENSE](LICENSE).

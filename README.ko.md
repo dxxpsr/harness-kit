@@ -34,14 +34,17 @@ harness-kit은 목표를 분석해 일에 필요한 만큼 역할을 나누고, 
 
 ## 설치
 
-이 저장소를 로컬에 받은 뒤 Claude Code에서 실행합니다.
+Claude Code에서 실행합니다.
 
 ```text
-/plugin marketplace add /path/to/harness-kit
+/plugin marketplace add dxxpsr/harness-kit
 /plugin install harness-kit@harness-kit
 ```
 
-개발 중에 설치하지 않고 시험해 보려면 Claude Code를 이렇게 시작합니다.
+- `dxxpsr/harness-kit`은 먼저 SSH로 받아 옵니다. GitHub용 SSH 키가 없으면 전체 주소로 추가하십시오: `/plugin marketplace add https://github.com/dxxpsr/harness-kit.git` (또는 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`을 설정합니다).
+- 새 버전은 플러그인을 업데이트할 때 받습니다. 셸에서는 `claude plugin update harness-kit@harness-kit`, Claude Code에서는 `/plugin`의 Installed 탭에서 Update now를 누릅니다. 이 마켓플레이스의 자동 업데이트는 `/plugin`의 Marketplaces 탭에서 켜기 전까지 꺼져 있습니다.
+
+로컬 사본을 개발하면서 설치 없이 시험해 보려면 Claude Code를 이렇게 시작합니다.
 
 ```bash
 claude --plugin-dir /path/to/harness-kit
@@ -350,4 +353,4 @@ tests/               node:test 테스트와 픽스처
 
 ## 라이선스
 
-아직 정하지 않았습니다.
+MIT 라이선스입니다. [LICENSE](LICENSE)를 보십시오.
