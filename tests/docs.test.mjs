@@ -1096,6 +1096,22 @@ test('both READMEs describe the phase-2 features as available, not planned', () 
   for (const line of plannedKo) assert.doesNotMatch(line, /분석|레시피|템플릿|컨벤션|점검/, `README.ko.md: ${line}`);
 });
 
+test('the plugin icon is a square PNG of 512 to 2048 px under 2 MB where the validator looks for it', () => {
+  // Why: the plugin directory takes its listing icon from .claude-plugin/icon.png, and only the first time the plugin
+  // is saved or submitted, so a file the directory refuses would leave the listing without an icon (follow-up 4).
+  const bytes = readFileSync(join(ROOT, '.claude-plugin/icon.png'));
+  assert.ok(bytes.length < 2 * 1024 * 1024, `icon.png is ${bytes.length} bytes`);
+  // The PNG signature, then the IHDR chunk: width and height are big-endian 32-bit numbers at bytes 16 and 20.
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'icon.png is not a PNG');
+  assert.equal(bytes.subarray(12, 16).toString('latin1'), 'IHDR');
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  assert.equal(width, height, 'icon.png must be square');
+  assert.ok(width >= 512 && width <= 2048, `icon.png is ${width} px wide`);
+  // The validator finds the file by its path, so plugin.json names no icon of its own.
+  assert.equal('icon' in readJson('.claude-plugin/plugin.json'), false);
+});
+
 test('the names and versions in plugin.json and marketplace.json match', () => {
   const plugin = readJson('.claude-plugin/plugin.json');
   const market = readJson('.claude-plugin/marketplace.json');
@@ -1173,6 +1189,8 @@ test('Korean text is only in README.ko.md, locales/ko.json, the skill descriptio
         continue;
       }
       if (ALLOWED.has(child) || child.startsWith('tests/')) continue;
+      // An image is not text: its bytes read as UTF-8 can form Hangul by chance (the plugin icon does).
+      if (child.endsWith('.png')) continue;
       const text = read(child);
       if (/^skills\/[^/]+\/SKILL\.md$/.test(child)) {
         // Only the description may hold Korean (its trigger phrases): not the body, not any other frontmatter field.
