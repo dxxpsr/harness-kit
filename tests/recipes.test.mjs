@@ -2,13 +2,12 @@
 // Tests for the recipe loader, parameter validation, and hook group builder.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRecipes, validateHookParams, buildHookGroup, hookScriptPath, HOOK_COMMAND_STYLE } from '../scripts/lib/recipes.mjs';
 import { ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX } from '../scripts/lib/constants.mjs';
-import { loadRecipesWithFakes } from './helpers.mjs';
+import { loadRecipesWithFakes, makeTempDir } from './helpers.mjs';
 
 const recipesDir = fileURLToPath(new URL('../recipes', import.meta.url));
 const recipes = loadRecipes(recipesDir);
@@ -72,7 +71,7 @@ test('building throws for parameters that fail validation', () => {
 });
 
 test('an invalid recipe.json throws with the recipe id and the reason', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'hk-recipes-'));
+  const dir = makeTempDir('hk-recipes-');
   try {
     mkdirSync(join(dir, 'bad'));
     writeFileSync(join(dir, 'bad', 'recipe.json'), JSON.stringify({ id: 'bad', type: 'weird' }));
@@ -119,7 +118,7 @@ test('I6: output-check accepts after one rework round (stop_hook_active) so it c
  * @param {Record<string, unknown>} params
  */
 function loadWithParams(params) {
-  const dir = mkdtempSync(join(tmpdir(), 'hk-recipes-'));
+  const dir = makeTempDir('hk-recipes-');
   try {
     mkdirSync(join(dir, 'probe'));
     writeFileSync(join(dir, 'probe', 'recipe.json'), JSON.stringify({

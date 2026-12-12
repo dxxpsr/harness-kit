@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findSecretFileMention, buildAskOutput } from '../recipes/env-guard/script.mjs';
+import { makeTempDir } from './helpers.mjs';
 
 const scriptPath = fileURLToPath(new URL('../recipes/env-guard/script.mjs', import.meta.url));
 
@@ -75,7 +75,7 @@ test('never prints secret file contents', () => {
 });
 
 test('I2: run through a symlinked folder, the hook still answers (no silent no-op)', () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'hk-guard-link-'));
+  const tmp = makeTempDir('hk-guard-link-');
   try {
     const link = join(tmp, 'linked-hooks');
     symlinkSync(dirname(scriptPath), link, 'dir');

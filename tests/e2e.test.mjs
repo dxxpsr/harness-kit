@@ -4,11 +4,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
-import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { makeTempDir, makeTempProject, removeTempProject } from './helpers.mjs';
 import { hashContent } from '../scripts/lib/fsutil.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -19,7 +18,7 @@ const tempDirs = [];
 after(() => { for (const d of tempDirs) removeTempProject(d); });
 
 /** Child-process HOME: keeps the CLI from reading the real ~/.claude/skills. */
-const fakeHome = mkdtempSync(join(tmpdir(), 'harness-kit-home-'));
+const fakeHome = makeTempDir('harness-kit-home-');
 tempDirs.push(fakeHome);
 
 /**

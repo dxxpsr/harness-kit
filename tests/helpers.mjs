@@ -12,12 +12,47 @@ import { loadRecipes } from '../scripts/lib/recipes.mjs';
 /** @typedef {import('../scripts/lib/types.mjs').Tooling} Tooling */
 
 /**
+ * Every temporary folder the helpers created in this test process and that is not removed yet.
+ * Why: some tests never reach removeTempProject (a test that fails first, or one that keeps its folder to the end), and
+ * their folders piled up in the system temp folder, about 180 per `npm test` (26,000 by 2026-12-12). Whatever is left
+ * when the process exits is removed then; `node --test` runs each test file in its own process.
+ * @type {Set<string>}
+ */
+const tempDirsLeft = new Set();
+let exitCleanupRegistered = false;
+
+/**
+ * Creates an empty temporary folder whose name starts with `prefix`, and returns its absolute path. It is removed when
+ * the test process exits at the latest; removeTempProject removes it earlier.
+ * @param {string} [prefix]
+ * @returns {string}
+ */
+export function makeTempDir(prefix = 'harness-kit-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirsLeft.add(dir);
+  if (!exitCleanupRegistered) {
+    exitCleanupRegistered = true;
+    // An 'exit' listener runs synchronously, so only synchronous removal works here. A run killed by a signal skips it.
+    process.on('exit', () => {
+      for (const left of tempDirsLeft) {
+        try {
+          rmSync(left, { recursive: true, force: true });
+        } catch {
+          // Best effort: a folder that cannot be removed must not turn a passing run into a failure.
+        }
+      }
+    });
+  }
+  return dir;
+}
+
+/**
  * Creates files in a temporary folder and returns its absolute path.
  * @param {Record<string, string>} files relative path -> file content
  * @returns {string} Absolute path of the temporary folder
  */
 export function makeTempProject(files) {
-  const dir = mkdtempSync(join(tmpdir(), 'harness-kit-'));
+  const dir = makeTempDir('harness-kit-');
   for (const [rel, content] of Object.entries(files)) {
     const target = join(dir, rel);
     // Create the parent folder first so nested paths (e.g. .claude/agents/a.md) work too.
@@ -34,6 +69,7 @@ export function makeTempProject(files) {
  */
 export function removeTempProject(dir) {
   rmSync(dir, { recursive: true, force: true });
+  tempDirsLeft.delete(dir);
 }
 
 /**
@@ -180,7 +216,7 @@ if (${lint}) {
  * @returns {string}
  */
 export function makeNodeOnlyPathDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'harness-kit-node-'));
+  const dir = makeTempDir('harness-kit-node-');
   symlinkSync(process.execPath, join(dir, 'node'));
   return dir;
 }

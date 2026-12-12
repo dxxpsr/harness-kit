@@ -3,14 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { toProjectRelative, matchesProtectedPath, findProtectedRule, buildAskOutput } from '../recipes/protect-paths/script.mjs';
 import { toProjectRelative as formatRelative } from '../recipes/auto-format/script.mjs';
 import { toProjectRelative as lintRelative } from '../recipes/lint-feedback/script.mjs';
-import { makeTempProject, removeTempProject } from './helpers.mjs';
+import { makeTempDir, makeTempProject, removeTempProject } from './helpers.mjs';
 
 const scriptPath = fileURLToPath(new URL('../recipes/protect-paths/script.mjs', import.meta.url));
 
@@ -160,7 +159,7 @@ test('an unprotected path, a path outside the project, no rules or broken input 
 
 test('a project reached through a symlink still matches when the file path uses the real path', () => {
   const real = makeTempProject({ 'package-lock.json': '{}\n' });
-  const tmp = mkdtempSync(join(tmpdir(), 'hk-protect-link-'));
+  const tmp = makeTempDir('hk-protect-link-');
   try {
     const link = join(tmp, 'project');
     symlinkSync(real, link, 'dir');
