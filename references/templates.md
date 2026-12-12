@@ -16,7 +16,7 @@ Every template follows `role-design.md`: a spec the user approves before anythin
 
 What `feature` does (test-first):
 
-1. The **spec writer** (opus) writes the spec with numbered acceptance criteria and where the result goes; the user approves it (hard gate), then the spec writer writes the contract: the names the tests and the build use. The leader freezes both.
+1. The **spec writer** (opus) writes the spec with numbered acceptance criteria and where the result goes; the user approves it (hard gate), then the spec writer writes the contract: the domain (terms, entities, rules that must always hold, states), each rule tied to a criterion, and the names the tests and the build use. The leader freezes both.
 2. The **QA engineer** (opus) writes one acceptance test per automatic criterion, sees each fail for the right reason, and passes the coverage check. The leader freezes the tests.
 3. The **implementer** (sonnet) builds test-first (unit tests first) until the acceptance tests pass, never changing them.
 4. The **QA engineer** verifies every criterion with the verification commands; failures go back to the implementer for up to two fix rounds, then the run stops and reports.

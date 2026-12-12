@@ -43,7 +43,7 @@ The installed harness works without harness-kit: anyone who clones the repositor
 |---|---|---|
 | Task check | leader | A one- or two-file fix is done directly; an unfinished task resumes; anything else gets a folder `.work/sdd/<task>/` with your request verbatim |
 | Spec | spec writer | Numbered acceptance criteria and open questions. **You approve** or correct them before anything else happens |
-| Contract | spec writer | The names the tests and the code share. The spec and the contract are frozen |
+| Contract | spec writer | The domain (terms, entities, rules that must always hold, states), each rule tied to an acceptance criterion, and the names the tests and the code share. The spec and the contract are frozen |
 | Acceptance tests | QA engineer | One test per automatic criterion, each seen failing first, then frozen |
 | Build | implementer | Unit tests first, until the acceptance tests pass, without changing them |
 | Verification | QA engineer | Pass or fail per criterion; failures go back to the build for up to 2 fix rounds, then the run stops and reports |

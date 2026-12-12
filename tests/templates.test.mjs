@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { outputDirOf, validateBlueprint } from '../scripts/lib/blueprint.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
+import { renderHarness } from '../scripts/lib/render.mjs';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 /** @typedef {import('../scripts/lib/types.mjs').Blueprint} Blueprint */
@@ -275,6 +276,30 @@ test('feature-development: spec and contract, failing acceptance tests first, th
   ]);
   const implementer = /** @type {import('../scripts/lib/types.mjs').Role} */ (bp.roles.find((r) => r.id === 'implementer'));
   assert.match(implementer.body, /Never change an acceptance test or a frozen file/);
+});
+
+test('feature-development: the contract models the domain and ties every rule that must always hold to a criterion', () => {
+  // Why: the rules a domain must always keep (a balance never below zero, a cancelled order never paid) become failing
+  // acceptance tests only when a criterion decides them. A contract with a one-line data list let them slip past the spec.
+  const bp = loadTemplate(FEATURE_DEVELOPMENT);
+  const specWriter = /** @type {import('../scripts/lib/types.mjs').Role} */ (bp.roles.find((r) => r.id === 'spec-writer'));
+  const format = sectionOf(specWriter.playbook.body, 'Output format');
+  const headings = ['## Domain', '### Terms', '### Entities', '### Rules that must always hold', '### States', '## Interfaces'];
+  const positions = headings.map((h) => format.indexOf(`\n${h}\n`));
+  assert.ok(positions.every((p) => p >= 0), `the contract format has ${headings.join(', ')}`);
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'the domain comes before the interfaces');
+  assert.ok(format.includes('- <rule>: AC-<n>'), 'every rule names the criterion that decides it');
+  assert.ok(!format.includes('## Data'), 'the domain replaces the data list');
+  const items = checklistOf(specWriter.playbook.body);
+  assert.ok(items.includes('Spec: rules that must always hold written as criteria'));
+  assert.ok(items.includes('Contract: every rule that must always hold decided by a criterion'));
+  // The generated method skill and orchestrator teach the same contract to any harness with a contract step.
+  const files = renderHarness(bp, recipes);
+  const method = files.find((f) => f.kind === 'method')?.content ?? '';
+  const entry = files.find((f) => f.kind === 'entry')?.content ?? '';
+  assert.match(method, /## Contract\nThe contract fixes what the parts share before anything is built: the domain \(/);
+  assert.match(method, /A criterion decides every rule that must always hold\./);
+  assert.match(entry, /a criterion decides every rule that must always hold before you freeze/);
 });
 
 test('code-review: the findings are the spec, the user chooses which to fix, regression tests come first', () => {

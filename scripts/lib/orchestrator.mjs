@@ -273,8 +273,8 @@ function executionProcedure(bp, link) {
         '3. If the approved spec leaves nothing to build (the user dropped every criterion), go to the report.');
     } else if (f.stage === 'contract') {
       lines.push('', `### ${f.step}. Contract — ${agentOf(bp, f)}`,
-        `1. Delegate: input: ${f.input}; output: ${out}: the interfaces the parts share (functions, endpoints, data types, error cases) with the criteria each serves. The tests and the build use exactly these names.`,
-        '2. Check that the contract covers every criterion of the spec before you freeze.');
+        `1. Delegate: input: ${f.input}; output: ${out}: the domain (terms, entities, rules that must always hold, states) and the interfaces the parts share (functions, endpoints, data types, error cases) with the criteria each serves. The tests and the build use exactly these names.`,
+        '2. Check that the contract covers every criterion of the spec and that a criterion decides every rule that must always hold before you freeze. A rule no criterion decides goes to the user first; a criterion the user adds is a `_v2` of the spec, which the user approves.');
     } else if (f.stage === 'tests') {
       lines.push('', `### ${f.step}. Acceptance tests first — ${agentOf(bp, f)}`,
         `1. Delegate: input: ${f.input}; output: ${out}. The agent writes one acceptance test per \`auto:\` criterion (one file per task, tagged \`[<task>]\`, each test named \`AC-<n>: ...\`), runs them with \`node ${tool} run -- ${bp.tdd?.testCommand ?? ''}\`, sees every one fail because the behavior does not exist yet (a typo, an import path or a setup error is not red), and runs \`node ${tool} coverage ${specPath} <task>\`, which must pass.`,
@@ -492,7 +492,7 @@ export function renderMethodBody(bp) {
   ];
   if (hasContract) {
     lines.push('', '## Contract',
-      'The contract fixes what the parts share before anything is built: each function, endpoint or command with its inputs and outputs, the data types, the error cases, and the criteria each one serves. Later steps use exactly these names; a change is a `_v2` through the leader.');
+      'The contract fixes what the parts share before anything is built: the domain (each term with one meaning and its name in the code, the entities with their fields, the rules that must always hold, the states with the allowed and forbidden transitions) and each function, endpoint or command with its inputs and outputs, the data types, the error cases, and the criteria each one serves. A criterion decides every rule that must always hold. Later steps use exactly these names; a change is a `_v2` through the leader.');
   }
   if (tdd) {
     lines.push('', '## Test-first rules', '',

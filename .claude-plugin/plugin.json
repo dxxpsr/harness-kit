@@ -1,6 +1,6 @@
 {
   "name": "harness-kit",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Builds a project harness from a plain-language goal: an orchestrator command that runs in your conversation and hands each step to role agents with their own playbooks. Spec-first and test-first, with planning harnesses that hand decisions to a build; installed only after you approve the exact preview.",
   "author": {
     "name": "dxxpsr",

@@ -12,7 +12,7 @@ Every execution harness works spec-first, and every harness that changes code al
 |---|---|---|
 | `research` (optional, any number) | Gathers what the spec needs first (the changes under review, existing material). One-shot agents, one per angle | A researcher or analyst |
 | `spec` (exactly one) | Writes the spec with numbered acceptance criteria. The user approves it before anything is built | The role that understands the goal best (spec writer, reviewer, planner, research lead) |
-| `contract` (optional) | Fixes what the parts share (functions, endpoints, data) so the tests and the build use the same names | Usually the spec role again |
+| `contract` (optional) | Fixes what the parts share (the domain's terms, entities, rules that must always hold and states; functions, endpoints, data) so the tests and the build use the same names | Usually the spec role again |
 | `tests` (exactly one with `tdd`) | Writes one acceptance test per automatic criterion and sees it fail for the right reason | A QA role |
 | `build` (one or more) | Does the work: code and unit tests test-first, or the text, or the report | Implementers, writers, editors |
 | `verify` (exactly one, last) | Checks every criterion; failures go back to the build in fix rounds | A role that did not build: the QA role, or the spec role |
