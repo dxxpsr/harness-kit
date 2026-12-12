@@ -35,7 +35,9 @@ Run the harness's command with a request, for example `/feature password reset A
 - **Every step is checked.** A role whose checklist is not done is sent back (`output-check`), dangerous commands wait for your yes (`bash-confirm`), frozen files are checked before the verification, and the verification checks every acceptance criterion.
 - **Results go to the project, notes to `.work/`.** The code, tests or text are project files. Each step also writes a numbered note to the task folder, which is not committed; a finished note is never edited (a revision becomes `_v2`), and an unfinished task resumes where it stopped.
 
-A feature harness (`/feature`):
+The installed harness works without harness-kit: anyone who clones the repository can run `/<name>` without the plugin.
+
+### Implementation harness (`/feature`, kind: execution)
 
 | Step | Who | What happens |
 |---|---|---|
@@ -47,9 +49,7 @@ A feature harness (`/feature`):
 | Verification | QA engineer | Pass or fail per criterion; failures go back to the build for up to 2 fix rounds, then the run stops and reports |
 | Report | leader | Each criterion with pass or fail, the commands run, and what to check by hand |
 
-Every execution harness has this shape with its own roles: a spec you approve, the work, and a check of every criterion; one that changes code writes failing tests first.
-
-A planning harness (`/domain-plan`):
+### Planning harness (`/domain-plan`, kind: planning)
 
 | Step | Who | What happens |
 |---|---|---|
@@ -61,7 +61,17 @@ A planning harness (`/domain-plan`):
 
 Paired with an execution harness (for example `/blog-plan` and `/blog`), `/blog` starts its spec from that `handoff.md`.
 
-The installed harness works without harness-kit: anyone who clones the repository can run `/<name>` without the plugin.
+### Verification harness (`/change-review`, kind: execution)
+
+| Step | Who | What happens |
+|---|---|---|
+| Task check | leader | As in the implementation harness: a folder `.work/sdd/<task>/` with your request verbatim |
+| Change analysis | change analyst | Maps the changes you name (a branch, a commit range, a pull request or files) and their risk areas |
+| Review | reviewer | Writes each finding as an acceptance criterion. **You choose** which to fix by approving the list, which is then frozen |
+| Regression tests | QA engineer | One test per chosen finding, each seen failing first, then frozen |
+| Fix | fixer | Unit tests first, until the regression tests pass, without changing them |
+| Verification | QA engineer | Pass or fail per finding; up to 2 fix rounds, then the run stops and reports |
+| Report | leader | Each finding with pass or fail, the commands run, and what to check by hand |
 
 ## Install
 
