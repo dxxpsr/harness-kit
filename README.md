@@ -7,25 +7,61 @@
 
 **English** | [한국어](README.ko.md)
 
-A Claude Code plugin that turns a goal into a **harness**: a project-scoped AI work team (role agents, their playbooks and an orchestrator command) that works spec-first, installed in your project's `.claude/` folder after you approve an exact preview.
+A Claude Code plugin that builds a **harness** for your project: an orchestrator command and one AI agent per role, installed in `.claude/`, that work spec-first. Describe a goal, or let it suggest harnesses from the project: `/harness-kit:new` designs the harness, shows a preview of every file and installs it when you approve.
 
 ```text
-set up a harness team
+set up a harness
 # or
-set up an agent team
+build me a harness
 ```
 
 ## Key features
 
-- **A team from a goal**: one agent per role, each with a playbook skill (procedure, checklist, output format) and a proposed model, run by an orchestrator command such as `/feature` that you can also start in plain words. Without a goal, harness-kit looks at the project and suggests teams.
-- **Spec-first, test-first**: every team writes a spec with acceptance criteria you approve before anything is built, and checks every criterion at the end; a team that changes code writes failing tests first. The orchestrator says who works when, where the results go and what happens on failure; the notes go to `.work/`, which is not committed.
-- **Planning teams**: a planning harness asks you the key questions, researches the topic, writes options a reviewer checks, and records your decision as `handoff.md`. Paired with an execution harness (for example `/blog-plan` and `/blog`), the execution team's spec builds on that handoff.
-- **Fits your code**: in a code project, a read-only agent learns the project's conventions, each rule with the files it is based on.
-- **Safe by design**: nothing is written until you approve the preview, hooks come only from vetted recipes, `.env` files are protected, and a failed install is rolled back.
-- **Change it later**: `/harness-kit:edit` changes, links or removes a harness, keeps the edits you made by hand, backs up every file it replaces, and can undo a change.
-- **Korean or English**: write in Korean and the previews, results and errors are in Korean.
+- **Harness design**: from your goal, or from a scan of the project when you give none. harness-kit starts from one of five templates (below) or splits the roles from scratch. Each role gets an agent with its own tools and a playbook skill (procedure, checklist, output format, completion report). A model is proposed for each role (`opus` for judgment, `sonnet` for formulaic building and collecting); you can change it in the preview or keep every role on the main conversation's model.
+- **Spec-driven development**: each acceptance criterion says who checks it: a test (`auto:`), the verifier (`review:`) or you (`user:`). The spec and the contract are frozen by hash; every `auto:` criterion gets an acceptance test that fails before the build, and a coverage check catches a missing one. Tests run one at a time under a lock, and fix rounds have a limit. The helper script `sdd.mjs` (`freeze`, `check`, `coverage`, `run`, `verify`) needs only Node.js.
+- **Orchestration**: the leader starts each agent with the Agent tool and continues it with SendMessage, so the agent keeps its context. Work passes through numbered files in the task folder, revisions become `_v2` and `_v3`, and `00_input.md` keeps your words verbatim and the status a later run resumes from. Usage limits, missing files, a test lock held too long and a result that disagrees with the spec each have a set response.
+- **Planning and linked pairs**: the interview questions are in the preview, and the research runs one agent per angle in parallel. `handoff.md` always has four sections: confirmed decisions, tasks, open items and references. A linked execution harness finds the handoffs, asks which one when there are several, and reports a conflict as an open question instead of reopening a decision.
+- **Code conventions**: a read-only analyst agent (Read and Glob only) reads the files a scan picked, never secret files, and returns architecture, code and working rules, each with its evidence files and a confidence (`high` or `medium`). A rule without evidence is dropped, `CLAUDE.md` wins where they differ, and `/harness-kit:check` reports a rule whose evidence file is gone.
+- **Edit, check**: `/harness-kit:edit` adds, changes or removes roles, hooks and steps, links or unlinks harnesses, and analyzes the code again. Your hand edits are kept by a three-way merge shown in the preview, every replaced file is backed up with a `backup.json`, and changes are undone newest first. `/harness-kit:check` explains problems such as `FILE_MODIFIED` or a missing playbook, and changes nothing.
+- **Korean or English**: the previews, results and errors follow the language you write in, and the harness files are written in it.
 
-The installed harness works without harness-kit: teammates who clone the repository can run `/<name>` without the plugin.
+## How a harness works
+
+Run the harness's command with a request, for example `/feature password reset API`, or just ask in plain words.
+
+- **Your conversation leads.** `/<name>` is the orchestrator. It runs in your main conversation, which becomes the leader: it talks to you, hands each step to a role agent, waits for the agent's report and stops where you decide.
+- **Role agents do the steps.** One agent per role, each following its playbook (procedure, checklist, output format) on its own model. Agents cannot talk to you or start other agents: everything passes through the leader and the task folder.
+- **You decide at the gates.** Nothing is built before you approve the spec, and a planning harness records only the decision you make.
+- **Every step is checked.** A role whose checklist is not done is sent back (`output-check`), dangerous commands wait for your yes (`bash-confirm`), frozen files are checked before the verification, and the verification checks every acceptance criterion.
+- **Results go to the project, notes to `.work/`.** The code, tests or text are project files. Each step also writes a numbered note to the task folder, which is not committed; a finished note is never edited (a revision becomes `_v2`), and an unfinished task resumes where it stopped.
+
+A feature harness (`/feature`):
+
+| Step | Who | What happens |
+|---|---|---|
+| Task check | leader | A one- or two-file fix is done directly; an unfinished task resumes; anything else gets a folder `.work/sdd/<task>/` with your request verbatim |
+| Spec | spec writer | Numbered acceptance criteria and open questions. **You approve** or correct them before anything else happens |
+| Contract | spec writer | The names the tests and the code share. The spec and the contract are frozen |
+| Acceptance tests | QA engineer | One test per automatic criterion, each seen failing first, then frozen |
+| Build | implementer | Unit tests first, until the acceptance tests pass, without changing them |
+| Verification | QA engineer | Pass or fail per criterion; failures go back to the build for up to 2 fix rounds, then the run stops and reports |
+| Report | leader | Each criterion with pass or fail, the commands run, and what to check by hand |
+
+Every execution harness has this shape with its own roles: a spec you approve, the work, and a check of every criterion; one that changes code writes failing tests first.
+
+A planning harness (`/domain-plan`):
+
+| Step | Who | What happens |
+|---|---|---|
+| Questions | leader | Asks you the key questions and narrows the topic to one or two decisions, in a folder `.work/plan/<NN>-<topic>/` |
+| Research | researcher | One agent per angle, all at once |
+| Options and review | planner, reviewer | Two or three options with a recommendation, checked by the reviewer, up to 2 revision rounds |
+| Decision | you | **You decide**, and your words are recorded verbatim. A recommendation never becomes a decision on its own |
+| Record | planner | `handoff.md` with the decisions, the tasks and the open items, plus a line in `.work/plan/decisions.md` |
+
+Paired with an execution harness (for example `/blog-plan` and `/blog`), `/blog` starts its spec from that `handoff.md`.
+
+The installed harness works without harness-kit: anyone who clones the repository can run `/<name>` without the plugin.
 
 ## Install
 
@@ -40,7 +76,9 @@ The installed harness works without harness-kit: teammates who clone the reposit
 claude plugin update harness-kit@harness-kit
 ```
 
-Inside Claude Code: `/plugin`, the Installed tab, Update now.
+Inside Claude Code: `/plugin`, the Installed tab, Update now. Then restart Claude Code to load the new version.
+
+A harness you installed earlier keeps the text it was generated with. To bring it up to date, ask `/harness-kit:edit`, for example "apply the new generated text to my feature harness". The preview shows harness-kit's own text as `[update]`. Your own edits outside the generated sections are kept, and every file it replaces is backed up first. Playbooks are your own design, so an update never rewrites them; if you want one changed, ask for it.
 
 ## Usage
 
@@ -51,7 +89,7 @@ Inside Claude Code: `/plugin`, the Installed tab, Update now.
 | `/harness-kit:check` | Checks the installed harnesses and explains any problem; changes nothing |
 
 ```text
-/harness-kit:new build me a feature development team
+/harness-kit:new build me a feature development harness
 /feature password reset API
 ```
 
@@ -76,11 +114,14 @@ check my harness
 ├── agents/<name>-<role>.md                  # one agent per role
 ├── skills/<name>/SKILL.md                   # the orchestrator command /<name>
 ├── skills/<name>-<role>-playbook/SKILL.md   # one playbook per role, hidden from the / menu
-├── skills/<name>-sdd/                       # the spec-first method and its helper script (execution teams)
+├── skills/<name>-conventions/SKILL.md       # the project's code conventions with their evidence (code projects)
+├── skills/<name>-sdd/                       # the spec-first method and its helper script (execution harnesses)
 ├── hooks/harness-kit/*.mjs                  # hook scripts, shared by every harness
 ├── settings.json                            # .env protection added; existing content kept
-└── harness-kit/                             # install records
-.work/sdd/<task>/                            # the notes of each task (.work/plan/<NN>-<topic>/ for planning teams), not committed
+└── harness-kit/                             # install records, and backups/ of every edit
+.work/                                       # process notes, kept out of commits by .work/.gitignore
+├── sdd/<task>/                              # one folder per task (execution harnesses)
+└── plan/<NN>-<topic>/                       # one folder per topic, decision index .work/plan/decisions.md (planning harnesses)
 ```
 
 ## Hook recipes
@@ -96,13 +137,9 @@ check my harness
 
 "Asks" means Claude Code shows you a confirmation first, also in bypass mode (`--dangerously-skip-permissions`). Yes is preselected, so read the command before you press Enter. The dialog may name `settings.json`, but a role's hooks are in its agent file, `.claude/agents/<harness>-<role>.md`; change or remove them with `/harness-kit:edit`. To turn every hook off for yourself, add `"disableAllHooks": true` to `.claude/settings.local.json`; the `.env` read-deny rules stay.
 
-## .env protection
-
-Installed once per project: `permissions.deny` rules that stop Claude from reading `.env`, `.env.*` and `.envrc` (`.env.example` stays readable), plus the `env-guard` hook. `/harness-kit:edit` changes the level: `full`, `deny-only` (rules without the hook) or `off`. Claude Code's optional sandbox can also block programs that open these files themselves; see https://code.claude.com/docs/en/sandboxing.
-
 ## Templates
 
-| Template | Command | Kind | What the team does |
+| Template | Command | Kind | What the harness does |
 |---|---|---|---|
 | `feature-development` | `/feature` | execution | Writes a spec you approve, failing acceptance tests first, the code, and a verification of every criterion |
 | `code-review` | `/change-review` | execution | Reviews changes by severity and fixes only the findings you choose, each proven by a failing test first |

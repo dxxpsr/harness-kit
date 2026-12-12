@@ -135,6 +135,8 @@ test('SKILL.md frontmatter', () => {
   assert.equal('disable-model-invocation' in data, false);
   for (const phrase of [
     'build me an agent team', 'set up a harness team', '하네스 만들어줘', '하네스 팀 구성해줘', '에이전트 팀 구성해줘',
+    // The README examples (user decision, 2026-12-12: the READMEs no longer say "team").
+    'set up a harness', 'build me a harness', '하네스 구성해줘',
     // Planning harnesses and linked pairs must be reachable in plain language too.
     'make a planning team', 'a team from planning to implementation', '기획 팀 만들어줘', '설계 팀 만들어줘', '기획부터 구현까지 팀 만들어줘',
   ]) {
@@ -923,7 +925,7 @@ test('editing.md documents restore, updated renders and the languages as the cod
   }
 });
 
-test('the usage guide and both READMEs cover the sandbox layer, teammates without Node, languages and undo', () => {
+test('the usage guide covers the sandbox layer, teammates without Node, languages and undo, and both READMEs undo', () => {
   // Why: phase 5 guidance. The sandbox is never configured by harness-kit, so the docs show only the documented switch
   // and describe the rest; a teammate without Node must know which protections stop working.
   const guide = read('references/usage-guide.md');
@@ -936,10 +938,12 @@ test('the usage guide and both READMEs cover the sandbox layer, teammates withou
   }
   for (const [file, phrase] of [['README.md', 'undo the last change'], ['README.ko.md', '마지막 변경 되돌려줘']]) {
     const md = read(file);
-    // The READMEs are kept short (user decision, 2026-12-11): they point to the sandbox docs and keep the facts a
-    // user needs; the details live in the usage guide, which the skills relay after an install.
-    // No Node.js line (user decision, 2026-12-11): the new skill checks Node first and explains how to install it.
-    for (const text of ['https://code.claude.com/docs/en/sandboxing', '"disableAllHooks": true', '`output-check`']) {
+    // The READMEs are kept short (user decision, 2026-12-11): the details live in the usage guide, which the skills
+    // relay after an install. No ".env protection" section (user decision, 2026-12-12): the protection, its levels
+    // and the sandbox pointer are in the install preview and the usage guide, so the READMEs no longer link the
+    // sandbox docs. No Node.js line (user decision, 2026-12-11): the new skill checks Node first and explains how
+    // to install it.
+    for (const text of ['"disableAllHooks": true', '`output-check`']) {
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
     // The undo example is a phrase the edit skill triggers on.
@@ -971,11 +975,13 @@ test('no doc calls changing, linking or removing an installed harness planned', 
   assert.match(String(parseFrontmatter(read(ANALYST_AGENT)).data.description), /\/harness-kit:edit/);
 });
 
-test('both READMEs describe /harness-kit:edit, its backups and the protection levels', () => {
+test('both READMEs describe /harness-kit:edit and its backups', () => {
   const editDescription = String(parseFrontmatter(read(EDIT_SKILL)).data.description);
   for (const [file, phrase] of [['README.md', 'change my harness'], ['README.ko.md', '하네스 수정해줘']]) {
     const md = read(file);
-    for (const text of ['/harness-kit:edit', '.claude/harness-kit/backups/', '`deny-only`', '`off`', '`full`']) {
+    // The protection levels (`full`, `deny-only`, `off`) are no longer listed: the ".env protection" section was
+    // dropped (user decision, 2026-12-12); the edit skill and the usage guide still explain them.
+    for (const text of ['/harness-kit:edit', '.claude/harness-kit/backups/']) {
       assert.ok(md.includes(text), `${file} must mention ${text}`);
     }
     // The edit example in each README is a phrase the edit skill triggers on.
@@ -1069,11 +1075,13 @@ test('README.md and README.ko.md stay structurally parallel', () => {
     { headings: en.headings, fences: en.fences.length, tableRows: en.tableRows, bullets: en.bullets, numbered: en.numbered },
   );
   // The first block shows the request that starts /harness-kit:new; it must stay exactly these trigger phrases.
-  assert.equal(en.fences[0], 'set up a harness team\n# or\nset up an agent team');
-  assert.equal(ko.fences[0], '하네스 팀 구성해줘\n# or\n에이전트 팀 구성해줘');
+  // No "team" in them (user decision, 2026-12-12): the READMEs call the result a harness, not a team; the new skill
+  // still triggers on the team phrases too.
+  assert.equal(en.fences[0], 'set up a harness\n# or\nbuild me a harness');
+  assert.equal(ko.fences[0], '하네스 만들어줘\n# or\n하네스 구성해줘');
   const newDescription = String(parseFrontmatter(read('skills/new/SKILL.md')).data.description);
   const checkDescription = String(parseFrontmatter(read(CHECK_SKILL)).data.description);
-  for (const phrase of ['set up a harness team', 'set up an agent team', '하네스 팀 구성해줘', '에이전트 팀 구성해줘']) {
+  for (const phrase of ['set up a harness', 'build me a harness', '하네스 만들어줘', '하네스 구성해줘']) {
     assert.ok(newDescription.includes(phrase), `the new skill must trigger on the README phrase: ${phrase}`);
   }
   // The check example in each README must be a phrase the check skill triggers on.
