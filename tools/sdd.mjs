@@ -10,6 +10,9 @@
 //   node sdd.mjs verify "<command>"...          run verification commands under the same lock, then a summary
 //   node sdd.mjs docs [--work <dir>] <file>...  check that docs hold no process details (exit 1 on a finding); in a file
 //                                               git tracks, only the lines added since the last commit
+//   node sdd.mjs clean --task <task> [--work <dir>] [<file>...]
+//                                               check that the code and tests the task changed hold no process details
+//                                               (exit 1 on a finding); without files, every code file git sees changed
 //
 // Exit codes: 0 fine, 1 a problem was found (or a command failed), 2 wrong usage or unreadable input, 3 the test lock
 // could not be taken in time.
@@ -26,6 +29,7 @@ const USAGE = [
   '  node sdd.mjs run -- <command> [args...]',
   '  node sdd.mjs verify "<command>" ["<command>"...]',
   '  node sdd.mjs docs [--work <dir>] <file>...',
+  '  node sdd.mjs clean --task <task> [--work <dir>] [<file>...]',
 ].join('\n');
 
 /**
@@ -413,22 +417,32 @@ function linesToCheck(file) {
 }
 
 /**
- * Checks docs for process details and lists each finding with its file and line.
- * @param {string[]} args `[--work <dir>] <file>...`
+ * Reads `--work <dir>` and `--task <task>` and the file arguments of the docs and clean commands.
+ * @param {string[]} args
+ * @param {string} command
+ * @returns {{ files: string[], workDir: string | null, task: string | null }}
  */
-function docs(args) {
+function checkArgs(args, command) {
   /** @type {string[]} */
   const files = [];
-  /** @type {string | null} */
-  let workDir = null;
+  /** @type {Record<string, string | null>} */
+  const opts = { '--work': null, '--task': null };
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--work') {
-      workDir = args[i + 1] ?? null;
-      if (workDir === null || workDir === '') fail(2, `--work needs the task folders' path.\n${USAGE}`);
+    if (args[i] in opts) {
+      const value = args[i + 1] ?? null;
+      if (value === null || value === '') fail(2, `${command}: ${args[i]} needs a value.\n${USAGE}`);
+      opts[args[i]] = value;
       i += 1;
     } else files.push(args[i]);
   }
-  if (files.length === 0) fail(2, `docs needs at least one result doc.\n${USAGE}`);
+  return { files, workDir: opts['--work'], task: opts['--task'] };
+}
+
+/**
+ * The process-detail checks, with the task folders' path when it lies outside .work/ (a custom workDir).
+ * @param {string | null} workDir
+ */
+function processChecks(workDir) {
   const checks = [...PROCESS_DETAILS];
   // A work folder outside .work/ (a custom workDir) is matched as given, without a trailing slash.
   const work = workDir?.replace(/\/+$/, '').split(sep).join('/');
@@ -436,20 +450,42 @@ function docs(args) {
     const escaped = work.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     checks.push({ what: 'a task folder path', why: 'the process notes stay in the task folders', re: new RegExp(`(?:^|[^A-Za-z0-9_.-])${escaped}(?:/|\\b)`, 'g') });
   }
+  return checks;
+}
+
+/**
+ * Runs the checks over files and returns the findings and how many files were checked only on their added lines.
+ * @param {string[]} files
+ * @param {ReturnType<typeof processChecks>} checks
+ * @param {(file: string, text: string) => typeof checks} [checksFor] narrows the checks for one file
+ */
+function findProcessDetails(files, checks, checksFor) {
   const findings = [];
   let added = 0;
   for (const file of files) {
     if (!existsSync(file) || !statSync(file).isFile()) fail(2, `Cannot read ${file}: no such file.`);
+    const own = checksFor ? checksFor(file, readFileSync(file, 'utf8')) : checks;
     const { lines, onlyAdded } = linesToCheck(file);
     if (onlyAdded) added += 1;
     for (const { n, text } of lines) {
-      for (const c of checks) {
+      for (const c of own) {
         for (const m of text.matchAll(c.re)) {
           findings.push(`${file.split(sep).join('/')}:${n}  ${c.what} (${m[0].trim()}): ${c.why}`);
         }
       }
     }
   }
+  return { findings, added };
+}
+
+/**
+ * Checks docs for process details and lists each finding with its file and line.
+ * @param {string[]} args `[--work <dir>] <file>...`
+ */
+function docs(args) {
+  const { files, workDir } = checkArgs(args, 'docs');
+  if (files.length === 0) fail(2, `docs needs at least one doc.\n${USAGE}`);
+  const { findings, added } = findProcessDetails(files, processChecks(workDir));
   const scope = added > 0 ? ` (${added} tracked by git: only the lines added since the last commit)` : '';
   if (findings.length > 0) {
     process.stdout.write(`Docs hold process details (${findings.length}). Rewrite each as what the work produced:\n${findings.map((f) => `  x  ${f}`).join('\n')}\n`);
@@ -458,11 +494,82 @@ function docs(args) {
   process.stdout.write(`${files.length} doc${files.length === 1 ? '' : 's'} checked${scope}: no process details found.\n`);
 }
 
+/**
+ * The code files git sees changed since the last commit: tracked files with changes and untracked files that are not
+ * ignored, outside the harness folders. Null when git cannot tell (no repository, or no commit yet).
+ * @returns {string[] | null} paths relative to the current folder
+ */
+function changedCodeFiles() {
+  try {
+    const root = projectRoot();
+    const run = (/** @type {string[]} */ a) => execFileSync('git', a, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).toString().split('\0').filter(Boolean);
+    const rel = [...new Set([...run(['diff', '--name-only', '-z', 'HEAD']), ...run(['ls-files', '--others', '--exclude-standard', '-z'])])];
+    return rel
+      .filter((r) => !r.split('/').some((part) => SKIP_DIRS.has(part)) && CODE_EXTENSIONS.has(extname(r).toLowerCase()))
+      .map((r) => join(root, r))
+      .filter((f) => existsSync(f))
+      .map((f) => relative(process.cwd(), f));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The task names whose tag marks an acceptance test file: the task given and every task folder in the work folder.
+ * Why every folder: a task that changes an earlier feature also edits that feature's acceptance tests, whose titles keep
+ * the earlier task's `AC-<n>` numbers.
+ * @param {string} task
+ * @param {string | null} workDir
+ * @returns {string[]}
+ */
+function knownTasks(task, workDir) {
+  const names = new Set([task]);
+  const dir = workDir ?? '.work/sdd';
+  try {
+    for (const name of readdirSync(dir)) {
+      if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && statSync(join(dir, name)).isDirectory()) names.add(name);
+    }
+  } catch { /* no work folder yet: only the task given */ }
+  return [...names];
+}
+
+/**
+ * Checks that the code and tests a task changed hold no process details. `AC-<n>` is allowed only in an acceptance test
+ * file, one tagged with a task (`[<task>]`, this task or one with a folder in the work folder): the acceptance tests
+ * name their criteria by design, so the coverage check can find them.
+ * @param {string[]} args `--task <task> [--work <dir>] [<file>...]`
+ */
+function clean(args) {
+  const { files: given, workDir, task } = checkArgs(args, 'clean');
+  if (!task) fail(2, `clean needs --task <task>, so the acceptance tests of the task may keep their AC numbers.\n${USAGE}`);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task)) fail(2, `The task name '${task}' must be lowercase letters, digits and hyphens.`);
+  let files = given;
+  if (files.length === 0) {
+    const changed = changedCodeFiles();
+    // Without git there is nothing to compare with; say so instead of failing, so a project without git can still finish.
+    if (changed === null) {
+      process.stdout.write('No git repository or no commit yet: no changed files to compare, so nothing was checked. Name the files to check them.\n');
+      return;
+    }
+    files = changed;
+  }
+  const checks = processChecks(workDir);
+  const tags = knownTasks(task, workDir).map((name) => `[${name}]`);
+  const { findings, added } = findProcessDetails(files, checks,
+    (_file, text) => (tags.some((tag) => text.includes(tag)) ? checks.filter((c) => c.what !== 'an acceptance criterion number') : checks));
+  const scope = added > 0 ? ` (${added} tracked by git: only the lines added since the last commit)` : '';
+  if (findings.length > 0) {
+    process.stdout.write(`Code and tests hold process details (${findings.length}). A comment says why in terms of the product, never the task:\n${findings.map((f) => `  x  ${f}`).join('\n')}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${files.length} code file${files.length === 1 ? '' : 's'} checked${scope}: no process details found.\n`);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 const [command, ...rest] = process.argv.slice(2);
 /** @type {Record<string, (args: string[]) => void>} */
-const COMMANDS = { freeze, check, coverage, run, verify, docs };
+const COMMANDS = { freeze, check, coverage, run, verify, docs, clean };
 const handler = command === undefined ? undefined : COMMANDS[command];
 if (handler === undefined) fail(2, USAGE);
 handler(rest);

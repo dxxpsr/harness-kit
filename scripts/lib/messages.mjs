@@ -100,7 +100,7 @@ export const EN = Object.freeze({
   'preview.method.verify': 'Verification commands: {commands}',
   'preview.method.fixRounds': 'Fix rounds after a failed verification: {count}, then stop and report',
   'preview.method.revisionRounds': 'Revision rounds after the review: {count}; the user decides',
-  'preview.method.tool': 'Helper script: {path} (freeze, check, coverage, run, verify, docs)',
+  'preview.method.tool': 'Helper script: {path} (freeze, check, coverage, run, verify, docs, clean)',
   'stage.research': 'research',
   'stage.spec': 'spec',
   'stage.contract': 'contract',

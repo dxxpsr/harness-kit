@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { execFileSync, spawnSync as spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateBlueprint } from '../scripts/lib/blueprint.mjs';
@@ -230,5 +230,55 @@ test('sdd.mjs docs: in a doc git tracks, only the lines added since the last com
   const dirty = run();
   assert.equal(dirty.status, 1);
   assert.deepEqual(dirty.stdout.split('\n').filter((l) => l.startsWith('  x  ')).map((l) => l.split('  ')[2]), ['README.md:3']);
+  removeTempProject(dir);
+});
+
+test('the method skill: comments in code and tests say why in terms of the product; clean runs before the freeze and in the verification', () => {
+  const body = renderMethodBody(template());
+  const section = body.slice(body.indexOf('## Comments in code and tests'), body.indexOf('\n## Docs\n'));
+  for (const never of ['`.work/`', 'step files (`02_spec-writer_contract.md`)', 'question numbers ("contract Q5")', 'the task\'s history', "the user's words"]) {
+    assert.ok(section.includes(never), never);
+  }
+  assert.match(section, /the acceptance tests keep their `\[<task>\]` tag and `AC-<n>:` titles, which the coverage check reads/);
+  assert.ok(section.includes('`node .claude/skills/feature-sdd/sdd.mjs clean --task <task> --work .work/sdd`'));
+  const procedure = renderProcedureSection(template());
+  assert.ok(procedure.includes('and `node .claude/skills/feature-sdd/sdd.mjs clean --task <task> --work .work/sdd`, which must both pass.'));
+  assert.ok(procedure.includes('Then run `node .claude/skills/feature-sdd/sdd.mjs clean --task <task> --work .work/sdd`: each finding counts as a failure of the role that wrote the line'));
+  // Without tests the exception is gone: AC numbers never leave the task folder.
+  const review = { ...template(), tdd: undefined, flow: template().flow.filter((f) => f.stage !== 'tests').map((f, i) => ({ ...f, step: i + 1 })) };
+  assert.ok(renderMethodBody(review).includes('- `AC-<n>` numbers belong to the task folder: never in code or in the result files.'));
+});
+
+test('sdd.mjs clean: checks the added lines of the code the task changed; AC numbers only in the task\'s acceptance tests', () => {
+  const dir = makeTempProject({});
+  const git = (/** @type {string[]} */ ...args) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: dir, stdio: 'ignore' });
+  const run = (/** @type {string[]} */ ...args) => spawn(process.execPath, [TOOL, 'clean', ...args], { cwd: dir, encoding: 'utf8' });
+  // Before git: nothing to compare with, so the check says so and passes.
+  const noGit = run('--task', 'fee');
+  assert.equal(noGit.status, 0);
+  assert.match(noGit.stdout, /No git repository or no commit yet/);
+  git('init', '-q');
+  writeFileSync(join(dir, 'fee.js'), '// See 02_spec-writer_contract.md\nexport const FEE = 3000;\n');
+  writeFileSync(join(dir, 'README.md'), 'notes in .work/\n');
+  git('add', '.');
+  git('commit', '-qm', 'init');
+  assert.equal(run('--task', 'fee').status, 0, 'nothing changed');
+  writeFileSync(join(dir, 'fee.js'), '// See 02_spec-writer_contract.md\nexport const FEE = 3000; // changed in .work/sdd/fee/04_implementer_notes.md\n');
+  writeFileSync(join(dir, 'fee.test.js'), "// [fee]\ntest('AC-1: the fee is 3000', () => {});\n");
+  writeFileSync(join(dir, 'other.test.js'), "test('AC-2: elsewhere', () => {});\n");
+  const r = run('--task', 'fee');
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('  x  ')).map((l) => l.split('  ')[2]), ['fee.js:2', 'fee.js:2', 'other.test.js:1']);
+  // A named file is checked alone; the task is required.
+  assert.equal(run('--task', 'fee', 'fee.test.js').status, 0);
+  // The acceptance tests of an earlier task (a folder in the work folder) keep their AC titles when this task edits them.
+  writeFileSync(join(dir, 'other.test.js'), "// [old-task]\ntest('AC-2: elsewhere', () => {});\n");
+  assert.equal(run('--task', 'fee', 'other.test.js').status, 1, 'no folder for old-task yet');
+  mkdirSync(join(dir, '.work', 'sdd', 'old-task'), { recursive: true });
+  assert.equal(run('--task', 'fee', 'other.test.js').status, 0, 'old-task has a folder in .work/sdd');
+  mkdirSync(join(dir, 'tasks', 'old-task'), { recursive: true });
+  assert.equal(run('--task', 'fee', '--work', 'tasks', 'other.test.js').status, 0, 'a custom work folder');
+  assert.equal(run().status, 2);
+  assert.equal(run('--task', 'Bad Task').status, 2);
   removeTempProject(dir);
 });

@@ -297,7 +297,7 @@ function executionProcedure(bp, link) {
         '2. Check that the contract covers every criterion of the spec and that a criterion decides every rule that must always hold before you freeze. A rule no criterion decides goes to the user first; a criterion the user adds is a `_v2` of the spec, which the user approves.');
     } else if (f.stage === 'tests') {
       lines.push('', `### ${f.step}. Acceptance tests first — ${agentOf(bp, f)}`,
-        `1. Delegate: input: ${f.input}; output: ${out}. The agent writes one acceptance test per \`auto:\` criterion (one file per task, tagged \`[<task>]\`, each test named \`AC-<n>: ...\`), runs them with \`node ${tool} run -- ${bp.tdd?.testCommand ?? ''}\`, sees every one fail because the behavior does not exist yet (a typo, an import path or a setup error is not red), and runs \`node ${tool} coverage ${specPath} <task>\`, which must pass.`,
+        `1. Delegate: input: ${f.input}; output: ${out}. The agent writes one acceptance test per \`auto:\` criterion (one file per task, tagged \`[<task>]\`, each test named \`AC-<n>: ...\`), runs them with \`node ${tool} run -- ${bp.tdd?.testCommand ?? ''}\`, sees every one fail because the behavior does not exist yet (a typo, an import path or a setup error is not red), and runs \`node ${tool} coverage ${specPath} <task>\` and \`node ${tool} clean --task <task> --work ${outputDirOf(bp)}\`, which must both pass.`,
         '2. A test that passes already verifies nothing or finds the behavior already built: have the agent find out which; a behavior that already exists goes back to the user as a spec question.');
     } else if (f.stage === 'build') {
       const group = buildGroupsOf(bp).find((g) => g.includes(f)) ?? [f];
@@ -318,7 +318,7 @@ function executionProcedure(bp, link) {
     } else if (f.stage === 'verify') {
       lines.push('', `### ${f.step}. Verification — ${agentOf(bp, f)} (up to ${rounds} fix round${rounds === 1 ? '' : 's'})`);
       const checks = freezes.map((p) => `\`node ${tool} check ${dir}/${p.file}\``).join(' and ');
-      lines.push(`1. Check the freezes first: ${checks}. A changed frozen file is an integrity failure: have it put back (or handled as a \`_v2\` the user confirmed) before anything else.`);
+      lines.push(`1. Check the freezes first: ${checks}. A changed frozen file is an integrity failure: have it put back (or handled as a \`_v2\` the user confirmed) before anything else. Then run \`node ${tool} clean --task <task> --work ${outputDirOf(bp)}\`: each finding counts as a failure of the role that wrote the line, fixed in the fix rounds below.`);
       const verify = tdd
         ? ` runs \`node ${tool} verify ${verifyCommandsOf(bp).map((c) => `"${c}"`).join(' ')}\` and \`node ${tool} coverage ${specPath} <task>\`,`
         : '';
@@ -565,6 +565,13 @@ export function renderMethodBody(bp) {
       `- \`node ${tool} coverage ${dir}/<spec file> <task>\` checks that every \`auto:\` criterion has an acceptance test, that no test names an unknown or deleted criterion, and that nothing is skipped or focused.`,
       `- \`node ${tool} check ${dir}/freeze_<NN>.sha\` tells whether frozen files changed.`);
   }
+  lines.push('', '## Comments in code and tests',
+    'Code and tests are committed: their comments say why in terms of the product (a rule, a constraint, a trade-off), so a teammate understands them without the task folders.',
+    '- **Never in code or tests**: task folder paths or `.work/`, step files (`02_spec-writer_contract.md`), `_v2` files, `00_input.md`, `handoff.md`, freeze files, the spec\'s or the contract\'s question numbers ("contract Q5"), the task\'s history ("changed from 50000 in task X"; git keeps it), the user\'s words or who decided what.',
+    tdd
+      ? '- **The one exception**: the acceptance tests keep their `[<task>]` tag and `AC-<n>:` titles, which the coverage check reads, also when a later task edits them. Nowhere else does an `AC-<n>` appear.'
+      : '- `AC-<n>` numbers belong to the task folder: never in code or in the result files.',
+    `- \`node ${tool} clean --task <task> --work ${outputDirOf(bp)}\` finds those details in the code files the task changed (only the lines added since the last commit in a file git tracks) and fails until they are gone.`);
   lines.push('', '## Docs',
     'The project docs are what teammates read to understand the project: they must match it when a task ends. After a verification without a failed criterion, the docs the spec names are created or brought up to date, from the frozen spec and contract, the verification report and the code: never before, and never for a stopped task.',
     '',

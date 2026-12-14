@@ -329,7 +329,9 @@ test('a test-first harness: acceptance tests first, red, coverage, two freezes, 
   const tool = 'node .claude/skills/feature-sdd/sdd.mjs';
   assert.ok(proc.includes('### 2. Acceptance tests first — `feature-tester`'));
   assert.ok(proc.includes(`runs them with \`${tool} run -- npm test\`, sees every one fail because the behavior does not exist yet`));
-  assert.ok(proc.includes(`\`${tool} coverage .work/sdd/<task>/01_planner_plan.md <task>\`, which must pass`));
+  assert.ok(proc.includes(`\`${tool} coverage .work/sdd/<task>/01_planner_plan.md <task>\` and \`${tool} clean --task <task> --work .work/sdd\`, which must both pass`));
+  // The verification checks the task's code and tests for process details too; a finding is a failure of its writer.
+  assert.ok(proc.includes(`Then run \`${tool} clean --task <task> --work .work/sdd\`: each finding counts as a failure of the role that wrote the line`));
   assert.ok(proc.includes(`3. **Freeze**: run \`${tool} freeze .work/sdd/<task>/freeze_02.sha <the acceptance test files> .work/sdd/<task>/02_tester_tests.md\``));
   assert.ok(proc.includes(`\`${tool} check .work/sdd/<task>/freeze_01.sha\` and \`${tool} check .work/sdd/<task>/freeze_02.sha\``));
   assert.ok(proc.includes(`runs \`${tool} verify "npm run lint" "npm test"\``));

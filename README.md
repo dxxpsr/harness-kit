@@ -18,7 +18,7 @@ build me a harness
 ## Key features
 
 - **Harness design**: from your goal, or from a scan of the project when you give none. harness-kit starts from one of five templates (below) or splits the roles from scratch. Each role gets an agent with its own tools and a playbook skill (procedure, checklist, output format, completion report). A model is proposed for each role (`opus` for judgment, `sonnet` for formulaic building and collecting); you can change it in the preview or keep every role on the main conversation's model.
-- **Spec-driven development**: each acceptance criterion says who checks it: a test (`auto:`), the verifier (`review:`) or you (`user:`). The spec and the contract are frozen by hash; every `auto:` criterion gets an acceptance test that fails before the build, and a coverage check catches a missing one. Tests run one at a time under a lock, and fix rounds have a limit. The helper script `sdd.mjs` (`freeze`, `check`, `coverage`, `run`, `verify`, `docs`) needs only Node.js.
+- **Spec-driven development**: each acceptance criterion says who checks it: a test (`auto:`), the verifier (`review:`) or you (`user:`). The spec and the contract are frozen by hash; every `auto:` criterion gets an acceptance test that fails before the build, and a coverage check catches a missing one. Tests run one at a time under a lock, and fix rounds have a limit. The helper script `sdd.mjs` (`freeze`, `check`, `coverage`, `run`, `verify`, `docs`, `clean`) needs only Node.js. `clean` keeps process details out of the code and tests a task changed: comments say why in terms of the product, never name task files, question numbers or the task's history; only the acceptance tests keep their `[<task>]` tag and `AC-<n>` titles.
 - **Docs kept current**: when a task passes its verification, the spec role brings the docs it made outdated up to date: the README, `docs/`, API references, a `CHANGELOG.md` entry when the project keeps one, and with `docsDir` a result doc per feature, `docs/feature/<group>/<feature>.md` (what it does now, its rules with the tests that check them, states, limits and code). You approve which docs a task touches together with the spec, and `sdd.mjs docs` rejects process details (`.work/` paths, `AC-<n>`, `_v2` files, `handoff.md`) in the lines the task added. The docs are committed; the notes stay local.
 - **Orchestration**: the leader starts each agent with the Agent tool and continues it with SendMessage, so the agent keeps its context. Work passes through numbered files in the task folder, revisions become `_v2` and `_v3`, and `00_input.md` keeps your words verbatim and the status a later run resumes from. Usage limits, missing files, a test lock held too long and a result that disagrees with the spec each have a set response.
 - **Planning and linked pairs**: the interview questions are in the preview, and the research runs one agent per angle in parallel. `handoff.md` always has four sections: confirmed decisions, tasks, open items and references. A linked execution harness finds the handoffs, asks which one when there are several, and reports a conflict as an open question instead of reopening a decision.
@@ -34,7 +34,7 @@ Run the harness's command with a request, for example `/feature password reset A
 - **Role agents do the steps.** One agent per role, each following its playbook (procedure, checklist, output format) on its own model. Agents cannot talk to you or start other agents: everything passes through the leader and the task folder.
 - **You decide at the gates.** Nothing is built before you approve the spec, and a planning harness records only the decision you make.
 - **Every step is checked.** A role whose checklist is not done is sent back (`output-check`), dangerous commands wait for your yes (`bash-confirm`), frozen files are checked before the verification, and the verification checks every acceptance criterion.
-- **Results go to the project, notes to `.work/`.** The code, tests or text are project files, and the docs a task made outdated are brought up to date when it passes (with a result doc per feature under `docs/feature/`). Each step also writes a numbered note to the task folder, which is not committed: research, options, specs and handoffs are the process; a finished note is never edited (a revision becomes `_v2`), and an unfinished task resumes where it stopped.
+- **Results go to the project, notes to `.work/`.** The code, tests or text are project files, and the docs a task made outdated are brought up to date when it passes (with a result doc per feature under `docs/feature/`). Their comments explain the product, never the task that wrote them (`sdd.mjs clean`). Each step also writes a numbered note to the task folder, which is not committed: research, options, specs and handoffs are the process; a finished note is never edited (a revision becomes `_v2`), and an unfinished task resumes where it stopped.
 
 The installed harness works without harness-kit: anyone who clones the repository can run `/<name>` without the plugin.
 
@@ -45,9 +45,9 @@ The installed harness works without harness-kit: anyone who clones the repositor
 | Task check | leader | A one- or two-file fix is done directly; an unfinished task resumes; anything else gets a folder `.work/sdd/<task>/` with your request verbatim |
 | Spec | spec writer | Numbered acceptance criteria and open questions. **You approve** or correct them before anything else happens |
 | Contract | spec writer | The domain (terms, entities, rules that must always hold, states), each rule tied to an acceptance criterion, and the names the tests and the code share. The spec and the contract are frozen |
-| Acceptance tests | QA engineer | One test per automatic criterion, each seen failing first, then frozen |
+| Acceptance tests | QA engineer | One test per automatic criterion, each seen failing first; the coverage and `clean` checks pass, then the tests are frozen |
 | Build | implementer | Unit tests first, until the acceptance tests pass, without changing them |
-| Verification | QA engineer | Pass or fail per criterion; failures go back to the build for up to 2 fix rounds, then the run stops and reports |
+| Verification | QA engineer | Pass or fail per criterion, and `sdd.mjs clean` on the code and tests the task changed; failures go back to the build for up to 2 fix rounds, then the run stops and reports |
 | Docs | spec writer | Only when no criterion failed: the docs the spec named, the result doc `docs/feature/<group>/<feature>.md` and the README or other docs the change made outdated, as they are now; checked by `sdd.mjs docs` |
 | Report | leader | Each criterion with pass or fail, the commands run, what to check by hand, and the docs updated |
 
@@ -70,9 +70,9 @@ Paired with an execution harness (for example `/blog-plan` and `/blog`), `/blog`
 | Task check | leader | As in the implementation harness: a folder `.work/sdd/<task>/` with your request verbatim |
 | Change analysis | change analyst | Maps the changes you name (a branch, a commit range, a pull request or files) and their risk areas |
 | Review | reviewer | Writes each finding as an acceptance criterion. **You choose** which to fix by approving the list, which is then frozen |
-| Regression tests | QA engineer | One test per chosen finding, each seen failing first, then frozen |
+| Regression tests | QA engineer | One test per chosen finding, each seen failing first; the coverage and `clean` checks pass, then the tests are frozen |
 | Fix | fixer | Unit tests first, until the regression tests pass, without changing them |
-| Verification | QA engineer | Pass or fail per finding; up to 2 fix rounds, then the run stops and reports |
+| Verification | QA engineer | Pass or fail per finding, and `sdd.mjs clean` on the code and tests the task changed; up to 2 fix rounds, then the run stops and reports |
 | Docs | reviewer | Only when no finding failed: the docs the spec named that the fixes made outdated, if any |
 | Report | leader | Each finding with pass or fail, the commands run, what to check by hand, and the docs updated |
 
