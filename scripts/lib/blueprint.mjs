@@ -5,7 +5,7 @@ import {
   BLUEPRINT_SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
   KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES, CONVENTIONS_CONFIDENCES,
   HANDOFF_FILE, EXECUTION_STAGES, PLANNING_STAGES, DEFAULT_FIX_ROUNDS, MODEL_ALIASES, MODEL_ID_PATTERN, AREA_PATTERN,
-  FLOW_OUTPUT_PATTERN, TDD_COMMAND_PATTERN, TDD_COMMAND_MAX,
+  FLOW_OUTPUT_PATTERN, TDD_COMMAND_PATTERN, TDD_COMMAND_MAX, DEFAULT_DOCS_DIR, WORK_ROOT, CLAUDE_ROOT,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
@@ -134,6 +134,15 @@ export function outputDirOf(bp) {
 }
 
 /**
+ * The result docs folder of an execution blueprint (`docsDir`), or null when the harness writes no result docs.
+ * @param {Blueprint} bp a blueprint that passed validateBlueprint
+ * @returns {string | null} e.g. `docs/feature`
+ */
+export function docsDirOf(bp) {
+  return bp.kind === 'execution' && typeof bp.docsDir === 'string' && bp.docsDir !== '' ? bp.docsDir : null;
+}
+
+/**
  * Checks whether a path is a relative path that is safe to use inside the project.
  * Absolute paths, `..` segments, backslashes (Windows paths / bypass attempts), and empty strings are rejected.
  * @param {string} p
@@ -143,6 +152,29 @@ export function isSafeRelativePath(p) {
   if (typeof p !== 'string' || p.trim() === '') return false;
   if (p.startsWith('/') || p.includes('\\') || /^[A-Za-z]:/.test(p)) return false;
   return !p.split('/').includes('..');
+}
+
+/**
+ * The segments of an output folder as compared for overlap: `.` and empty segments are dropped and case is ignored.
+ * Why ignore case: on a case-insensitive file system `Docs/blog` and `docs/blog` are the same folder.
+ * @param {string} dir
+ * @returns {string[]}
+ */
+const folderSegments = (dir) => dir.split('/').filter((s) => s !== '' && s !== '.').map((s) => s.toLowerCase());
+
+/**
+ * Whether two output folders are the same folder or one lies inside the other (compared by path segments, so
+ * `docs/blog` and `docs/blog-plan` do not overlap). Used by the blueprint's own docsDir check, the pair
+ * rules and the link checks of an edit plan, so every folder comparison works the same way.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function foldersOverlap(a, b) {
+  const sa = folderSegments(a);
+  const sb = folderSegments(b);
+  const [short, long] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
+  return short.every((s, i) => s === long[i]);
 }
 
 // Claude Code dynamic-context commands: an inline `!` directly followed by a backquoted command, or a fenced block opened with ```!.
@@ -826,6 +858,27 @@ export function validateBlueprint(bp, ctx) {
     unsafeCode: 'BP_OUTPUTSDIR_UNSAFE', unsafe: 'issue.BP_OUTPUTSDIR_UNSAFE',
     missing: 'issue.BP_FIELD_MISSING.outputsDir', otherKind: 'issue.BP_FIELD_NOT_FOR_KIND.outputsDir',
   });
+
+  // --- Result docs folder: docsDir (execution only, optional) ---
+  // Result docs are committed documents about finished work, so they may never go where the process notes go (`.work/`,
+  // the task folders) or where the harness files go (`.claude/`).
+  if (!isAbsent(bp.docsDir)) {
+    const value = bp.docsDir;
+    if (kind === 'planning') {
+      err('BP_FIELD_NOT_FOR_KIND', 'issue.BP_FIELD_NOT_FOR_KIND.docsDir', undefined, 'docsDir');
+    } else if (!isNonEmptyString(value)) {
+      err('BP_FIELD_MISSING', 'issue.BP_FIELD_MISSING.docsDir', { default: DEFAULT_DOCS_DIR }, 'docsDir');
+    } else if (!isSafeRelativePath(value)) {
+      err('BP_DOCSDIR_UNSAFE', 'issue.BP_DOCSDIR_UNSAFE', { value }, 'docsDir');
+    } else if (foldersOverlap(value, WORK_ROOT) || foldersOverlap(value, CLAUDE_ROOT)) {
+      err('BP_DOCSDIR_NOT_COMMITTED', 'issue.BP_DOCSDIR_NOT_COMMITTED', { value, default: DEFAULT_DOCS_DIR }, 'docsDir');
+    } else if (isNonEmptyString(bp.workDir) && foldersOverlap(value, bp.workDir)) {
+      err('BP_DOCSDIR_OVERLAP', 'issue.BP_DOCSDIR_OVERLAP', { value, workDir: bp.workDir, default: DEFAULT_DOCS_DIR }, 'docsDir');
+    } else {
+      // The folder is printed into the entry skill and the method skill.
+      rejectDynamicCommand(value, 'docsDir');
+    }
+  }
 
   // --- Interview (planning only) ---
   // The agents cannot talk to the user, so a planning harness always asks these questions in the main conversation first.

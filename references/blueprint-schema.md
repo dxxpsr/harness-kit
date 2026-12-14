@@ -26,6 +26,7 @@ Every field below is required unless marked optional. An empty or missing requir
 | `goal.summary` | string | One sentence: the refined goal | |
 | `workDir` | string (execution only) | The folder of the task folders. Default `.work/sdd` | Required on an execution blueprint. Relative path inside the project: no leading `/`, no `..`, no backslash, no drive letter (`BP_WORKDIR_UNSAFE`). On a planning blueprint: `BP_FIELD_NOT_FOR_KIND` |
 | `outputsDir` | string (planning only) | The folder of the topic folders. Default `.work/plan` | Required on a planning blueprint (`BP_FIELD_MISSING`). Same path rule as `workDir` (`BP_OUTPUTSDIR_UNSAFE`). On an execution blueprint: `BP_FIELD_NOT_FOR_KIND` |
+| `docsDir` | string (optional, execution only) | The folder of the result docs: committed documents about what finished work produced, written after a verification without a failed criterion ("Result docs" below). `docs/feature` for a team that builds features in code; leave it out for a team whose result is itself the document (content, reports) or that builds nothing (review) | A safe relative path (`BP_DOCSDIR_UNSAFE`), not under `.work/` or `.claude/` (`BP_DOCSDIR_NOT_COMMITTED`), neither the `workDir` nor inside it or around it (`BP_DOCSDIR_OVERLAP`). Empty: `BP_FIELD_MISSING`. On a planning blueprint: `BP_FIELD_NOT_FOR_KIND`. In a pair or a link, the planning `outputsDir` may not overlap it (`PAIR_INVALID`, `LINK_FOLDERS_OVERLAP`) |
 | `interview` | string[] (planning only) | The key questions the leader asks the user while framing the topic (`planning-harness.md`, "The interview") | Required on a planning blueprint: at least one item, each a non-empty question on a single line (`BP_INTERVIEW_INVALID`); no dynamic-context commands (`BP_DYNAMIC_COMMAND`). No upper limit. On an execution blueprint: `BP_FIELD_NOT_FOR_KIND` |
 | `fixRounds` | number (optional) | Execution: how many fix rounds follow a failed verification; planning: how many revision rounds follow the review. Default `2`; the preview shows it | A whole number of 1 or more (`BP_FIX_ROUNDS_INVALID`). No upper bound |
 | `tdd` | object (optional, execution only) | Present on a harness that changes code and has tests to run: `{ "testCommand": "npm test", "verifyCommands": ["npm run lint", "npm test"] }`. `verifyCommands` is optional (default: the test command alone). Leave `tdd` out when the team does not change code or the project has no tests to run | Only these keys; each command one line of plain words separated by single spaces, at most 200 characters, without quotes, `;`, `&`, `|`, `<`, `>`, `$`, backquotes or globs, and not a watch run (`BP_TDD_INVALID`). With `tdd` the flow needs a `tests` step (`BP_STAGE_MISSING`), and the roles of the tests, build and verify steps need `Bash` (`BP_TDD_ROLE_NO_BASH`). In a code project without `tdd`, a build role with `Edit` and `Bash` gives the warning `BP_TDD_SUGGESTED`. On a planning blueprint: `BP_FIELD_NOT_FOR_KIND` |
@@ -72,7 +73,19 @@ Every flow step has a stage. The script builds the orchestrator's procedure from
 | Planning | `research`* → `options` → `review`? → `record` | Exactly one `options` and one `record` (the last step, writing `handoff.md`); at most one `review`, done by another role than the options (`BP_VERIFY_NOT_INDEPENDENT`) |
 
 - `BP_STAGE_MISSING`: a required stage is missing (with `tdd`: the `tests` step). `BP_STAGE_TWICE`: a stage that may appear once appears again. `BP_STAGE_ORDER`: a step comes before a stage it must follow; only the first one is reported.
-- Between the steps the script adds the leader's gates: the task check before everything, the user's approval of the spec, the freezes after the spec (and contract) and after the tests, the fix rounds after a failed verification, and the report (planning: the status check, the question framing, the user's decision before the record).
+- Between the steps the script adds the leader's gates: the task check before everything, the user's approval of the spec, the freezes after the spec (and contract) and after the tests, the fix rounds after a failed verification, with `docsDir` the result docs after a verification without failures, and the report (planning: the status check, the question framing, the user's decision before the record).
+
+## Result docs
+
+With `docsDir`, an execution harness ends a finished task with committed documents about its result, so every teammate can read what the project does without the task folders, which stay on one machine. The script generates the whole step; the blueprint only names the folder.
+
+- **Folder**: `<docsDir>/<group>/<feature>.md`. `<group>` is a product area (`checkout`, `accounts`), not the build area of the AC table (`backend`, `web`); `<feature>` one feature unit. One feature per file, rewritten when a later task changes the feature.
+- **Approved with the spec**: the spec format gets a `Docs:` line in its scope (the docs the task creates or updates, or `none` and why), so the user approves them with the criteria.
+- **When**: after the verification, only when no criterion failed (a `user:` criterion left for the user does not count). A stopped task writes none.
+- **Who**: the role of the spec step, continued with SendMessage: it already holds the spec and the contract's domain. Its role body and playbook describe the step (`role-design.md`), and its checklist labels the step's items `Docs:` (`hook-selection.md`). It needs `Write`; it does not need `Bash`.
+- **Format** (in the method skill): What it does, Rules (each with the test that checks it), States, Limits, Code. The current state only; never task folder paths or `.work/`, task names, `AC-<n>`, versioned or step files, `00_input.md`, `handoff.md`, freeze files, dates of changes, the user's words, who decided, change history.
+- **Check**: the leader runs `node <helper> docs --work <workDir> <files>`, which fails on those process details, and sends findings back to the role.
+- A planning harness writes no result docs. When it feeds an execution harness with `docsDir`, its research and options steps are given that folder as the description of what is built now.
 
 ## Hook parameters
 
@@ -132,7 +145,7 @@ Two blueprints passed to one `plan` form a linked pair: one planning and one exe
 | Code | When | Fix |
 |---|---|---|
 | `LINK_TARGET_NOT_IN_PLAN` | A link names a harness that is not the other blueprint of this plan, including any link in a single blueprint | Name the other blueprint of the pair, or remove `links`. An installed harness is linked with `/harness-kit:edit` ("Edit plans" below) |
-| `PAIR_INVALID` | The two blueprints have the same name; are not one planning and one execution blueprint; the planning `links.feeds` does not name the execution harness, or the execution blueprint has no `links.planFrom`; their `projectBaseline` values differ; or their output folders (`outputsDir`, `workDir`) are the same or one lies inside the other | Fix it as the message says: different names (`<domain>-plan`, `<domain>`), one blueprint of each kind, links on both sides, the same `projectBaseline`, the default folders `.work/plan` and `.work/sdd` |
+| `PAIR_INVALID` | The two blueprints have the same name; are not one planning and one execution blueprint; the planning `links.feeds` does not name the execution harness, or the execution blueprint has no `links.planFrom`; their `projectBaseline` values differ; or their output folders (`outputsDir`, `workDir`) are the same or one lies inside the other, or the planning `outputsDir` overlaps the execution `docsDir` | Fix it as the message says: different names (`<domain>-plan`, `<domain>`), one blueprint of each kind, links on both sides, the same `projectBaseline`, the default folders `.work/plan` and `.work/sdd` |
 | `NAME_COLLISION` | Both harnesses would install an agent or skill of the same name (role `writer` of `blog-plan` and role `plan-writer` of `blog` both make `blog-plan-writer`) | Change one of the role ids, or a harness name |
 
 ## Edit plans
@@ -153,7 +166,7 @@ Two blueprints passed to one `plan` form a linked pair: one planning and one exe
 | `LINK_TARGET_UNKNOWN` | error | A link names a harness that will not exist after the plan: not installed and not in the plan, removed by the plan, or installed with a record that holds no valid blueprint | Remove the link, or add that harness's blueprint to the plan |
 | `LINK_NOT_MUTUAL` | error | After the plan, a link is one-sided (the other harness does not link back), or it joins two harnesses of the same kind | Add the link back on the side the message names (for an installed harness, add its blueprint from `kit.mjs show` to the plan), or remove the link |
 | `LINKED_PEER_NOT_IN_PLAN` | error | An installed harness outside the plan would change: it links to a harness the plan removes, the plan's blueprint no longer links back to it or changed kind, its record holds no valid blueprint, or its files name the changed harness's name or output folder | Add its blueprint (from `kit.mjs show`, with or without the link as the message says) to the plan, even unchanged |
-| `LINK_FOLDERS_OVERLAP` | error | Two linked harnesses of the plan have the same output folder, or one inside the other | Give each its own folder (`outputsDir`, `workDir`), such as the defaults `.work/plan` and `.work/sdd` |
+| `LINK_FOLDERS_OVERLAP` | error | Two linked harnesses of the plan have the same output folder, or one inside the other, or the planning `outputsDir` overlaps the execution `docsDir` | Give each its own folder (`outputsDir`, `workDir`, `docsDir`), such as the defaults `.work/plan`, `.work/sdd` and `docs/feature` |
 | `PROJECT_BASELINE_MISMATCH` | error | The blueprints of the plan have different `projectBaseline` values | Give every blueprint the same `projectBaseline`, copied from the installed harness's |
 | `HOOK_SCRIPT_KEPT` | warning | A shared hook script (`.claude/hooks/harness-kit/<recipe>.mjs`) that no harness uses any more, or the `env-guard` script of a protection plan without the Bash check, stays: the user changed it, or a hook in `settings.json` still runs it | Nothing to fix; the user deletes it when nothing needs it |
 | `PROTECTION_ENTRY_NOT_FOUND` | warning | A protection plan would remove a `settings.json` entry harness-kit added, but the file no longer holds it as written | Nothing to fix; the user's version stays, and they remove it by hand if they do not want it |
@@ -213,6 +226,7 @@ Its `projectBaseline` is the same as the planning blueprint's.
 - **Planning harness and pairs**: a planning harness is named `<domain>-plan` (`blog-plan`, `checkout-plan`). In a linked pair, the execution harness is `<domain>` (`blog`), so the user runs `/blog-plan` first and `/blog` next. Check both names against `status`.
 - **`workDir`**: `.work/sdd` unless the user asked for another folder. Every execution harness of the project shares it; each task has its own folder in it.
 - **`outputsDir`** (planning): `.work/plan` unless the user asked for another folder.
+- **`docsDir`** (execution): `docs/feature` for a team that builds features in code, unless the user asked for another folder or the project already keeps such documents elsewhere (`docs` in `scan`). Leave it out for the other teams.
 - **Output names**: short kebab-case names for the step's note: `spec.md`, `contract.md`, `tests.md`, `notes.md`, `report.md`. The script prefixes the step and the role.
 
 ## What gets generated
@@ -224,7 +238,7 @@ For the feature example, `plan` lists these files (the preview shows each with i
 | `.claude/agents/feature-<id>.md` (one per role) | `roles[].description`, `tools`, `model`, `body`, plus hooks scoped to `role:<id>`, the method skill, the conventions skill for the roles in `conventions.roles`, and the appended `## Procedure` section |
 | `.claude/skills/feature-<id>-playbook/SKILL.md` (one per role) | `roles[].playbook`, with the description prefix `Playbook for the feature-<id> agent only. ` and `user-invocable: false` |
 | `.claude/skills/feature/SKILL.md` | `entry` (the orchestrator), with the generated sections `## Team (generated by harness-kit)`, `## Task folder (generated by harness-kit)`, `## Procedure (generated by harness-kit)` and `## When something fails (generated by harness-kit)` built from `roles`, `flow`, `fixRounds` and `tdd` |
-| `.claude/skills/feature-sdd/SKILL.md` and `.claude/skills/feature-sdd/sdd.mjs` (execution only) | The method skill (the task folder, the spec and AC format, and with `tdd` the test-first rules), hidden with `user-invocable: false`, and the vetted helper script next to it (freeze, check, coverage, run, verify) |
+| `.claude/skills/feature-sdd/SKILL.md` and `.claude/skills/feature-sdd/sdd.mjs` (execution only) | The method skill (the task folder, the spec and AC format, with `tdd` the test-first rules, and with `docsDir` the result doc format), hidden with `user-invocable: false`, and the vetted helper script next to it (freeze, check, coverage, run, verify, docs) |
 | `.claude/skills/feature-conventions/SKILL.md` (only with `conventions`) | `conventions`, with `user-invocable: false` |
 | `.claude/hooks/harness-kit/bash-confirm.mjs` (one per command recipe used in `hooks[]`) | The recipe's script, shared by every harness and role that uses the recipe |
 | `.claude/hooks/harness-kit/env-guard.mjs` and additions to `.claude/settings.json` | `projectBaseline` (project protection, shared by all harnesses) |
@@ -245,6 +259,7 @@ The complete, checked execution example is the `feature-development` template, `
   "language": "en",
   "goal": { "request": "<the user's words>", "summary": "A feature development harness that ..." },
   "workDir": ".work/sdd",
+  "docsDir": "docs/feature",
   "fixRounds": 2,
   "tdd": { "testCommand": "npm test" },
   "roles": [
@@ -266,7 +281,7 @@ The complete, checked execution example is the `feature-development` template, `
 ```
 
 Notes on the example:
-- The spec writer does two steps and the QA two: the leader continues each with SendMessage, so they keep their context. Their checklists label each item with its step (`Spec: ...`, `Verify: ...`), and their `output-check` judges only the step they report.
+- The spec writer does three steps (spec, contract and, with `docsDir`, the result docs) and the QA two: the leader continues each with SendMessage, so they keep their context. Their checklists label each item with its step (`Spec: ...`, `Docs: ...`, `Verify: ...`), and their `output-check` judges only the step they report.
 - The QA and the implementer get `Bash` because they run the tests; with `tdd` every role of the tests, build and verify steps needs it. Each role with `Bash` gets a `bash-confirm` hook and an `AGENT_TOOL_BASH` warning in the preview; say which roles run commands and why.
 - `tdd.testCommand` comes from the project (`signals.packageScripts`): `npm test` when `package.json` has a `test` script; add `verifyCommands` for the lint and type checks the project has.
 - The entry body has no step list and no folder rules: the generated sections say them. It keeps `Topic: $ARGUMENTS` on its own line so Claude Code fills in what the user typed after `/feature`.

@@ -11,7 +11,7 @@ import { outputDirOf, validateBlueprint } from './blueprint.mjs';
 import { NAME_PATTERN } from './constants.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { hashContent } from './fsutil.mjs';
-import { aKindRef, checkGeneratedNameClashes, foldersOverlap, linkedPeerOf, linkTargetsOf, recordLinksOf } from './links.mjs';
+import { aKindRef, checkGeneratedNameClashes, docsOverlapOf, foldersOverlap, linkedPeerOf, linkTargetsOf, recordLinksOf } from './links.mjs';
 import { hookScriptPath } from './recipes.mjs';
 import { harnessRecordPath, mergeScriptUsers, toFileRecord } from './records.mjs';
 import { renderHarness } from './render.mjs';
@@ -595,6 +595,8 @@ export function checkEditLinks(bps, removed, harnesses, recipes) {
   for (const [a, b] of linkedPairs.values()) {
     const dirA = outputDirOf(a);
     const dirB = outputDirOf(b);
+    const docsOverlap = docsOverlapOf(a, b);
+    if (docsOverlap !== null) planIssues.push(issue('error', 'LINK_FOLDERS_OVERLAP', 'issue.LINK_FOLDERS_OVERLAP', docsOverlap));
     if (!foldersOverlap(dirA, dirB)) continue;
     const field = (/** @type {Blueprint} */ bp) => (bp.kind === 'planning' ? 'outputsDir' : 'workDir');
     planIssues.push(issue('error', 'LINK_FOLDERS_OVERLAP', 'issue.LINK_FOLDERS_OVERLAP', {

@@ -1,13 +1,13 @@
 // @ts-check
 // Preview text shown to the user before approval. Everything the install will do must be visible here, because the approval code covers exactly this plan.
 import {
-  agentNameOf, conventionsNameOf, fixRoundsOf, isTddHarness, outputDirOf, stepFileOf, verifyCommandsOf,
+  agentNameOf, conventionsNameOf, docsDirOf, fixRoundsOf, isTddHarness, outputDirOf, stepFileOf, verifyCommandsOf,
 } from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath, scopeLabel } from './recipes.mjs';
 import { renderSettingsAdditions } from './render.mjs';
 import { linkedPeerOf } from './links.mjs';
 import { DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, WORK_GITIGNORE, WORK_ROOT } from './constants.mjs';
-import { freezePointsOf, isUnderWork, taskDirOf, toolPathOf } from './orchestrator.mjs';
+import { docsRoleOf, freezePointsOf, isUnderWork, taskDirOf, toolPathOf } from './orchestrator.mjs';
 import { BACKUPS_DIR } from './apply.mjs';
 import { describeChanges } from './changes.mjs';
 import { formatHunks, lineDiff } from './diff.mjs';
@@ -126,6 +126,9 @@ function workflowSteps(bp, peer, lang) {
     if (f.stage === 'spec') steps.push(t(lang, 'preview.workflow.approval'));
     if (freezes.some((p) => p.after === f)) steps.push(t(lang, 'preview.workflow.freeze'));
   }
+  const docs = docsDirOf(bp);
+  const docsRole = docsRoleOf(bp);
+  if (docs !== null && docsRole !== null) steps.push(t(lang, 'preview.workflow.docs', { role: docsRole, path: `${docs}/<group>/<feature>.md` }));
   steps.push(t(lang, 'preview.workflow.report'));
   return steps;
 }
@@ -145,6 +148,8 @@ function methodLines(bp, lang) {
     out.push(t(lang, 'preview.method.topicFolder', { dir: taskDirOf(bp), decisions: `${root}/${DECISIONS_FILE}` }));
   } else {
     out.push(t(lang, 'preview.method.taskFolder', { dir: taskDirOf(bp) }));
+    const docs = docsDirOf(bp);
+    if (docs !== null) out.push(t(lang, 'preview.method.docs', { path: `${docs}/<group>/<feature>.md` }));
   }
   if (isUnderWork(bp)) out.push(t(lang, 'preview.method.notCommitted', { path: WORK_GITIGNORE, root: WORK_ROOT }));
   if (bp.kind === 'planning') {

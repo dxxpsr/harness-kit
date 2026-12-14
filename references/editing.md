@@ -76,6 +76,15 @@ Rules:
 - `apply` writes an override only while the file still has the hash in `baseHash`. If the file changes after the preview, apply writes nothing (`APPROVAL_MISMATCH` or `APPLY_DISK_CHANGED`): run `show`, read the file again and write the override again.
 - After the apply, the record knows the file holds the user's content (`custom: true` in `show`). `validate` does not report it as changed, and a later edit asks for an override again only when that edit touches the file.
 
+## Adding result docs to an installed harness
+
+An execution harness installed before 0.3.0, or without `docsDir`, ends with the report: no result docs. When the user wants committed documents about finished work (or asks to stop copying planning decisions into a committed folder by hand), add them in an edit:
+
+1. In the draft from `kit.mjs show <name>`, add `"docsDir": "docs/feature"` (or the folder the user names; `blueprint-schema.md`, `docsDir`).
+2. Give the role of the spec step the step in its texts, as the `feature-development` template does: a responsibility and an output line in its body, a `### Result docs` procedure in its playbook, and up to two `Docs: ...` checklist items, copied into its `output-check` (`hook-selection.md`; ten items at most).
+3. If the harness is linked to a planning harness, add the planning harness's blueprint to the plan unchanged: its procedure now names the result docs folder (`LINKED_PEER_NOT_IN_PLAN` otherwise).
+4. If a planning entry body or playbook was changed by hand to copy decisions into a committed folder (such as `docs/plan/`), take that rule out in the same edit; say so in the preview explanation. Never move, rewrite or delete the documents already in that folder: they are the user's. Tell the user the existing folder stays until they decide what to do with it, and that new result docs start in `docsDir`.
+
 ## Reshaping a harness from before 0.2.0
 
 A harness installed by harness-kit 0.1.x keeps working as it was installed. Its recorded blueprint has `schemaVersion` 1: its flow has no stages, its outputs go to `work/<name>/` or `docs/<name>/`, and its entry skill runs only when typed. When the user asks for any change to it, reshape it in the same edit, because `plan --edit` rejects a version 1 draft (`BP_SCHEMA_VERSION`, with the old-shape message):
@@ -108,11 +117,11 @@ So both sides of a link that changes go into the same plan:
 | Link two installed harnesses | Both, each with its link: `"links": { "feeds": ["<e>"] }` on the planning one, `"links": { "planFrom": "<p>" }` on the execution one |
 | Unlink them | Both, each without that link |
 | A new planning team for an installed execution team (or the reverse) | The new blueprint, designed as in "Linked pairs" of `planning-harness.md`, and the installed one with its link added |
-| Change the name or the output folder of a linked harness | Both: the other harness's files name it and its folder |
+| Change the name or the output folder of a linked harness, or the `docsDir` of a linked execution harness | Both: the other harness's files name it and its folders |
 | Remove one side | The other side without the link, plus `--remove <name>` |
 
 - Every blueprint of the plan has the same `projectBaseline` (`PROJECT_BASELINE_MISMATCH`): copy it from the installed harness's recorded blueprint.
-- The two output folders (`outputsDir`, `workDir`) may not be equal, or one inside the other (`LINK_FOLDERS_OVERLAP`).
+- The two output folders (`outputsDir`, `workDir`) may not be equal, or one inside the other, and the planning `outputsDir` may not overlap the execution `docsDir` (`LINK_FOLDERS_OVERLAP`).
 - The two harnesses may not install an agent or skill of the same name (`NAME_COLLISION`).
 - `plan` and `apply` take the drafts in the same order both times, the planning draft first.
 - Links among installed harnesses that the plan does not change are not checked by `plan`; `/harness-kit:check` reports their problems (`LINK_TARGET_MISSING`, `LINK_ONE_SIDED`).

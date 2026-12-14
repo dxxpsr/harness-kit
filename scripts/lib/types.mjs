@@ -95,6 +95,7 @@
  * The output folder depends on the kind: an execution blueprint has `workDir` (`.work/sdd`) and optionally `tdd`, a
  * planning blueprint has `outputsDir` (`.work/plan`) and `interview` (the questions the leader asks the user while
  * framing the question) instead. `fixRounds` (both kinds, default DEFAULT_FIX_ROUNDS) limits the fix or revision rounds.
+ * An execution blueprint may have `docsDir` (`docs/feature`): the committed result docs written after a passed verification.
  * Why two field names: using the other kind's field is an error, so the two kinds never mix.
  * @typedef {{
  *   schemaVersion: 2,
@@ -103,6 +104,7 @@
  *   language: 'ko' | 'en',
  *   goal: { request: string, summary: string },
  *   workDir?: string,
+ *   docsDir?: string,
  *   outputsDir?: string,
  *   interview?: string[],
  *   fixRounds?: number,

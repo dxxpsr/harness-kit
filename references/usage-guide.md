@@ -7,7 +7,7 @@ What to tell the user after `apply` installed the harness (exit 0, `Installed.`)
 Fill in each part for the installed harness. Leave out a part only when it does not apply (for example the hook part when `hooks[]` is empty).
 
 1. **Ready**: one line: `/<name>` is installed, with its roles (by title). For a linked pair, one line per harness, then the order of use from "Planning harnesses and linked pairs" below.
-2. **How a run goes**: two or three sentences from "How a run goes" below, for this harness: the task check, the spec the user approves before anything is built, the acceptance tests seen failing first (with `tdd`), the verification with its fix rounds; for a planning harness, the questions, the options and the user's decision. Say that the notes go to `<workDir>/<task>/` (planning: `<outputsDir>/<NN>-<topic>/`) and are not committed by default ("Process notes in .work/" below).
+2. **How a run goes**: two or three sentences from "How a run goes" below, for this harness: the task check, the spec the user approves before anything is built, the acceptance tests seen failing first (with `tdd`), the verification with its fix rounds; for a planning harness, the questions, the options and the user's decision. Say that the notes go to `<workDir>/<task>/` (planning: `<outputsDir>/<NN>-<topic>/`) and are not committed ("Process notes in .work/" below), and with `docsDir` that each finished task leaves result docs in `<docsDir>/`, which are committed for the team to read.
 3. **Try it**: 2-3 real example requests for the user's own goal, each with one line on what happens. Both forms start the team: `/feature password reset API`, or in plain words "add a password reset API" (the description of `/<name>` matches it). For a pair, show the order: `/blog-plan spring release notes` (the questions, the options, your decision, then `handoff.md`), then `/blog` (it offers that handoff and builds from it).
 4. **Automatic rules**: one plain sentence per installed rule (roles with the same rule can share one sentence):
    - each `output-check`: "When the <role> finishes, Claude checks that its report covers <checklist items>. If something is missing, the <role> is sent back to finish it."
@@ -32,7 +32,8 @@ Fill in each part for the installed harness. Leave out a part only when it does 
 How a run goes: the spec writer writes a spec with numbered acceptance criteria, and nothing is built
 until you approve it. The QA engineer then writes tests for the criteria and sees them fail first; the
 implementer builds until they pass; the QA engineer checks every criterion, with up to 2 fix rounds before
-it stops and reports. The notes of each task go to .work/sdd/<task>/, which is not committed.
+it stops and reports. The notes of each task go to .work/sdd/<task>/, which is not committed; a finished
+feature is described in docs/feature/<group>/<feature>.md, which is committed for the team to read.
 
 Try it:
 - /feature password reset API: a spec for you to approve, then tests, code and a verification report
@@ -56,7 +57,7 @@ To turn hooks off just for you, add "disableAllHooks": true to .claude/settings.
 every hook, including the .env check (the .env read block stays).
 Commit .claude/agents, .claude/skills, .claude/hooks/harness-kit, .claude/settings.json and
 .claude/harness-kit/*.json so teammates can use /feature without harness-kit (the record includes your
-original request text). .work/ stays out of git; delete .work/.gitignore if you want to commit the notes.
+original request text), and docs/feature/ with the result docs. .work/ holds the process and stays out of git.
 If something seems off later, /harness-kit:check explains what it finds; to change the team later, or
 undo such a change, use /harness-kit:edit.
 If /feature does not show up, run /reload-skills.
@@ -124,22 +125,23 @@ The generated harness needs no Node.js to run: its agents, skills and entry comm
 
 ### How a run goes
 
-- **Execution harness**: the leader (the main conversation) first checks the request: a one- or two-file fix is done directly; an unfinished task resumes where it stopped; otherwise a new task folder starts with the user's words verbatim. The spec role writes numbered acceptance criteria, and **nothing is built until the user approves them**. The spec (and the contract) are frozen by hash. With `tdd`, the QA role writes one acceptance test per automatic criterion and sees each fail first; those tests are frozen too, and the build roles never change them. The build roles work test-first. The verification checks every criterion; failures go back to the build for up to `fixRounds` rounds (2 by default), and then the run stops and reports instead of looping. The final report lists every criterion with pass or fail and what the user should check by hand.
+- **Execution harness**: the leader (the main conversation) first checks the request: a one- or two-file fix is done directly; an unfinished task resumes where it stopped; otherwise a new task folder starts with the user's words verbatim. The spec role writes numbered acceptance criteria, and **nothing is built until the user approves them**. The spec (and the contract) are frozen by hash. With `tdd`, the QA role writes one acceptance test per automatic criterion and sees each fail first; those tests are frozen too, and the build roles never change them. The build roles work test-first. The verification checks every criterion; failures go back to the build for up to `fixRounds` rounds (2 by default), and then the run stops and reports instead of looping. With `docsDir`, a task whose verification has no failure ends with the result docs: the spec role writes `<docsDir>/<group>/<feature>.md` about what the work produced, the docs the user approved with the spec, and the helper script checks they hold no process details. The final report lists every criterion with pass or fail, what the user should check by hand, and the result docs written.
 - **Planning harness**: the leader asks the questions and narrows the topic to one or two decisions, researchers look at it from several angles at once, the planner writes options with a recommendation, the reviewer checks them, and **the user decides**: a recommendation never becomes a decision on its own. The planner then records the decision as `handoff.md`.
 - **Starting a run**: `/<name> <request>`, or a plain request that matches the description. A team that starts by accident stops at the task check or the spec approval, before anything is built.
 - **Agents keep their context**: the leader starts each agent once and continues it with SendMessage for later steps and fixes. If SendMessage is not available in the user's Claude Code, the leader starts a new agent with the earlier files instead.
 
 ### Process notes in .work/
 
-- Execution harnesses write their notes to `.work/sdd/<task>/`, planning harnesses to `.work/plan/<NN>-<topic>/` (with the index `.work/plan/decisions.md`). The results themselves are project files: the code and the tests, or the text or report at the path the spec names.
-- harness-kit writes `.work/.gitignore` containing `*`, so git ignores the notes without any change to the project's own `.gitignore`. To commit them (for example the planning decisions), delete `.work/.gitignore`; harness-kit does not write it again.
-- The helper script `.claude/skills/<name>-sdd/sdd.mjs` freezes and checks files, checks that every automatic criterion has a test, and runs the tests one at a time (a lock under `.work/.locks/` keeps parallel agents from running tests together). It uses only Node.js.
+- Execution harnesses write their notes to `.work/sdd/<task>/`, planning harnesses to `.work/plan/<NN>-<topic>/` (with the index `.work/plan/decisions.md`). The results themselves are project files: the code and the tests, or the text or report at the path the spec names, and with `docsDir` the result docs.
+- harness-kit writes `.work/.gitignore` containing `*`, so git ignores the notes without any change to the project's own `.gitignore`. The notes are the process (the user's words, research, options, specs, reviews, handoffs): they stay on the machine where the work ran. What teammates should read goes in the result docs, which are committed. Do not suggest committing `.work/` to share decisions: it shares the process, not the result.
+- **Result docs** (`docsDir`, `docs/feature` by default for feature teams): committed documents about finished work, one per feature in a product-area folder, rewritten when a later task changes the feature. They describe what is true now; no task paths, AC numbers, dates of changes, the user's words or change history. Planning decisions become result docs only once they are built.
+- The helper script `.claude/skills/<name>-sdd/sdd.mjs` freezes and checks files, checks that every automatic criterion has a test, runs the tests one at a time (a lock under `.work/.locks/` keeps parallel agents from running tests together), and checks that result docs hold no process details. It uses only Node.js.
 
 ### Planning harnesses and linked pairs
 
 - **Order of use for a pair**: first `/<p> <topic>` settles the decisions; then `/<e>` builds from them. Each run of `/<e>` looks for the handoffs in `<outputsDir of p>/*/handoff.md`: with one, it uses it; with several, it asks which one and offers the most recently changed one first. Without any, it says a plan can be made first with `/<p>`, and goes on without a handoff only if the user wants.
 - **The interview**: `/<p>` (or a planning harness alone) asks its questions in the conversation before the research starts, because the roles cannot ask the user. The user's words are saved verbatim to `00_input.md` in the topic folder and given to every role.
-- **Where the documents go**: `.work/plan/<NN>-<topic>/` holds `00_input.md` (with the user's decision), the research, the options, the review and `handoff.md`; `.work/plan/decisions.md` lists every decided topic. They are not committed by default ("Process notes in .work/").
+- **Where the documents go**: `.work/plan/<NN>-<topic>/` holds `00_input.md` (with the user's decision), the research, the options, the review and `handoff.md`; `.work/plan/decisions.md` lists every decided topic. They are not committed ("Process notes in .work/"): they are how a decision was reached. When the execution harness has `docsDir`, its result docs describe what is built now, and the research and options of each topic start from them.
 - **The handoff**: `handoff.md` always has the same four sections: confirmed decisions, tasks, open items and references. The execution team follows its confirmed decisions and tasks, and reports a conflict as an open question instead of reopening a decision.
 - **Already installed harnesses**: `/harness-kit:edit` links two installed harnesses, unlinks them, or adds a new planning or execution team linked to an installed one, in one preview.
 
@@ -176,10 +178,11 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | `.claude/harness-kit/<name>.json`, `.claude/harness-kit/_project.json` | Yes | Records which files belong to which harness and the blueprint each was built from, so `/harness-kit:edit` (and later versions of harness-kit) can change them safely. **The record contains the user's original request text verbatim**: tell the user so they can check they are comfortable sharing it |
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
 | `.claude/harness-kit/backups/` | No | The previous versions of the files an edit replaced or deleted. harness-kit puts a `.gitignore` there, so git ignores them |
-| `.work/` | No, by default | The process notes of the tasks and topics. harness-kit puts a `.gitignore` there; the user deletes it to commit the notes (for example the planning decisions) |
+| `.work/` | No | The process notes of the tasks and topics. harness-kit puts a `.gitignore` there |
+| `<docsDir>/` (`docs/feature/`) | Yes | The result docs: what finished work produced, for every teammate to read |
 | `work/<name>/`, `docs/<name>/` (harnesses from before 0.2.0) | The user's call | The outputs of earlier runs; harness-kit never moves or deletes them |
 
-If the project runs a lint or format check over the whole folder (for example `eslint .` or `prettier --check .`), the files under `.claude/` are written in Claude Code's formats, not in the project's style, so the check may list them. Tell the user they can add `.claude/` (and `.work/` if they commit it) to that tool's ignore list (for example `.prettierignore`, or `ignores` in `eslint.config.js`). harness-kit does not change those files.
+If the project runs a lint or format check over the whole folder (for example `eslint .` or `prettier --check .`), the files under `.claude/` are written in Claude Code's formats, not in the project's style, so the check may list them. Tell the user they can add `.claude/` to that tool's ignore list (for example `.prettierignore`, or `ignores` in `eslint.config.js`). harness-kit does not change those files.
 
 ### Changing the harness later
 

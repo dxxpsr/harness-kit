@@ -140,6 +140,12 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   collect('kind', validateBlueprint({ ...planning, workDir: 'work/x' }, { recipes }));
   collect('kind', validateBlueprint({ ...execution, outputsDir: 'docs/x', interview: ['q?'], sharedSkills: ['x'] }, { recipes }));
   collect('kind', validateBlueprint({ ...execution, links: { planFrom: 'blog' } }, { recipes }));
+  // The result docs folder (0.3.0): on a planning blueprint, empty, unsafe, with the process notes or the harness files,
+  // and overlapping the task folders.
+  collect('docs', validateBlueprint({ ...planning, docsDir: 'docs/feature' }, { recipes }));
+  for (const docsDir of ['', '../docs', '.work/docs', '.claude/docs', '.work/sdd/docs', 'docs/feature']) {
+    collect('docs', validateBlueprint({ ...execution, docsDir, workDir: docsDir === 'docs/feature' ? 'docs' : execution.workDir }, { recipes }));
+  }
   const long = loadConventionsBlueprint();
   long.name = 'a'.repeat(30);
   /** @type {import('../scripts/lib/types.mjs').Conventions} */ (long.conventions).roles = ['planner', 'planner'];
@@ -338,6 +344,7 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   collect('links', computePlan(pairDir, [{ ...planning, kind: 'execution', flow: asExecutionFlow, workDir: 'work/x', outputsDir: undefined, interview: undefined, links: null }], deps({ edit: true })).issues);
   collect('links', computePlan(pairDir, [{ ...planning, outputsDir: '.work/sdd/x' }], deps({ edit: true })).issues);
   collect('links', computePlan(pairDir, [{ ...execution, workDir: '.work/plan/w' }], deps({ edit: true })).issues);
+  collect('links', computePlan(pairDir, [{ ...planning, outputsDir: 'docs/feature/plan' }, { ...execution, docsDir: 'docs/feature' }], deps({ edit: true })).issues);
   collect('links', computePlan(pairDir, [{ ...execution, links: { planFrom: 'nope-plan' } }], deps({ edit: true })).issues);
   collect('links', computePlan(dir, [{ ...execution, links: { planFrom: 'feature' } }], deps({ edit: true })).issues);
   collect('links', computePlan(dir, [{ ...planning, links: { feeds: ['feature'] } }], deps({ edit: true })).issues);

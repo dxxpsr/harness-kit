@@ -18,7 +18,8 @@ build me a harness
 ## Key features
 
 - **Harness design**: from your goal, or from a scan of the project when you give none. harness-kit starts from one of five templates (below) or splits the roles from scratch. Each role gets an agent with its own tools and a playbook skill (procedure, checklist, output format, completion report). A model is proposed for each role (`opus` for judgment, `sonnet` for formulaic building and collecting); you can change it in the preview or keep every role on the main conversation's model.
-- **Spec-driven development**: each acceptance criterion says who checks it: a test (`auto:`), the verifier (`review:`) or you (`user:`). The spec and the contract are frozen by hash; every `auto:` criterion gets an acceptance test that fails before the build, and a coverage check catches a missing one. Tests run one at a time under a lock, and fix rounds have a limit. The helper script `sdd.mjs` (`freeze`, `check`, `coverage`, `run`, `verify`) needs only Node.js.
+- **Spec-driven development**: each acceptance criterion says who checks it: a test (`auto:`), the verifier (`review:`) or you (`user:`). The spec and the contract are frozen by hash; every `auto:` criterion gets an acceptance test that fails before the build, and a coverage check catches a missing one. Tests run one at a time under a lock, and fix rounds have a limit. The helper script `sdd.mjs` (`freeze`, `check`, `coverage`, `run`, `verify`, `docs`) needs only Node.js.
+- **Result docs**: when a feature passes its verification, the spec writer writes `docs/feature/<group>/<feature>.md` (`docsDir`): what the feature does now, its rules with the tests that check them, its states, limits and code. You approve which docs a task touches together with the spec, and `sdd.mjs docs` rejects process details (`.work/` paths, `AC-<n>`, `_v2` files, `handoff.md`). The docs are committed; the notes stay local.
 - **Orchestration**: the leader starts each agent with the Agent tool and continues it with SendMessage, so the agent keeps its context. Work passes through numbered files in the task folder, revisions become `_v2` and `_v3`, and `00_input.md` keeps your words verbatim and the status a later run resumes from. Usage limits, missing files, a test lock held too long and a result that disagrees with the spec each have a set response.
 - **Planning and linked pairs**: the interview questions are in the preview, and the research runs one agent per angle in parallel. `handoff.md` always has four sections: confirmed decisions, tasks, open items and references. A linked execution harness finds the handoffs, asks which one when there are several, and reports a conflict as an open question instead of reopening a decision.
 - **Code conventions**: a read-only analyst agent (Read and Glob only) reads the files a scan picked, never secret files, and returns architecture, code and working rules, each with its evidence files and a confidence (`high` or `medium`). A rule without evidence is dropped, `CLAUDE.md` wins where they differ, and `/harness-kit:check` reports a rule whose evidence file is gone.
@@ -33,7 +34,7 @@ Run the harness's command with a request, for example `/feature password reset A
 - **Role agents do the steps.** One agent per role, each following its playbook (procedure, checklist, output format) on its own model. Agents cannot talk to you or start other agents: everything passes through the leader and the task folder.
 - **You decide at the gates.** Nothing is built before you approve the spec, and a planning harness records only the decision you make.
 - **Every step is checked.** A role whose checklist is not done is sent back (`output-check`), dangerous commands wait for your yes (`bash-confirm`), frozen files are checked before the verification, and the verification checks every acceptance criterion.
-- **Results go to the project, notes to `.work/`.** The code, tests or text are project files. Each step also writes a numbered note to the task folder, which is not committed; a finished note is never edited (a revision becomes `_v2`), and an unfinished task resumes where it stopped.
+- **Results go to the project, notes to `.work/`.** The code, tests or text are project files, and a finished feature is described in its committed result doc under `docs/feature/`. Each step also writes a numbered note to the task folder, which is not committed: research, options, specs and handoffs are the process; a finished note is never edited (a revision becomes `_v2`), and an unfinished task resumes where it stopped.
 
 The installed harness works without harness-kit: anyone who clones the repository can run `/<name>` without the plugin.
 
@@ -47,7 +48,8 @@ The installed harness works without harness-kit: anyone who clones the repositor
 | Acceptance tests | QA engineer | One test per automatic criterion, each seen failing first, then frozen |
 | Build | implementer | Unit tests first, until the acceptance tests pass, without changing them |
 | Verification | QA engineer | Pass or fail per criterion; failures go back to the build for up to 2 fix rounds, then the run stops and reports |
-| Report | leader | Each criterion with pass or fail, the commands run, and what to check by hand |
+| Result docs | spec writer | Only when no criterion failed: the docs the spec named, `docs/feature/<group>/<feature>.md`, describing the feature as it is now; checked by `sdd.mjs docs` |
+| Report | leader | Each criterion with pass or fail, the commands run, what to check by hand, and the result docs written |
 
 ### Planning harness (`/domain-plan`, kind: planning)
 
@@ -59,7 +61,7 @@ The installed harness works without harness-kit: anyone who clones the repositor
 | Decision | you | **You decide**, and your words are recorded verbatim. A recommendation never becomes a decision on its own |
 | Record | planner | `handoff.md` with the decisions, the tasks and the open items, plus a line in `.work/plan/decisions.md` |
 
-Paired with an execution harness (for example `/blog-plan` and `/blog`), `/blog` starts its spec from that `handoff.md`.
+Paired with an execution harness (for example `/blog-plan` and `/blog`), `/blog` starts its spec from that `handoff.md`. A planning harness commits nothing: its decisions are process, and once they are built the execution harness's result docs describe them. When the execution harness has result docs, each topic's research and options start from them.
 
 ### Verification harness (`/change-review`, kind: execution)
 
@@ -129,6 +131,7 @@ check my harness
 ├── hooks/harness-kit/*.mjs                  # hook scripts, shared by every harness
 ├── settings.json                            # .env protection added; existing content kept
 └── harness-kit/                             # install records, and backups/ of every edit
+docs/feature/<group>/<feature>.md            # result docs: what finished features do now, committed (docsDir)
 .work/                                       # process notes, kept out of commits by .work/.gitignore
 ├── sdd/<task>/                              # one folder per task (execution harnesses)
 └── plan/<NN>-<topic>/                       # one folder per topic, decision index .work/plan/decisions.md (planning harnesses)

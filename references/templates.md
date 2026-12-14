@@ -20,6 +20,7 @@ What `feature` does (test-first):
 2. The **QA engineer** (opus) writes one acceptance test per automatic criterion, sees each fail for the right reason, and passes the coverage check. The leader freezes the tests.
 3. The **implementer** (sonnet) builds test-first (unit tests first) until the acceptance tests pass, never changing them.
 4. The **QA engineer** verifies every criterion with the verification commands; failures go back to the implementer for up to two fix rounds, then the run stops and reports.
+5. When no criterion failed, the **spec writer** writes the result docs the spec named, `docs/feature/<group>/<feature>.md` (`docsDir`): what the feature does now, its rules with their tests, states, limits and code, nothing about the process. The leader checks them with `sdd.mjs docs`. They are committed; the task folder is not.
 
 What `change-review` does (test-first):
 

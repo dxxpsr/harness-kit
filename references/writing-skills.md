@@ -24,7 +24,7 @@ One sentence: which procedure it holds and when the agent follows it. Example: "
 Write these sections in this order:
 
 1. **Procedure**: numbered steps. Each step is a concrete action with a visible result ("List every changed file and check each one against the plan"), not an attitude ("be careful").
-2. **Checklist**: short items, at most 10 (the `output-check` limit), each a short phrase that the agent can report as done or not done: `Findings ranked by severity`, `Changed files listed`. Keep the wording stable: an `output-check` hook copies it verbatim. A role with two steps (the spec and the contract, the tests and the verification, the options and the record) starts each item with the step's label, `Spec: ...`, `Verify: ...`, so the hook judges only the step the agent reports.
+2. **Checklist**: short items, at most 10 (the `output-check` limit), each a short phrase that the agent can report as done or not done: `Findings ranked by severity`, `Changed files listed`. Keep the wording stable: an `output-check` hook copies it verbatim. A role with two steps (the spec and the contract, the tests and the verification, the options and the record) starts each item with the step's label, `Spec: ...`, `Verify: ...`, so the hook judges only the step the agent reports. With `docsDir` the spec role also writes the result docs: its items for that step start with `Docs: `.
 3. **Output format**: a template of the output file: headings, required fields, order. A fenced code block is fine.
 4. **Quality criteria**: what "good" means for this output, measurable where possible.
 5. **Common mistakes**: typical failures to avoid.
@@ -44,7 +44,7 @@ Open questions: <list, or none>
 
 If the role has an `output-check` hook, its `params.checklist` is this same list. The hook reads only the agent's final message and compares it with the checklist, so any difference in wording can make the hook send the agent back for work it already did. The script also tells every agent to report each checklist item; your template makes that report concrete.
 
-For a role with two steps, add the step line and the rule for the other step's items:
+For a role with two or more steps, add the step line and the rule for the other step's items (`the other steps` when there are three):
 
 ```text
 Output: <output path>

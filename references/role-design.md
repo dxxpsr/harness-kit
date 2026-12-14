@@ -19,6 +19,8 @@ Every execution harness works spec-first, and every harness that changes code al
 
 Between the steps the script adds the leader's gates: the task check, the user's approval of the spec, the freezes, the fix rounds and the report. You design the roles and their steps; you never write the gates.
 
+- **Result docs** (`docsDir`, a team that builds features in code): after a verification without failures, the script adds a result docs step for the role of the `spec` step, which writes committed documents about what the work produced (`blueprint-schema.md`, "Result docs"). It is not a flow step, but the role does it: say so in its body (responsibility, output) and its playbook (a `### Result docs` procedure, `Docs:` checklist items), as the `feature-development` template does. Never add a role for it: the spec role already holds the spec and the contract's domain, and a new role would read everything again.
+
 - **SDD in every execution harness**: a `spec` step and a `verify` step, always.
 - **TDD in a harness that changes code**: when a build role changes code and the project has tests to run, add `tdd` with the project's test command and a `tests` step before the build (`blueprint-schema.md`, `tdd`). Without tests to run (no test command, a project without code), leave `tdd` out and verify by review.
 - **Independent verification**: the verify role is never a build role. The spec role verifying against its own criteria is fine; so is a QA role that wrote the tests.
@@ -29,7 +31,7 @@ Work backwards from what the user wants at the end. Do not start from job titles
 
 1. **Name the final result**: changed code and its tests, a published text, a report, fixed findings. Results are project files; the steps' files in the task folder are notes.
 2. **Ask what must exist right before it**: the build needs an approved spec (and failing tests); the review needs the changes mapped.
-3. **One kind of work = one role**, placed at its stage. A role may do two steps of the same kind of thinking (the spec and the contract; the tests and the verification): the leader continues it with SendMessage, so it keeps its context.
+3. **One kind of work = one role**, placed at its stage. A role may do two steps of the same kind of thinking (the spec and the contract; the tests and the verification), and the spec role also the result docs: the leader continues it with SendMessage, so it keeps its context.
 4. **Check every role against sections 3 and 4.** Split or merge by the kind of work, never to reach a particular number of roles.
 
 Example: "build features spec-first and test-first" (the `feature-development` template)

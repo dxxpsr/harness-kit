@@ -4,9 +4,12 @@
 // of a pair must fit together), plus a tolerant reader for the links stored in install records.
 // Why a module of its own: plan, render, preview, status and validate all read links, and only plan sees both blueprints.
 import { isDeepStrictEqual } from 'node:util';
-import { agentNameOf, conventionsNameOf, outputDirOf, playbookNameOf } from './blueprint.mjs';
+import { agentNameOf, conventionsNameOf, docsDirOf, foldersOverlap, outputDirOf, playbookNameOf } from './blueprint.mjs';
 import { PATHS } from './constants.mjs';
 import { copyIssue, issue, kindRef, ref } from './messages.mjs';
+
+// Re-exported: the edit plan's link checks import it from here.
+export { foldersOverlap };
 
 /** @typedef {import('./types.mjs').Issue} Issue */
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
@@ -81,26 +84,20 @@ export function linkedPeerOf(bp, peers) {
 }
 
 /**
- * The segments of an output folder as compared for overlap: `.` and empty segments are dropped and case is ignored.
- * Why ignore case: on a case-insensitive file system `Docs/blog` and `docs/blog` are the same folder.
- * @param {string} dir
- * @returns {string[]}
+ * The folders of a planning and an execution blueprint when the planning `outputsDir` overlaps the execution `docsDir`,
+ * in the parameters of the folder overlap messages; null when they do not overlap (or the two are not of both kinds).
+ * @param {Blueprint} a
+ * @param {Blueprint} b
+ * @returns {{ a: string, b: string, dirA: string, fieldA: string, dirB: string, fieldB: string } | null}
  */
-const folderSegments = (dir) => dir.split('/').filter((s) => s !== '' && s !== '.').map((s) => s.toLowerCase());
-
-/**
- * Whether two output folders are the same folder or one lies inside the other (compared by path segments, so
- * `docs/blog` and `docs/blog-plan` do not overlap). Exported for the link checks of an edit plan, which compare the
- * folders of linked harnesses the same way as a pair.
- * @param {string} a
- * @param {string} b
- * @returns {boolean}
- */
-export function foldersOverlap(a, b) {
-  const sa = folderSegments(a);
-  const sb = folderSegments(b);
-  const [short, long] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
-  return short.every((s, i) => s === long[i]);
+export function docsOverlapOf(a, b) {
+  const planning = a.kind === 'planning' ? a : b.kind === 'planning' ? b : null;
+  const execution = a.kind === 'execution' ? a : b.kind === 'execution' ? b : null;
+  if (planning === null || execution === null) return null;
+  const docs = docsDirOf(execution);
+  const notes = outputDirOf(planning);
+  if (docs === null || !foldersOverlap(notes, docs)) return null;
+  return { a: planning.name, dirA: notes, fieldA: 'outputsDir', b: execution.name, dirB: docs, fieldB: 'docsDir' };
 }
 
 /**
@@ -186,6 +183,9 @@ export function checkPlanBlueprints(bps) {
     const field = (/** @type {Blueprint} */ bp) => (bp.kind === 'planning' ? 'outputsDir' : 'workDir');
     err('PAIR_INVALID', 'issue.PAIR_INVALID.folders', { dirA, fieldA: field(a), a: a.name, dirB, fieldB: field(b), b: b.name });
   }
+  // The planning notes never go into the execution side's result docs: those hold only finished, verified work.
+  const docsOverlap = docsOverlapOf(a, b);
+  if (docsOverlap !== null) err('PAIR_INVALID', 'issue.PAIR_INVALID.folders', docsOverlap);
 
   // Names the two harnesses would both install. Skipped for equal harness names: that is already PAIR_INVALID, and
   // every generated name would clash.

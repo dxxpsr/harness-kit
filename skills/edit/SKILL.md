@@ -170,6 +170,7 @@ Write each draft with the Write tool to `<project-root>/.claude/harness-kit/draf
 - **Add or change a hook**: follow `hook-selection.md`. Only a formatter or linter in `signals.tooling` can be used.
 - **Interview questions** (planning harness): `${CLAUDE_PLUGIN_ROOT}/references/planning-harness.md`, "The interview".
 - **Output folder** (`workDir`, `outputsDir`): when the harness is linked, the linked harness names this folder too: put both in the plan (Step 4c).
+- **Result docs** (`docsDir`): "Adding result docs to an installed harness" in `editing.md`. Also when the user complains that a committed planning folder fills with process details: the fix is result docs from the execution harness, not more rules for the planning one.
 - **Entry command text**: `writing-skills.md`. The name of a harness is its command; to rename it, see "Removing roles, hooks and harnesses" in `editing.md`.
 - **Write back deleted files**: the draft is the recorded blueprint, unchanged. Every missing file is written again from it.
 

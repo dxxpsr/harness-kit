@@ -4,7 +4,7 @@
 // Why: the harness sections of the preview show the harness as it will be, which does not say what is different; this
 // summary lets the user check that the edit changes what they asked for and nothing else.
 import { isDeepStrictEqual } from 'node:util';
-import { agentNameOf, fixRoundsOf, outputDirOf } from './blueprint.mjs';
+import { agentNameOf, docsDirOf, fixRoundsOf, outputDirOf } from './blueprint.mjs';
 import { scopeLabel } from './recipes.mjs';
 import { kindText, recipeText, t } from './messages.mjs';
 
@@ -210,6 +210,11 @@ export function describeChanges(prev, next, recipes, lang = 'en') {
 
   if (outputDirOf(prev) !== outputDirOf(next)) {
     out.push(`~ ${t(lang, 'changes.outputFolder', { before: outputDirOf(prev), after: outputDirOf(next) })}`);
+  }
+  // The result docs folder: added, moved or dropped (the word for none follows the language).
+  const docsText = (/** @type {Blueprint} */ bp) => docsDirOf(bp) ?? t(lang, 'changes.docsNone');
+  if (docsDirOf(prev) !== docsDirOf(next)) {
+    out.push(`~ ${t(lang, 'changes.docsFolder', { before: docsText(prev), after: docsText(next) })}`);
   }
   if (fixRoundsOf(prev) !== fixRoundsOf(next)) {
     out.push(`~ ${t(lang, 'changes.fixRounds', { before: fixRoundsOf(prev), after: fixRoundsOf(next) })}`);

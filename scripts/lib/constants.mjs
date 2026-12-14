@@ -45,6 +45,12 @@ export const DEFAULT_PLAN_DIR = '.work/plan';
 export const WORK_GITIGNORE = '.work/.gitignore';
 export const WORK_GITIGNORE_CONTENT = '*\n';
 
+// The result docs of an execution harness (`docsDir`, optional): committed documents about what finished work produced,
+// written after a verification without failures. Proposed for teams that build features in code. They may never lie
+// under `.work/` (not committed) or `.claude/` (harness files).
+export const DEFAULT_DOCS_DIR = 'docs/feature';
+export const CLAUDE_ROOT = '.claude';
+
 // Model values an agent may get (`roles[].model`): the aliases Claude Code documents, `inherit`, or a full model id.
 export const MODEL_ALIASES = ['opus', 'sonnet', 'haiku', 'inherit'];
 export const MODEL_ID_PATTERN = /^claude-[a-z0-9][a-z0-9.-]*$/;

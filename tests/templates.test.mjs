@@ -11,6 +11,7 @@ import { outputDirOf, validateBlueprint } from '../scripts/lib/blueprint.mjs';
 import { loadRecipes } from '../scripts/lib/recipes.mjs';
 import { computePlan } from '../scripts/lib/plan.mjs';
 import { renderHarness } from '../scripts/lib/render.mjs';
+import { docsRoleOf } from '../scripts/lib/orchestrator.mjs';
 import { makeTempProject, removeTempProject } from './helpers.mjs';
 
 /** @typedef {import('../scripts/lib/types.mjs').Blueprint} Blueprint */
@@ -158,7 +159,8 @@ test('a role with two steps labels its checklist items by step and says so in it
   for (const file of TEMPLATE_FILES) {
     const bp = loadTemplate(file);
     for (const role of bp.roles) {
-      const steps = bp.flow.filter((s) => s.role === role.id);
+      // The role of the spec step also writes the result docs when the template has docsDir: one more step, one more label.
+      const steps = [...bp.flow.filter((s) => s.role === role.id).map((s) => s.stage), ...(docsRoleOf(bp) === role.id ? ['docs'] : [])];
       const items = checklistOf(role.playbook.body);
       if (steps.length < 2) {
         assert.ok(items.every((i) => !/^[A-Z][a-z]+: /.test(i)), `${file} ${role.id}: one step, no labels`);
@@ -167,7 +169,8 @@ test('a role with two steps labels its checklist items by step and says so in it
       // Each item starts with the label of one of its steps, so output-check judges only the step the agent reports.
       assert.ok(items.every((i) => /^[A-Z][a-z]+: /.test(i)), `${file} ${role.id}`);
       assert.equal(new Set(items.map((i) => i.split(':')[0])).size, steps.length, `${file} ${role.id}: one label per step`);
-      assert.match(role.playbook.body, /Step: <the step you did>\nChecklist \(write "not this step" for the items of the other step\):/, `${file} ${role.id}`);
+      const other = steps.length > 2 ? 'other steps' : 'other step';
+      assert.ok(role.playbook.body.includes(`Step: <the step you did>\nChecklist (write "not this step" for the items of the ${other}):`), `${file} ${role.id}`);
     }
   }
 });

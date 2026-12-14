@@ -8,6 +8,7 @@
 //   node sdd.mjs coverage <spec.md> <task>      acceptance criteria <-> acceptance tests (exit 1 on a problem)
 //   node sdd.mjs run -- <command> [args...]     run a test command, one run at a time in this project (a lock)
 //   node sdd.mjs verify "<command>"...          run verification commands under the same lock, then a summary
+//   node sdd.mjs docs [--work <dir>] <file>...  check that result docs hold no process details (exit 1 on a finding)
 //
 // Exit codes: 0 fine, 1 a problem was found (or a command failed), 2 wrong usage or unreadable input, 3 the test lock
 // could not be taken in time.
@@ -23,6 +24,7 @@ const USAGE = [
   '  node sdd.mjs coverage <spec.md> <task>',
   '  node sdd.mjs run -- <command> [args...]',
   '  node sdd.mjs verify "<command>" ["<command>"...]',
+  '  node sdd.mjs docs [--work <dir>] <file>...',
 ].join('\n');
 
 /**
@@ -367,10 +369,68 @@ function verify(args) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// docs (result docs)
+
+// Process details that never belong in a result doc: result docs are committed for every teammate, while the task folders
+// stay on one machine. Each entry: what was found, why it does not belong, and the pattern. Dates and wording are left
+// to the writing rules: a date can be product data, and quotes or history have no fixed form.
+const PROCESS_DETAILS = [
+  { what: 'a .work/ path', why: 'the process notes are not committed, so a teammate cannot open it', re: /(?:^|[^A-Za-z0-9_.-])\.work\//g },
+  { what: 'an acceptance criterion number', why: 'AC numbers belong to one task; state the rule itself', re: /\bAC-\d+\b/g },
+  { what: 'a versioned file', why: '_v2 files are revisions inside a task folder', re: /\b[\w-]+_v\d+\.md\b/g },
+  { what: 'a step file', why: 'NN_<role>_<name>.md files are process notes', re: /\b\d{2}_[a-z0-9-]+_[a-z0-9-]+\.md\b/g },
+  { what: 'the task input file', why: 'it holds the request and the answers of one task', re: /\b00_input(?:\.md)?\b/g },
+  { what: 'a plan handoff', why: 'the handoff is a planning note; describe what was built instead', re: /\bhandoff\.md\b/g },
+  { what: 'a freeze file', why: 'freezes are a step of the process', re: /\bfreeze_[\w-]*\.sha\b/g },
+];
+
+/**
+ * Checks result docs for process details and lists each finding with its file and line.
+ * @param {string[]} args `[--work <dir>] <file>...`
+ */
+function docs(args) {
+  /** @type {string[]} */
+  const files = [];
+  /** @type {string | null} */
+  let workDir = null;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--work') {
+      workDir = args[i + 1] ?? null;
+      if (workDir === null || workDir === '') fail(2, `--work needs the task folders' path.\n${USAGE}`);
+      i += 1;
+    } else files.push(args[i]);
+  }
+  if (files.length === 0) fail(2, `docs needs at least one result doc.\n${USAGE}`);
+  const checks = [...PROCESS_DETAILS];
+  // A work folder outside .work/ (a custom workDir) is matched as given, without a trailing slash.
+  const work = workDir?.replace(/\/+$/, '').split(sep).join('/');
+  if (work && work !== '.work' && !work.startsWith('.work/')) {
+    const escaped = work.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    checks.push({ what: 'a task folder path', why: 'the process notes stay in the task folders', re: new RegExp(`(?:^|[^A-Za-z0-9_.-])${escaped}(?:/|\\b)`, 'g') });
+  }
+  const findings = [];
+  for (const file of files) {
+    if (!existsSync(file) || !statSync(file).isFile()) fail(2, `Cannot read ${file}: no such file.`);
+    readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, i) => {
+      for (const c of checks) {
+        for (const m of line.matchAll(c.re)) {
+          findings.push(`${file.split(sep).join('/')}:${i + 1}  ${c.what} (${m[0].trim()}): ${c.why}`);
+        }
+      }
+    });
+  }
+  if (findings.length > 0) {
+    process.stdout.write(`Result docs hold process details (${findings.length}). Rewrite each as what the work produced:\n${findings.map((f) => `  x  ${f}`).join('\n')}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${files.length} result doc${files.length === 1 ? '' : 's'} checked: no process details found.\n`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 
 const [command, ...rest] = process.argv.slice(2);
 /** @type {Record<string, (args: string[]) => void>} */
-const COMMANDS = { freeze, check, coverage, run, verify };
+const COMMANDS = { freeze, check, coverage, run, verify, docs };
 const handler = command === undefined ? undefined : COMMANDS[command];
 if (handler === undefined) fail(2, USAGE);
 handler(rest);

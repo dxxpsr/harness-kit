@@ -4,7 +4,7 @@
 // Why: staying off the disk lets the plan and install steps compare results in advance and reproduce them safely.
 import { readFileSync } from 'node:fs';
 import { serializeFrontmatter } from './frontmatter.mjs';
-import { agentNameOf, conventionsNameOf, methodSkillNameOf, outputDirOf, playbookNameOf } from './blueprint.mjs';
+import { agentNameOf, conventionsNameOf, docsDirOf, methodSkillNameOf, outputDirOf, playbookNameOf } from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { linkedPeerOf } from './links.mjs';
 import {
@@ -313,7 +313,8 @@ export function renderHarness(bp, recipes, peers = new Map()) {
   sections.push(
     renderTeamSection(bp),
     renderFolderSection(bp),
-    renderProcedureSection(bp, planningPeer !== undefined ? { planFrom: planningPeer.name } : {}),
+    renderProcedureSection(bp, planningPeer !== undefined ? { planFrom: planningPeer.name }
+      : executionPeer !== undefined ? { docsDir: docsDirOf(executionPeer) } : {}),
     renderFailureSection(bp),
   );
   if (executionPeer !== undefined) sections.push(renderAfterHandoffSection(executionPeer));
