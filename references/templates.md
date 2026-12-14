@@ -12,7 +12,7 @@ Ready-made blueprints for common teams. Read this in Step 2 of `/harness-kit:new
 | `content-production` | `${CLAUDE_PLUGIN_ROOT}/templates/content-production.json` | `content` (`/content`) | Producing a piece of writing, such as an article, a blog post or a newsletter: a brief the user approves, then the draft, the edited final text and a check |
 | `research` | `${CLAUDE_PLUGIN_ROOT}/templates/research.json` | `research` (`/research`) | Researching a question on the web: a brief the user approves, sources collected and cross-checked, a cited report and a check |
 
-Every template follows `role-design.md`: a spec the user approves before anything is built, a verification by a role that did not build, step-labelled checklists on roles with two steps, a proposed model per role, and the task or topic folders under `.work/`. The script generates the orchestrator's sections (team, folder, procedure, failures), so the entry bodies hold only the domain parts.
+Every template follows `role-design.md`: a spec the user approves before anything is built, a verification by a role that did not build, step-labelled checklists on roles with two steps (the spec role of an execution template always has the docs step too), a proposed model per role, and the task or topic folders under `.work/`. The script generates the orchestrator's sections (team, folder, procedure, failures), so the entry bodies hold only the domain parts.
 
 What `feature` does (test-first):
 
@@ -20,7 +20,9 @@ What `feature` does (test-first):
 2. The **QA engineer** (opus) writes one acceptance test per automatic criterion, sees each fail for the right reason, and passes the coverage check. The leader freezes the tests.
 3. The **implementer** (sonnet) builds test-first (unit tests first) until the acceptance tests pass, never changing them.
 4. The **QA engineer** verifies every criterion with the verification commands; failures go back to the implementer for up to two fix rounds, then the run stops and reports.
-5. When no criterion failed, the **spec writer** writes the result docs the spec named, `docs/feature/<group>/<feature>.md` (`docsDir`): what the feature does now, its rules with their tests, states, limits and code, nothing about the process. The leader checks them with `sdd.mjs docs`. They are committed; the task folder is not.
+5. When no criterion failed, the **spec writer** brings the docs the spec named up to date: the result doc `docs/feature/<group>/<feature>.md` (`docsDir`: what the feature does now, its rules with their tests, states, limits and code) and the project docs the change made outdated, such as the README, nothing about the process. The leader checks them with `sdd.mjs docs`. They are committed; the task folder is not.
+
+The other execution templates (`change-review`, `content`, `research`) end the same way, without result docs: their spec role brings the project docs the spec named up to date after a passed verification, usually `none` for a review or a single article.
 
 What `change-review` does (test-first):
 

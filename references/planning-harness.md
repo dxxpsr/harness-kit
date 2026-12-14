@@ -31,7 +31,7 @@ The `domain-planning` template (`templates.md`) has all three, already written a
 - **Tools**: `Read`, `Grep`, `Glob`, `Write`; add `WebSearch` and `WebFetch` to the researcher when the angles need outside facts. Planning roles write documents, not code: no `Edit`, no `Bash`.
 - **`flow[].input`**: plain words naming the earlier documents (`"the input file and the research files"`). The generated procedure gives every step the topic folder and `00_input.md`.
 - **`outputsDir`**: `.work/plan`. Each topic gets `.work/plan/<NN>-<topic>/`; the decisions stay there and in the index `.work/plan/decisions.md`. `.work/` is not committed (`usage-guide.md`).
-- **No committed documents**: a planning harness decides; it does not produce results. Never add a step, an entry rule or a playbook line that copies decisions into a committed folder (`docs/plan/`, `docs/decisions/`): such copies carry the process (paths to topic folders, the user's words, revisions) and go stale as the build changes what was decided. Committed documents about the result are written by the execution harness after its verification (`docsDir`, `blueprint-schema.md`, "Result docs").
+- **No committed documents**: a planning harness decides; it does not produce results. Never add a step, an entry rule or a playbook line that copies decisions into a committed folder (`docs/plan/`, `docs/decisions/`): such copies carry the process (paths to topic folders, the user's words, revisions) and go stale as the build changes what was decided. Committed documents about the result are written by the execution harness after its verification (`docsDir`, `blueprint-schema.md`, "The docs step").
 
 ## Keep the documents short
 

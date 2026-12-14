@@ -1104,6 +1104,20 @@ export function validateBlueprint(bp, ctx) {
     }
   }
 
+  // --- Execution: the spec role also does the docs step, so its output-check needs items for it ---
+  // Why: an item without a step label applies to every reply, so a checklist written for the spec alone would send the
+  // agent back after the docs step for spec items it had no reason to report.
+  if (kind === 'execution' && Array.isArray(bp.flow) && Array.isArray(bp.hooks)) {
+    const spec = bp.flow.find((f) => isPlainObject(f) && f.stage === 'spec');
+    const specRole = isPlainObject(spec) && typeof spec.role === 'string' && roleIds.has(spec.role) ? spec.role : null;
+    const hook = specRole === null ? undefined
+      : bp.hooks.find((h) => isPlainObject(h) && h.recipe === 'output-check' && h.scope === `role:${specRole}`);
+    const checklist = isPlainObject(hook) && isPlainObject(hook.params) && Array.isArray(hook.params.checklist) ? hook.params.checklist : null;
+    if (checklist !== null && !checklist.some((item) => typeof item === 'string' && item.startsWith('Docs:'))) {
+      add('warning', 'BP_DOCS_UNCHECKED', 'issue.BP_DOCS_UNCHECKED', { role: specRole ?? '' }, 'hooks');
+    }
+  }
+
   // --- Code conventions (optional; null counts as absent) ---
   if (bp.conventions !== undefined && bp.conventions !== null) {
     issues.push(...checkConventions(bp.conventions, roleIds, isValidName(name) ? name : ''));

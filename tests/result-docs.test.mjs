@@ -1,12 +1,14 @@
 // @ts-check
-// Result docs (0.3.0): an execution harness with `docsDir` ends a finished task with committed documents about what the
-// work produced. These tests cover the blueprint checks, the generated procedure and method skill, the planning side of a
-// pair, the preview, the change list of an edit and the `docs` command of the helper script.
+// Docs (0.3.0, 0.3.1): every execution harness ends a finished task by bringing the project docs the spec names up to
+// date, and one with `docsDir` also writes a committed result doc per feature. These tests cover the blueprint checks, the
+// generated procedure and method skill, the planning side of a pair, the preview, the change list of an edit and the
+// `docs` command of the helper script.
 // Why: committed documents must hold results only; process details (task paths, AC numbers, handoffs) leaked into a
 // user's committed planning folder because no step of the harness wrote result documents.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync as spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,51 +69,70 @@ test('a pair: the planning notes never go into the execution side\'s result docs
   assert.match(issues[0].message, /'docs\/blog\/plan' \(outputsDir of 'blog-plan'\) and 'docs\/blog' \(docsDir of 'blog'\)/);
 });
 
-test('the procedure: result docs by the spec agent after a verification without failures, checked, then the report', () => {
+test('the procedure: the docs step by the spec agent after a verification without failures, checked, then the report', () => {
   const bp = template();
   const procedure = renderProcedureSection(bp);
   const verify = procedure.indexOf('### 5. Verification');
-  const docs = procedure.indexOf('### Result docs — `feature-spec-writer`');
+  const docs = procedure.indexOf('### Docs — `feature-spec-writer`');
   const report = procedure.indexOf('### Report (you)');
-  assert.ok(verify > 0 && docs > verify && report > docs, 'verification, result docs, report');
+  assert.ok(verify > 0 && docs > verify && report > docs, 'verification, docs, report');
   const step = procedure.slice(docs, report);
   assert.match(step, /Only after a verification without a failed criterion/);
-  assert.match(step, /A stopped task writes no result doc/);
+  assert.match(step, /A stopped task changes no doc/);
   assert.match(step, /with SendMessage/);
-  assert.match(step, /the result docs the spec's `Docs` line names under `docs\/feature\/`/);
-  assert.ok(step.includes('`node .claude/skills/feature-sdd/sdd.mjs docs --work .work/sdd <the result docs>`'));
-  assert.match(procedure, /Show the user the acceptance criteria \(number and one line each\), where the result goes, the result docs it creates or updates, and the open questions\./);
-  assert.match(procedure.slice(report), /the result docs written, and the files the task changed or created\./);
-  // The other generated sections name the step too.
-  assert.match(renderTeamSection(bp), /\| `feature-spec-writer` \| opus \| 1 spec, 2 contract, result docs \| `01_spec-writer_spec\.md`, `02_spec-writer_contract\.md`, the result docs in `docs\/feature\/` \|/);
-  assert.match(renderFolderSection(bp), /with the result docs in `docs\/feature\/` \(committed; see the Result docs step\)/);
-  assert.match(renderFailureSection(bp), /The result docs check still finds process details/);
+  assert.match(step, /the result docs under `docs\/feature\/` and the project docs the change made outdated/);
+  assert.ok(step.includes('`node .claude/skills/feature-sdd/sdd.mjs docs --work .work/sdd <the docs>`'));
+  assert.match(step, /a doc of the list left unchanged without a reason/);
+  assert.match(procedure, /Show the user the acceptance criteria \(number and one line each\), where the result goes, the docs it creates or updates, and the open questions\./);
+  assert.match(procedure.slice(report), /the docs created or updated \(and any doc of the list left unchanged, with the reason\)/);
+  assert.match(renderTeamSection(bp), /\| `feature-spec-writer` \| opus \| 1 spec, 2 contract, docs \| `01_spec-writer_spec\.md`, `02_spec-writer_contract\.md`, the docs the spec names, result docs in `docs\/feature\/` included \|/);
+  assert.match(renderFolderSection(bp), /with the project docs kept current and the result docs in `docs\/feature\/` \(committed; see the Docs step\)/);
+  assert.match(renderFailureSection(bp), /The docs check still finds process details/);
   assert.equal(docsRoleOf(bp), 'spec-writer');
 
-  // Without docsDir nothing of it is generated.
+  // Without docsDir the docs step stays, for the project docs only; a planning harness has none.
   const plain = withoutDocs(bp);
-  assert.equal(docsRoleOf(plain), null);
-  const text = [renderProcedureSection(plain), renderTeamSection(plain), renderFolderSection(plain), renderFailureSection(plain), renderMethodBody(plain)].join('\n');
-  assert.doesNotMatch(text, /result docs|Result docs|Docs:/);
+  const plainStep = renderProcedureSection(plain);
+  assert.match(plainStep, /### Docs — `feature-spec-writer`/);
+  assert.match(plainStep, /output: the project docs the spec's `Docs` line names, which the change made outdated/);
+  assert.match(renderTeamSection(plain), /1 spec, 2 contract, docs \| `01_spec-writer_spec\.md`, `02_spec-writer_contract\.md`, the docs the spec names \|/);
+  assert.doesNotMatch([plainStep, renderTeamSection(plain), renderFolderSection(plain), renderMethodBody(plain)].join('\n'), /result docs|Result docs/);
+  assert.equal(docsRoleOf(loadBlogPair()[0]), null);
 });
 
-test('the method skill: the Docs line of the spec, the result doc format, what never goes in, and the check', () => {
+test('the method skill: the Docs line of the spec, the docs rules, the result doc format, and the check', () => {
   const body = renderMethodBody(template());
-  assert.ok(body.includes('- Docs: <the result docs it creates or updates: docs/feature/<group>/<feature>.md>, or none and why'));
-  const section = body.slice(body.indexOf('## Result docs'), body.indexOf('## What each step records'));
-  for (const heading of ['# <feature>', '## What it does', '## Rules', '## States', '## Limits', '## Code']) {
-    assert.ok(section.includes(`\n${heading}\n`), heading);
-  }
-  assert.ok(section.includes('- <a rule that always holds> (checked by <the test file>)'));
-  assert.match(section, /`<group>` is a product area .*not the area column of the AC table/);
+  assert.ok(body.includes('- Docs: <the result docs it creates or updates (docs/feature/<group>/<feature>.md) and the project docs the change makes outdated (README, docs/, API docs), each new or updated>, or none and why'));
+  const section = body.slice(body.indexOf('\n## Docs\n'), body.indexOf('## What each step records'));
+  assert.match(section, /look through the project's docs \(`README\*`, `docs\/`, API references, usage guides\)/);
   assert.match(section, /\*\*The current state only\*\*/);
-  for (const never of ['`.work/`', 'task names', '`AC-<n>` numbers', '`_v2` files', '`00_input.md`', '`handoff.md`', 'dates of changes', "the user's words", 'change history']) {
+  assert.match(section, /\*\*`CHANGELOG\.md`\*\*: only when the project already keeps one, add one entry/);
+  assert.match(section, /\*\*`CLAUDE\.md`\*\* and other instruction files for agents: only when the spec names one/);
+  for (const never of ['`.work/`', 'task names', '`AC-<n>` numbers', '`_v2` files', '`00_input.md`', '`handoff.md`', 'dates of changes outside a changelog', "the user's words", 'change history']) {
     assert.ok(section.includes(never), never);
   }
   assert.ok(section.includes('`node .claude/skills/feature-sdd/sdd.mjs docs --work .work/sdd <file>...`'));
-  // Without tests the rules name how they are checked instead.
+  const result = section.slice(section.indexOf('### Result docs'));
+  for (const heading of ['# <feature>', '## What it does', '## Rules', '## States', '## Limits', '## Code']) {
+    assert.ok(result.includes(`\n${heading}\n`), heading);
+  }
+  assert.ok(result.includes('- <a rule that always holds> (checked by <the test file>)'));
+  assert.match(result, /`<group>` is a product area .*not the area column of the AC table/);
+  // Without tests the rules name how they are checked instead; without docsDir there is no result doc format.
   const review = { ...template(), tdd: undefined, flow: template().flow.filter((f) => f.stage !== 'tests').map((f, i) => ({ ...f, step: i + 1 })) };
   assert.ok(renderMethodBody(review).includes('(checked by <how it is checked>)'));
+  const plain = renderMethodBody(withoutDocs(template()));
+  assert.ok(plain.includes('- Docs: <the project docs the change makes outdated (README, docs/, API docs), each new or updated>, or none and why'));
+  assert.ok(plain.includes('\n## Docs\n'));
+  assert.equal(plain.includes('### Result docs'), false);
+});
+
+test('an execution spec role whose output-check has no Docs item gets BP_DOCS_UNCHECKED', () => {
+  const bp = template();
+  assert.deepEqual(codesOf(bp), []);
+  const hooks = bp.hooks.map((h) => (h.scope === 'role:spec-writer' ? { ...h, params: { checklist: h.params.checklist.filter((/** @type {string} */ i) => !i.startsWith('Docs:')) } } : h));
+  assert.deepEqual(codesOf({ ...bp, hooks }), ['BP_DOCS_UNCHECKED hooks']);
+  assert.deepEqual(codesOf({ ...bp, hooks: hooks.filter((h) => h.scope !== 'role:spec-writer') }), [], 'no output-check: nothing to label');
 });
 
 test('a planning harness that feeds an execution harness with docsDir starts its research and options from the result docs', () => {
@@ -134,17 +155,19 @@ test('a planning harness that feeds an execution harness with docsDir starts its
   removeTempProject(dir);
 });
 
-test('the preview shows the result docs step and folder; an edit lists the folder change', () => {
+test('the preview shows the docs step and the result docs folder; an edit lists the folder change', () => {
   const bp = template();
   const dir = makeTempProject({});
   const deps = { recipes, homeDir: makeTempProject({}), now: '2026-12-14T00:00:00Z', kitVersion: '0.3.0' };
   const out = formatPreview(bp, computePlan(dir, bp, deps), recipes);
-  assert.ok(out.includes('→ qa (verification: .work/sdd/<task>/05_qa_report.md, up to 2 fix rounds) → spec-writer (result docs: docs/feature/<group>/<feature>.md) → report'));
-  assert.ok(out.includes('- Result docs: docs/feature/<group>/<feature>.md (committed; written after a verification without failures, about what the work produced)'));
+  assert.ok(out.includes('→ qa (verification: .work/sdd/<task>/05_qa_report.md, up to 2 fix rounds) → spec-writer (docs: docs/feature/<group>/<feature>.md and the project docs the spec names) → report'));
+  assert.ok(out.includes('- Docs: after a verification without failures, the project docs the change made outdated (README, docs/) are brought up to date; the user approves the list with the spec'));
+  assert.ok(out.includes('- Result docs: docs/feature/<group>/<feature>.md (committed; one per finished feature, describing what it does now)'));
   assert.ok(out.includes('- Not committed: .work/.gitignore keeps .work/ out of git (the process notes stay on this machine)'));
   const plain = withoutDocs(bp);
   const outPlain = formatPreview(plain, computePlan(dir, plain, deps), recipes);
-  assert.doesNotMatch(outPlain, /\(result docs: |- Result docs: /, 'the generated workflow step and method line only');
+  assert.ok(outPlain.includes('up to 2 fix rounds) → spec-writer (docs: the project docs the spec names) → report'));
+  assert.doesNotMatch(outPlain, /- Result docs: /);
   removeTempProject(dir);
 
   assert.ok(describeChanges(plain, bp, recipes).includes('~ result docs folder: none ⇒ docs/feature'));
@@ -152,7 +175,7 @@ test('the preview shows the result docs step and folder; an edit lists the folde
   assert.ok(describeChanges(bp, plain, recipes, 'ko').includes('~ 결과 문서 폴더: docs/feature ⇒ 없음'));
 });
 
-test('sdd.mjs docs: passes a result doc, lists every process detail with its line, and refuses wrong usage', () => {
+test('sdd.mjs docs: passes a doc, lists every process detail with its line, and refuses wrong usage', () => {
   const dir = makeTempProject({});
   /** @param {string[]} args */
   const run = (args) => {
@@ -166,7 +189,7 @@ test('sdd.mjs docs: passes a result doc, lists every process detail with its lin
   ].join('\n'));
   const ok = run(['ok.md']);
   assert.equal(ok.code, 0, ok.out + ok.err);
-  assert.match(ok.out, /1 result doc checked: no process details found\./);
+  assert.match(ok.out, /1 doc checked: no process details found\./);
 
   writeFileSync(join(dir, 'bad.md'), [
     '# Coupons',
@@ -188,5 +211,24 @@ test('sdd.mjs docs: passes a result doc, lists every process detail with its lin
   assert.equal(run(['bad.md']).out.includes('a task folder path'), false);
 
   for (const args of [[], ['--work'], ['--work', 'tasks'], ['missing.md']]) assert.equal(run(args).code, 2, args.join(' '));
+  removeTempProject(dir);
+});
+
+test('sdd.mjs docs: in a doc git tracks, only the lines added since the last commit are checked', () => {
+  const dir = makeTempProject({});
+  const git = (/** @type {string[]} */ ...args) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: dir, stdio: 'ignore' });
+  git('init', '-q');
+  writeFileSync(join(dir, 'README.md'), '# Shop\nThe legacy note mentions AC-1.\n');
+  git('add', '.');
+  git('commit', '-qm', 'init');
+  const run = () => spawn(process.execPath, [TOOL, 'docs', 'README.md'], { cwd: dir, encoding: 'utf8' });
+  writeFileSync(join(dir, 'README.md'), '# Shop\nThe legacy note mentions AC-1.\nOrders have a summary.\n');
+  const clean = run();
+  assert.equal(clean.status, 0, clean.stdout);
+  assert.match(clean.stdout, /1 doc checked \(1 tracked by git: only the lines added since the last commit\)/);
+  writeFileSync(join(dir, 'README.md'), '# Shop\nThe legacy note mentions AC-1.\nOrders have a summary (AC-4).\n');
+  const dirty = run();
+  assert.equal(dirty.status, 1);
+  assert.deepEqual(dirty.stdout.split('\n').filter((l) => l.startsWith('  x  ')).map((l) => l.split('  ')[2]), ['README.md:3']);
   removeTempProject(dir);
 });

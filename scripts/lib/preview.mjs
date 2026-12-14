@@ -128,7 +128,11 @@ function workflowSteps(bp, peer, lang) {
   }
   const docs = docsDirOf(bp);
   const docsRole = docsRoleOf(bp);
-  if (docs !== null && docsRole !== null) steps.push(t(lang, 'preview.workflow.docs', { role: docsRole, path: `${docs}/<group>/<feature>.md` }));
+  if (docsRole !== null) {
+    steps.push(docs !== null
+      ? t(lang, 'preview.workflow.docsWithResult', { role: docsRole, path: `${docs}/<group>/<feature>.md` })
+      : t(lang, 'preview.workflow.docs', { role: docsRole }));
+  }
   steps.push(t(lang, 'preview.workflow.report'));
   return steps;
 }
@@ -148,8 +152,9 @@ function methodLines(bp, lang) {
     out.push(t(lang, 'preview.method.topicFolder', { dir: taskDirOf(bp), decisions: `${root}/${DECISIONS_FILE}` }));
   } else {
     out.push(t(lang, 'preview.method.taskFolder', { dir: taskDirOf(bp) }));
+    out.push(t(lang, 'preview.method.docs'));
     const docs = docsDirOf(bp);
-    if (docs !== null) out.push(t(lang, 'preview.method.docs', { path: `${docs}/<group>/<feature>.md` }));
+    if (docs !== null) out.push(t(lang, 'preview.method.resultDocs', { path: `${docs}/<group>/<feature>.md` }));
   }
   if (isUnderWork(bp)) out.push(t(lang, 'preview.method.notCommitted', { path: WORK_GITIGNORE, root: WORK_ROOT }));
   if (bp.kind === 'planning') {

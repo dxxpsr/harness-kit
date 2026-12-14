@@ -109,6 +109,7 @@ test('a Korean install preview: the header, sections, hooks and protection in Ko
     // The role line is the blueprint's own text (in the user's language already); the model word follows the language.
     `- feature-planner · Writing the implementation plan (plan.md) · Read, Grep, Glob, Write · ${ko('preview.role.model', { model: 'inherit' })}`,
     `- ${ko('preview.method.approval')}`,
+    `- ${ko('preview.method.docs')}`,
     `- ${ko('preview.method.tool', { path: '.claude/skills/feature-sdd/sdd.mjs' })}`,
     `1. ${ko('recipe.output-check.title')} · Stop · ${ko('scope.role', { role: 'reviewer' })}`,
     `   ${ko('preview.hook.whatItDoes', { summary: ko('recipe.output-check.summary') })}`,
@@ -127,6 +128,7 @@ test('a Korean install preview: the header, sections, hooks and protection in Ko
     ko('preview.workflow.step', { role: 'implementer', stage: ko('stage.build'), path: `${dir0}/02_implementer_changes.md` }),
     ko('preview.workflow.step', { role: 'tester', stage: ko('stage.build'), path: `${dir0}/03_tester_test-report.md` }),
     ko('preview.workflow.stepFixRounds', { role: 'reviewer', stage: ko('stage.verify'), path: `${dir0}/04_reviewer_review.md`, rounds: 2 }),
+    ko('preview.workflow.docs', { role: 'planner' }),
     ko('preview.workflow.report'),
   ];
   assert.ok(koLines.includes(['/feature', ...steps].join(' → ')), koLines.join('\n'));

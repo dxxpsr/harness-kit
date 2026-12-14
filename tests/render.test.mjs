@@ -255,7 +255,7 @@ test('the Team section names every agent with its model, steps and files, and sa
   assert.deepEqual(sectionOf(entryBodyOf(b), 'Team').split('\n').slice(4, 10), [
     '| Agent | Model | Steps | Writes |',
     '|---|---|---|---|',
-    '| `feature-planner` | opus | 1 spec | `01_planner_plan.md` |',
+    '| `feature-planner` | opus | 1 spec, docs | `01_planner_plan.md`, the docs the spec names |',
     '| `feature-implementer` | inherit | 2 build | the result files the spec names, `02_implementer_changes.md` |',
     '| `feature-tester` | inherit | 3 build | the result files the spec names, `03_tester_test-report.md` |',
     '| `feature-reviewer` | inherit | 4 verification | `04_reviewer_review.md` |',
@@ -306,7 +306,7 @@ test('the Procedure section: the task check, the spec approval gate, the freeze,
   const headings = proc.split('\n').filter((l) => l.startsWith('### '));
   assert.deepEqual(headings, [
     '### 0. Task check (you)', '### 1. Spec — `feature-planner`', '### 2. Build — `feature-implementer`', '### 3. Build — `feature-tester`',
-    '### 4. Verification — `feature-reviewer` (up to 2 fix rounds)', '### Report (you)',
+    '### 4. Verification — `feature-reviewer` (up to 2 fix rounds)', '### Docs — `feature-planner`', '### Report (you)',
   ]);
   assert.ok(proc.includes('**User approval (hard gate).**'));
   assert.ok(proc.includes('Never go on before the user approves'));

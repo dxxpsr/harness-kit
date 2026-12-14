@@ -76,12 +76,16 @@ Rules:
 - `apply` writes an override only while the file still has the hash in `baseHash`. If the file changes after the preview, apply writes nothing (`APPROVAL_MISMATCH` or `APPLY_DISK_CHANGED`): run `show`, read the file again and write the override again.
 - After the apply, the record knows the file holds the user's content (`custom: true` in `show`). `validate` does not report it as changed, and a later edit asks for an override again only when that edit touches the file.
 
-## Adding result docs to an installed harness
+## The docs step of an installed harness
 
-An execution harness installed before 0.3.0, or without `docsDir`, ends with the report: no result docs. When the user wants committed documents about finished work (or asks to stop copying planning decisions into a committed folder by hand), add them in an edit:
+From 0.3.1 every execution harness has the docs step (`blueprint-schema.md`, "The docs step"), and any edit of an execution harness installed before renders it. In that edit, give the role of the spec step the step in its texts as the templates do: a responsibility and an output line in its body, a line in its spec procedure that names the docs in the spec's `Docs` line, a `### Docs` procedure, its checklist items labelled by step and a `Docs: ...` item, copied into its `output-check` (`BP_DOCS_UNCHECKED` warns when that item is missing). Say in the preview explanation that `/<name>` now ends a finished task by updating the docs the spec names.
+
+### Adding result docs
+
+When the user wants a committed document per finished feature (or asks to stop copying planning decisions into a committed folder by hand), add result docs in an edit:
 
 1. In the draft from `kit.mjs show <name>`, add `"docsDir": "docs/feature"` (or the folder the user names; `blueprint-schema.md`, `docsDir`).
-2. Give the role of the spec step the step in its texts, as the `feature-development` template does: a responsibility and an output line in its body, a `### Result docs` procedure in its playbook, and up to two `Docs: ...` checklist items, copied into its `output-check` (`hook-selection.md`; ten items at most).
+2. Give the role of the spec step the docs step in its texts as above, with the result doc format named in its `### Docs` procedure, as the `feature-development` template does (`hook-selection.md`; ten checklist items at most).
 3. If the harness is linked to a planning harness, add the planning harness's blueprint to the plan unchanged: its procedure now names the result docs folder (`LINKED_PEER_NOT_IN_PLAN` otherwise).
 4. If a planning entry body or playbook was changed by hand to copy decisions into a committed folder (such as `docs/plan/`), take that rule out in the same edit; say so in the preview explanation. Never move, rewrite or delete the documents already in that folder: they are the user's. Tell the user the existing folder stays until they decide what to do with it, and that new result docs start in `docsDir`.
 

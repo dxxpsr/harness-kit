@@ -8,7 +8,8 @@
 //   node sdd.mjs coverage <spec.md> <task>      acceptance criteria <-> acceptance tests (exit 1 on a problem)
 //   node sdd.mjs run -- <command> [args...]     run a test command, one run at a time in this project (a lock)
 //   node sdd.mjs verify "<command>"...          run verification commands under the same lock, then a summary
-//   node sdd.mjs docs [--work <dir>] <file>...  check that result docs hold no process details (exit 1 on a finding)
+//   node sdd.mjs docs [--work <dir>] <file>...  check that docs hold no process details (exit 1 on a finding); in a file
+//                                               git tracks, only the lines added since the last commit
 //
 // Exit codes: 0 fine, 1 a problem was found (or a command failed), 2 wrong usage or unreadable input, 3 the test lock
 // could not be taken in time.
@@ -385,7 +386,34 @@ const PROCESS_DETAILS = [
 ];
 
 /**
- * Checks result docs for process details and lists each finding with its file and line.
+ * The lines of a doc to check, with their line numbers. A file git tracks (a README, an earlier result doc) is checked
+ * only on the lines added since the last commit, so text that was there before the task never fails the check; a new
+ * file, or any file outside git, is checked whole.
+ * @param {string} file
+ * @returns {{ lines: Array<{ n: number, text: string }>, onlyAdded: boolean }}
+ */
+function linesToCheck(file) {
+  const all = () => readFileSync(file, 'utf8').split(/\r?\n/).map((text, i) => ({ n: i + 1, text }));
+  let diff;
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', file], { stdio: ['ignore', 'ignore', 'ignore'] });
+    diff = execFileSync('git', ['diff', '-U0', '--no-color', 'HEAD', '--', file], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).toString();
+  } catch {
+    return { lines: all(), onlyAdded: false };
+  }
+  /** @type {Array<{ n: number, text: string }>} */
+  const lines = [];
+  let next = 0;
+  for (const line of diff.split('\n')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) { next = Number(hunk[1]); continue; }
+    if (line.startsWith('+') && !line.startsWith('+++')) { lines.push({ n: next, text: line.slice(1) }); next += 1; }
+  }
+  return { lines, onlyAdded: true };
+}
+
+/**
+ * Checks docs for process details and lists each finding with its file and line.
  * @param {string[]} args `[--work <dir>] <file>...`
  */
 function docs(args) {
@@ -409,21 +437,25 @@ function docs(args) {
     checks.push({ what: 'a task folder path', why: 'the process notes stay in the task folders', re: new RegExp(`(?:^|[^A-Za-z0-9_.-])${escaped}(?:/|\\b)`, 'g') });
   }
   const findings = [];
+  let added = 0;
   for (const file of files) {
     if (!existsSync(file) || !statSync(file).isFile()) fail(2, `Cannot read ${file}: no such file.`);
-    readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, i) => {
+    const { lines, onlyAdded } = linesToCheck(file);
+    if (onlyAdded) added += 1;
+    for (const { n, text } of lines) {
       for (const c of checks) {
-        for (const m of line.matchAll(c.re)) {
-          findings.push(`${file.split(sep).join('/')}:${i + 1}  ${c.what} (${m[0].trim()}): ${c.why}`);
+        for (const m of text.matchAll(c.re)) {
+          findings.push(`${file.split(sep).join('/')}:${n}  ${c.what} (${m[0].trim()}): ${c.why}`);
         }
       }
-    });
+    }
   }
+  const scope = added > 0 ? ` (${added} tracked by git: only the lines added since the last commit)` : '';
   if (findings.length > 0) {
-    process.stdout.write(`Result docs hold process details (${findings.length}). Rewrite each as what the work produced:\n${findings.map((f) => `  x  ${f}`).join('\n')}\n`);
+    process.stdout.write(`Docs hold process details (${findings.length}). Rewrite each as what the work produced:\n${findings.map((f) => `  x  ${f}`).join('\n')}\n`);
     process.exit(1);
   }
-  process.stdout.write(`${files.length} result doc${files.length === 1 ? '' : 's'} checked: no process details found.\n`);
+  process.stdout.write(`${files.length} doc${files.length === 1 ? '' : 's'} checked${scope}: no process details found.\n`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

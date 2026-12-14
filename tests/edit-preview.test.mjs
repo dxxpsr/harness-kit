@@ -101,7 +101,7 @@ test('an edit of one harness: the edit header, its change summary, then the harn
   ].join('\n')), out);
   assert.ok(out.includes([
     '[Workflow]',
-    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → documenter (build: .work/sdd/<task>/04_documenter_documenter.md) → reviewer (verification: .work/sdd/<task>/05_reviewer_review.md, up to 2 fix rounds) → report',
+    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → documenter (build: .work/sdd/<task>/04_documenter_documenter.md) → reviewer (verification: .work/sdd/<task>/05_reviewer_review.md, up to 2 fix rounds) → planner (docs: the project docs the spec names) → report',
   ].join('\n')), out);
   // The replaced entry skill makes a backup; nothing the user edited, so no [Your edited files] block.
   assert.ok(out.includes([
@@ -232,7 +232,7 @@ test('an edit of one side of an installed pair shows its links, rendered with th
   assert.ok(out.startsWith('Harness plan: blog  (edit · execution harness · 3 roles · 11 files · 2 hooks · project protection on)\n'), out);
   assert.ok(out.includes([
     '[Workflow]',
-    '/blog → task check (.work/sdd/<task>/00_input.md) → plan handoff (.work/plan/<NN>-<topic>/handoff.md) → writer (spec: .work/sdd/<task>/01_writer_draft.md) → user approval → freeze → editor (build: .work/sdd/<task>/02_editor_final.md) → social (build: .work/sdd/<task>/03_social_social.md) → writer (verification: .work/sdd/<task>/04_writer_check.md, up to 2 fix rounds) → report',
+    '/blog → task check (.work/sdd/<task>/00_input.md) → plan handoff (.work/plan/<NN>-<topic>/handoff.md) → writer (spec: .work/sdd/<task>/01_writer_draft.md) → user approval → freeze → editor (build: .work/sdd/<task>/02_editor_final.md) → social (build: .work/sdd/<task>/03_social_social.md) → writer (verification: .work/sdd/<task>/04_writer_check.md, up to 2 fix rounds) → writer (docs: the project docs the spec names) → report',
   ].join('\n')), out);
   assert.ok(out.includes([
     '[Links]',
