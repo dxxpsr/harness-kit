@@ -17,7 +17,7 @@ Every execution harness works spec-first, and every harness that changes code al
 | `build` (one or more) | Does the work: code and unit tests test-first, or the text, or the report | Implementers, writers, editors |
 | `verify` (exactly one, last) | Checks every criterion; failures go back to the build in fix rounds | A role that did not build: the QA role, or the spec role |
 
-Between the steps the script adds the leader's gates: the task check, the user's approval of the spec, the freezes, the fix rounds and the report. You design the roles and their steps; you never write the gates.
+Between the steps the script adds the leader's gates: the task check, the user's approval of the spec, the freezes, the fix rounds, the report and the lessons (`blueprint-schema.md`, "The lessons step"). You design the roles and their steps; you never write the gates.
 
 - **The docs step** (every execution harness): after a verification without failures, the script adds a docs step for the role of the `spec` step, which brings the project docs the spec names up to date (the README, `docs/`, API references) and, with `docsDir`, writes the feature's result doc (`blueprint-schema.md`, "The docs step"). It is not a flow step, but the role does it: say so in its body (responsibility, output) and its playbook (naming the docs in the spec's `Docs` line, a `### Docs` procedure, `Docs:` checklist items), as every execution template does. Never add a role for it: the spec role already holds the spec, the contract's domain and the list, and a new role would read everything again.
 

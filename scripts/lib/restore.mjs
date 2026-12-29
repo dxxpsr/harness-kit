@@ -9,7 +9,9 @@
 // - refuses every file that changed after that change (`conflict`, RESTORE_CHANGED_SINCE): a written file whose hash is
 //   no longer its `after` hash (or that is gone), or a deleted path that holds a file again. Restoring it would lose the
 //   newer change, so nothing is restored until the later changes are undone first (newest first) or the file is put
-//   back by hand.
+//   back by hand;
+// - leaves a file written once (WRITTEN_ONCE_FILES: `.work/.gitignore`, `CLAUDE.md`) where it is: it is the user's since
+//   the change created it, so it is neither deleted nor a reason to refuse the rest.
 // The install records and settings.json come back like any other listed file (the change backed them up when it
 // replaced them). The plan is an edit plan, so apply backs up what the restore replaces and deletes: a restore can be
 // restored in turn.
@@ -23,7 +25,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { PATHS } from './constants.mjs';
+import { PATHS, WRITTEN_ONCE_FILES } from './constants.mjs';
 import { BACKUP_MANIFEST, BACKUPS_DIR, backupPathOf } from './apply.mjs';
 import { defaultIo, hashContent, listSkillPaths, normalizeEol, readTextOrNull, resolveInProject } from './fsutil.mjs';
 import { buildHookGroup, loadRecipes } from './recipes.mjs';
@@ -40,8 +42,8 @@ import { issueAt, reasonOf } from './messages.mjs';
 
 /**
  * What a backup.json says about its change, once checked: the apply time, the paths in each list, and the hash of every
- * file the change wrote.
- * @typedef {{ at: string, replaced: string[], deleted: string[], created: string[], after: Record<string, string> }} BackupManifest
+ * file the change wrote. `writtenOnce` holds the created files a restore leaves alone (they are not in `created`).
+ * @typedef {{ at: string, replaced: string[], deleted: string[], created: string[], writtenOnce: string[], after: Record<string, string> }} BackupManifest
  */
 
 // The files harness-kit writes, and so the only ones a restore puts back or removes: agent files, the SKILL.md of skill
@@ -122,6 +124,8 @@ export function listBackups(projectDir, io = defaultIo) {
  * Reads and checks a backup.json: an object with the apply time `at`, the lists `replaced`, `deleted` and `created`
  * (each path a file harness-kit writes, no path twice in all three) and `after`, a sha256 for every replaced and
  * created path. A backup without `after` was made before restores existed (RESTORE_UNSUPPORTED, noAfter).
+ * The created files that are written once (WRITTEN_ONCE_FILES) are taken out of `created`; anywhere else such a path is
+ * refused like any other foreign path, because harness-kit never replaces or deletes these files.
  * @param {string} text
  * @param {string} stamp
  * @param {string} manifestRel the project path of the backup.json (the path of its issues)
@@ -148,6 +152,8 @@ function checkManifest(text, stamp, manifestRel) {
     if (!Array.isArray(list) || !list.every((p) => typeof p === 'string')) return refuse('issue.RESTORE_UNSUPPORTED.field', { field });
     lists[field] = list;
   }
+  const writtenOnce = lists.created.filter((p) => WRITTEN_ONCE_FILES.includes(p));
+  lists.created = lists.created.filter((p) => !WRITTEN_ONCE_FILES.includes(p));
   const after = raw.after;
   if (typeof after !== 'object' || after === null || Array.isArray(after)) return refuse('issue.RESTORE_UNSUPPORTED.field', { field: 'after' });
   /** @type {Issue[]} */
@@ -170,7 +176,7 @@ function checkManifest(text, stamp, manifestRel) {
   }
   return {
     manifest: {
-      at: raw.at, replaced: lists.replaced, deleted: lists.deleted, created: lists.created, after: /** @type {Record<string, string>} */ (hashes),
+      at: raw.at, replaced: lists.replaced, deleted: lists.deleted, created: lists.created, writtenOnce, after: /** @type {Record<string, string>} */ (hashes),
     },
     issues: [],
   };
@@ -471,6 +477,9 @@ export function computeRestorePlan(projectDir, stamp, deps = {}) {
     else entries.push({ path: rel, ...kindOf(rel), content: '', status: 'delete', diskSha256: hashContent(disk.text), ...reasonOf('reason.restoreCreated') });
   }
 
+  // Only the ones still there are worth a line in the preview.
+  const kept = manifest.writtenOnce.filter((rel) => diskOf(rel).exists);
+
   // 4. The checks of what the restore writes, as an install plan checks what it renders.
   const recipes = deps.recipes ?? loadRecipes(PLUGIN_RECIPES_DIR);
   const issues = restoredContentIssues(projectDir, entries, { stamp, dirRel, current, recipes, io });
@@ -483,7 +492,7 @@ export function computeRestorePlan(projectDir, stamp, deps = {}) {
     digest: restoreDigest(stamp, entries),
     protectionInstalled: readEnvProtection(readTextOrNull(path.join(projectDir, PATHS.settings), io)).installed,
     edit: true,
-    restore: { stamp, dir: dirRel, at: manifest.at },
+    restore: { stamp, dir: dirRel, at: manifest.at, ...(kept.length > 0 ? { kept } : {}) },
     restoreCurrent: current,
   };
 }

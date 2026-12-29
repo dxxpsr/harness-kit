@@ -4,7 +4,8 @@
 // Why: the harness sections of the preview show the harness as it will be, which does not say what is different; this
 // summary lets the user check that the edit changes what they asked for and nothing else.
 import { isDeepStrictEqual } from 'node:util';
-import { agentNameOf, docsDirOf, fixRoundsOf, outputDirOf } from './blueprint.mjs';
+import { agentNameOf, claudeMdLines, docsDirOf, fixRoundsOf, outputDirOf } from './blueprint.mjs';
+import { CLAUDE_MD_FILE } from './constants.mjs';
 import { scopeLabel } from './recipes.mjs';
 import { kindText, recipeText, t } from './messages.mjs';
 
@@ -170,7 +171,7 @@ function workflowLines(prev, next, lang) {
 /**
  * The change summary of an installed harness's edit: the lines of the `[Changes · <name>]` block, comparing the
  * recorded blueprint with the new one field by field (isDeepStrictEqual), in this order: kind, roles (and their order),
- * workflow, hooks (matched by recipe and scope, and their order), interview, code conventions, links, entry, output
+ * workflow, hooks (matched by recipe and scope, and their order), interview, code conventions, the project's CLAUDE.md, links, entry, output
  * folder. `(no changes)` when none of these differ. Fields the renderer does not use (goal, language) and the project protection (shown in its own block)
  * are not compared.
  * @param {Blueprint} prev the recorded blueprint (one that passed validateBlueprint)
@@ -199,6 +200,9 @@ export function describeChanges(prev, next, recipes, lang = 'en') {
       ? t(lang, 'changes.conventions', counts)
       : t(lang, 'changes.conventionsAnalyzed', { ...counts, date: conventionsAfter.analyzedAt })}`);
   }
+
+  // Never in a recorded blueprint, so an edit that has it creates the file.
+  if (next.claudeMd) out.push(`+ ${t(lang, 'changes.claudeMd', { path: CLAUDE_MD_FILE, count: claudeMdLines(next.claudeMd).length })}`);
 
   // Compared in English: whether the links changed must not depend on the language they are printed in.
   if (linksText(prev, 'en') !== linksText(next, 'en')) {

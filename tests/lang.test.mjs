@@ -129,7 +129,7 @@ test('a Korean install preview: the header, sections, hooks and protection in Ko
     ko('preview.workflow.step', { role: 'tester', stage: ko('stage.build'), path: `${dir0}/03_tester_test-report.md` }),
     ko('preview.workflow.stepFixRounds', { role: 'reviewer', stage: ko('stage.verify'), path: `${dir0}/04_reviewer_review.md`, rounds: 2 }),
     ko('preview.workflow.docs', { role: 'planner' }),
-    ko('preview.workflow.report'),
+    ko('preview.workflow.report'), ko('preview.workflow.lessons'),
   ];
   assert.ok(koLines.includes(['/feature', ...steps].join(' → ')), koLines.join('\n'));
   assert.ok(en.startsWith('Harness plan: feature  (execution harness · 4 roles · 13 files · 1 hooks · project protection on)'));

@@ -146,6 +146,12 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   for (const docsDir of ['', '../docs', '.work/docs', '.claude/docs', '.work/sdd/docs', 'docs/feature']) {
     collect('docs', validateBlueprint({ ...execution, docsDir, workDir: docsDir === 'docs/feature' ? 'docs' : execution.workDir }, { recipes }));
   }
+  // The project's CLAUDE.md (0.4.0): every wrong shape, an import, and evidence that is missing, unsafe or secret.
+  const line = { text: 'Run `npm test`', evidence: ['package.json'] };
+  for (const claudeMd of ['x', {}, { zz: [line] }, { commands: 'x' }, { commands: ['x'] }, { commands: [{ ...line, text: '' }] },
+    { commands: [{ ...line, text: 'See @README.md' }] }, ...[[], ['../x'], ['.env']].map((evidence) => ({ commands: [{ ...line, evidence }] }))]) {
+    collect('claudeMd', validateBlueprint({ ...loadFeatureBlueprint(), claudeMd }, { recipes }));
+  }
   const long = loadConventionsBlueprint();
   long.name = 'a'.repeat(30);
   /** @type {import('../scripts/lib/types.mjs').Conventions} */ (long.conventions).roles = ['planner', 'planner'];
@@ -274,6 +280,10 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   collect('taken pair', computePlan(taken, loadBlogPair(), deps({ homeDir: personalBlog })).issues);
   collect('baseline', computePlan(project({ '.claude/hooks/harness-kit/env-guard.mjs': '// mine\n' }), bp, deps()).issues);
   collect('evidence', computePlan(project(), loadConventionsBlueprint(), deps()).issues);
+  const claudeMd = { commands: [{ text: 'Run `npm test`', evidence: ['package.json'] }] };
+  collect('claudeMd evidence', computePlan(project(), { ...bp, claudeMd }, deps()).issues);
+  collect('claudeMd exists', computePlan(project({ 'package.json': '{}', 'AGENTS.md': 'x' }), { ...bp, claudeMd }, deps()).issues);
+  collect('claudeMd twice', computePlan(project({ 'package.json': '{}' }), loadBlogPair().map((b) => ({ ...b, claudeMd })), deps()).issues);
   const texts = ['[1]', '{"permissions":3}', '{"permissions":{"deny":3}}', '{"hooks":3}', '{"hooks":{"PreToolUse":3}}', '{ // c\n}', '{"a": 1.0}'];
   for (const text of texts) {
     const dir = project({ '.claude/settings.json': text });

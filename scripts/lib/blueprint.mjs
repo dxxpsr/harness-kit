@@ -5,7 +5,7 @@ import {
   BLUEPRINT_SCHEMA_VERSION, NAME_PATTERN, NAME_MIN_LENGTH, NAME_MAX_LENGTH,
   KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES, CONVENTIONS_CONFIDENCES,
   HANDOFF_FILE, EXECUTION_STAGES, PLANNING_STAGES, DEFAULT_FIX_ROUNDS, MODEL_ALIASES, MODEL_ID_PATTERN, AREA_PATTERN,
-  FLOW_OUTPUT_PATTERN, TDD_COMMAND_PATTERN, TDD_COMMAND_MAX, DEFAULT_DOCS_DIR, WORK_ROOT, CLAUDE_ROOT,
+  FLOW_OUTPUT_PATTERN, TDD_COMMAND_PATTERN, TDD_COMMAND_MAX, DEFAULT_DOCS_DIR, WORK_ROOT, CLAUDE_ROOT, CLAUDE_MD_SECTIONS,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
@@ -439,6 +439,78 @@ function checkConventions(conv, roleIds, name) {
       }
     });
   });
+  return issues;
+}
+
+// An `@` that starts a word: Claude Code imports the file it names (`@README.md`), unless it stands in backquotes.
+const IMPORT_PATTERN = /(?:^|[^A-Za-z0-9_.-])@\S/;
+
+/**
+ * Whether a line would import a file when it stands in a `CLAUDE.md`. A package name such as `@types/node` outside
+ * backquotes looks like an import too.
+ * @param {string} text
+ * @returns {boolean}
+ */
+const hasImport = (text) => IMPORT_PATTERN.test(text.replace(/`[^`]*`/g, '``'));
+
+/**
+ * Every line of a claudeMd value that is well-formed, with its field path, section and evidence. Malformed parts are
+ * skipped (checkClaudeMd reports them).
+ * @param {unknown} claudeMd
+ * @returns {Array<{ path: string, section: string, text: string, evidence: unknown[] }>}
+ */
+export function claudeMdLines(claudeMd) {
+  if (!isPlainObject(claudeMd)) return [];
+  return CLAUDE_MD_SECTIONS.flatMap(({ key }) => {
+    const list = claudeMd[key];
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((line, i) => (isPlainObject(line) && typeof line.text === 'string'
+      ? [{ path: `claudeMd.${key}[${i}]`, section: key, text: line.text, evidence: Array.isArray(line.evidence) ? line.evidence : [] }]
+      : []));
+  });
+}
+
+/**
+ * Checks the `claudeMd` field: its shape, and that every line is one line of plain text that imports nothing and rests
+ * on safe, non-secret files. Whether those files exist, and whether the project may get a `CLAUDE.md` at all, is
+ * checked by plan, which knows the project folder.
+ * @param {unknown} claudeMd a value that is neither undefined nor null
+ * @returns {Issue[]}
+ */
+function checkClaudeMd(claudeMd) {
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {(code: string, key: string, path: string, params?: import('./messages.mjs').MessageParams) => void} */
+  const err = (code, key, path, params = { path }) => { issues.push(issue('error', code, key, params, path)); };
+
+  if (!isPlainObject(claudeMd)) {
+    err('BP_CLAUDEMD_INVALID', 'issue.BP_CLAUDEMD_INVALID.notObject', 'claudeMd', {});
+    return issues;
+  }
+  let count = 0;
+  for (const [key, list] of Object.entries(claudeMd)) {
+    const base = `claudeMd.${key}`;
+    if (!CLAUDE_MD_SECTIONS.some((s) => s.key === key)) { err('BP_CLAUDEMD_INVALID', 'issue.BP_CLAUDEMD_INVALID.section', base, { key }); continue; }
+    if (!Array.isArray(list)) { err('BP_CLAUDEMD_INVALID', 'issue.BP_CLAUDEMD_INVALID.list', base); continue; }
+    list.forEach((line, i) => {
+      const lp = `${base}[${i}]`;
+      count += 1;
+      if (!isPlainObject(line)) { err('BP_CLAUDEMD_INVALID', 'issue.BP_CLAUDEMD_INVALID.line', lp); return; }
+      if (!isSingleLine(line.text)) err('BP_CLAUDEMD_INVALID', 'issue.BP_CLAUDEMD_INVALID.text', `${lp}.text`);
+      else {
+        if (hasDynamicCommand(line.text)) issues.push(dynamicCommandIssue(`${lp}.text`));
+        if (hasImport(line.text)) err('BP_CLAUDEMD_IMPORT', 'issue.BP_CLAUDEMD_IMPORT', `${lp}.text`);
+      }
+      const ep = `${lp}.evidence`;
+      if (!Array.isArray(line.evidence) || line.evidence.length === 0) { err('BP_CLAUDEMD_EVIDENCE', 'issue.BP_CLAUDEMD_EVIDENCE.none', ep); return; }
+      line.evidence.forEach((item, k) => {
+        const ip = `${ep}[${k}]`;
+        if (!isSafeEvidence(item)) err('BP_CLAUDEMD_EVIDENCE', 'issue.BP_CLAUDEMD_EVIDENCE.unsafe', ip, { evidence: jsonOf(item) });
+        else if (isSecretPath(evidenceFileOf(item))) err('BP_CLAUDEMD_EVIDENCE', 'issue.BP_CLAUDEMD_EVIDENCE.secret', ip, { evidence: item });
+      });
+    });
+  }
+  if (count === 0 && issues.length === 0) err('BP_CLAUDEMD_INVALID', 'issue.BP_CLAUDEMD_INVALID.empty', 'claudeMd', {});
   return issues;
 }
 
@@ -1122,6 +1194,9 @@ export function validateBlueprint(bp, ctx) {
   if (bp.conventions !== undefined && bp.conventions !== null) {
     issues.push(...checkConventions(bp.conventions, roleIds, isValidName(name) ? name : ''));
   }
+
+  // --- The project's CLAUDE.md (optional; null counts as absent) ---
+  if (!isAbsent(bp.claudeMd)) issues.push(...checkClaudeMd(bp.claudeMd));
 
   // --- Project baseline protection ---
   if (!isPlainObject(bp.projectBaseline)) {

@@ -19,7 +19,7 @@ import { hasMessage, issue, issueAt } from './messages.mjs';
 // so a half-finished install never has a record, agent or hook registration that points at a file not written yet.
 // `settings` is the kind of settings.json as an entry of a restore plan (other plans change it through `plan.settings`,
 // which is written after every entry): last here too, for the same reason.
-const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'method', 'tool', 'agent', 'entry', 'workignore', 'record', 'settings'];
+const KIND_ORDER = ['hook-script', 'playbook', 'conventions', 'method', 'tool', 'agent', 'entry', 'workignore', 'claudemd', 'record', 'settings'];
 // Delete order (edit plans), after every write: the reverse of the write order, so an entry or agent goes before the
 // skills and scripts it points at, and an interrupted apply never leaves a file pointing at one already removed.
 const DELETE_ORDER = [...KIND_ORDER].reverse();
@@ -171,7 +171,8 @@ function draftAbsOrNull(projectDir, draftPath) {
  * file it replaces or deletes to `.claude/harness-kit/backups/<stamp>/<path without .claude/>` with a `backup.json` manifest
  * (`{ at, layout, replaced, deleted, created, after }`, project-relative paths; `after` maps every file it writes to the
  * hash of what it writes) and, when missing, the folder's `.gitignore` (`*`).
- * An `update` or `delete` entry with `diskSha256` is applied only while the file still has that hash.
+ * An `update` or `delete` entry with `diskSha256` is applied only while the file still has that hash, and a `new` entry
+ * only while no file is at its path.
  * @param {string} projectDir
  * @param {PlanResult} plan
  * @param {{ io?: Io, draftPaths?: string[], validate?: (projectDir: string, io?: Io) => Issue[], now?: string }} [opts]
@@ -216,7 +217,9 @@ export function applyPlan(projectDir, plan, opts = {}) {
       const original = snapshotOf(abs, io);
       // The approval covered the file as it was at plan time. Why check again here: the CLI recomputes the plan right
       // before apply, but a file changed in between must still never be overwritten or deleted.
-      if (e.diskSha256 !== undefined && (original === null || hashContent(original.toString('utf8')) !== e.diskSha256)) {
+      // The same holds for a file that appeared at the path of a new one.
+      const appeared = e.status === 'new' && original !== null;
+      if (appeared || (e.diskSha256 !== undefined && (original === null || hashContent(original.toString('utf8')) !== e.diskSha256))) {
         return {
           ok: false, written: [], rolledBack: false, ...editFields([], null),
           issues: [err('APPLY_DISK_CHANGED', 'issue.APPLY_DISK_CHANGED', { path: e.path }, e.path)],

@@ -117,7 +117,7 @@ test('conventions show as a block after the workflow, listing every rule with it
   assert.equal(plan.ok, true, JSON.stringify(plan.issues));
   const out = formatPreview(conv, plan, recipes);
   assert.ok(out.includes([
-    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → reviewer (verification: .work/sdd/<task>/04_reviewer_review.md, up to 2 fix rounds) → planner (docs: the project docs the spec names) → report',
+    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → reviewer (verification: .work/sdd/<task>/04_reviewer_review.md, up to 2 fix rounds) → planner (docs: the project docs the spec names) → report → lessons (only when there are any; you choose what goes into the project\'s instruction file)',
     '',
     '[Method]',
     '- Task folder: .work/sdd/<task>/ (one per task; the results are the project files)',
@@ -223,7 +223,7 @@ test('an execution preview has no interview block: the workflow starts with the 
     '- feature-reviewer · Reviewing the changes and writing the review report (review.md) · Read, Grep, Glob, Write · model: inherit',
     '',
     '[Workflow]',
-    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → reviewer (verification: .work/sdd/<task>/04_reviewer_review.md, up to 2 fix rounds) → planner (docs: the project docs the spec names) → report',
+    '/feature → task check (.work/sdd/<task>/00_input.md) → planner (spec: .work/sdd/<task>/01_planner_plan.md) → user approval → freeze → implementer (build: .work/sdd/<task>/02_implementer_changes.md) → tester (build: .work/sdd/<task>/03_tester_test-report.md) → reviewer (verification: .work/sdd/<task>/04_reviewer_review.md, up to 2 fix rounds) → planner (docs: the project docs the spec names) → report → lessons (only when there are any; you choose what goes into the project\'s instruction file)',
     '',
     '[Method]',
     '- Task folder: .work/sdd/<task>/ (one per task; the results are the project files)',
@@ -293,7 +293,7 @@ test('a pair preview: one header, a block per harness with links, then the share
     '- blog-editor · Editing the draft into the final post (final.md) · Read, Grep, Glob, Write · model: inherit',
     '',
     '[Workflow]',
-    '/blog → task check (.work/sdd/<task>/00_input.md) → plan handoff (.work/plan/<NN>-<topic>/handoff.md) → writer (spec: .work/sdd/<task>/01_writer_draft.md) → user approval → freeze → editor (build: .work/sdd/<task>/02_editor_final.md) → writer (verification: .work/sdd/<task>/03_writer_check.md, up to 2 fix rounds) → writer (docs: the project docs the spec names) → report',
+    '/blog → task check (.work/sdd/<task>/00_input.md) → plan handoff (.work/plan/<NN>-<topic>/handoff.md) → writer (spec: .work/sdd/<task>/01_writer_draft.md) → user approval → freeze → editor (build: .work/sdd/<task>/02_editor_final.md) → writer (verification: .work/sdd/<task>/03_writer_check.md, up to 2 fix rounds) → writer (docs: the project docs the spec names) → report → lessons (only when there are any; you choose what goes into the project\'s instruction file)',
     '',
     '[Method]',
     '- Task folder: .work/sdd/<task>/ (one per task; the results are the project files)',

@@ -147,15 +147,16 @@ export function readRecords(projectDir, io = defaultIo) {
 export const toFileRecord = (f) => ({ path: f.path, kind: f.kind, sha256: hashContent(f.content) });
 
 /**
- * The blueprint as a record stores it: without `overrides`. Why: an override is bound to the hash of one file at one
+ * The blueprint as a record stores it: without `overrides` and `claudeMd`. Why: an override is bound to the hash of one file at one
  * moment, so stored it would be stale the next time; the record keeps what it wrote in `renderedSha256` instead, and the
- * stored blueprint stays the clean starting point of the next edit (`show`).
+ * stored blueprint stays the clean starting point of the next edit (`show`). `claudeMd` creates a file
+ * once, which is the user's from then on, so the next edit must not ask for it again.
  * @param {Blueprint} bp
  * @returns {Blueprint}
  */
 function storedBlueprintOf(bp) {
-  if (!('overrides' in bp)) return bp;
-  const { overrides: _overrides, ...rest } = bp;
+  if (!('overrides' in bp) && !('claudeMd' in bp)) return bp;
+  const { overrides: _overrides, claudeMd: _claudeMd, ...rest } = bp;
   return rest;
 }
 
@@ -164,7 +165,7 @@ function storedBlueprintOf(bp) {
  * For an edit, `meta.prev` is the harness's current record: its `createdAt` and original `request` are kept and only
  * `updatedAt` is set to `meta.now`. `meta.fileRecords`, when given, are the file entries the edit plan decided (the
  * decision table keeps a user-edited file's entry, and an override's entry carries `renderedSha256`); `files` is then
- * not used. The stored blueprint never has `overrides`.
+ * not used. The stored blueprint never has `overrides` or `claudeMd`.
  * @param {Blueprint} bp
  * @param {RenderedFile[]} files
  * @param {{ now: string, kitVersion: string, prev?: HarnessRecord | null, fileRecords?: FileRecord[] }} meta
@@ -233,7 +234,8 @@ export function mergeScriptUsers(prev, users, rebuilt = new Set()) {
 export function buildProjectRecord(prev, files, additions, meta) {
   /** @type {Map<string, FileRecord>} */
   const merged = new Map((prev?.files ?? []).map((f) => [f.path, f]));
-  for (const f of files) if (f.owner === 'project') merged.set(f.path, toFileRecord(f));
+  // CLAUDE.md is meant to be edited, so it is not recorded: validate would report every change to it.
+  for (const f of files) if (f.owner === 'project' && f.kind !== 'claudemd') merged.set(f.path, toFileRecord(f));
   for (const p of meta.dropFiles ?? []) merged.delete(p);
 
   const hasAdditions = additions.denyRules.length > 0;

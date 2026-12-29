@@ -3,7 +3,7 @@
 // Safety: this module never reads env-file contents (it only lists their relative paths) and never throws on malformed files.
 import path from 'node:path';
 import { PATHS } from './constants.mjs';
-import { commandNameOf, defaultIo, listAgentPaths, listCommandFiles, listSkillPaths, readTextOrNull } from './fsutil.mjs';
+import { commandNameOf, defaultIo, listAgentPaths, listCommandFiles, listInstructionFiles, listSkillPaths, readTextOrNull } from './fsutil.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { keptProtectionChoice, readRecords, ownedPaths } from './records.mjs';
 import { recordedProtection } from './protection.mjs';
@@ -249,7 +249,7 @@ export function collectStatus(projectDir, homeDir, opts) {
       envFiles: scanEnvFiles(projectDir, io),
       hasPackageJson: exists('package.json'),
       hasGit: exists('.git'),
-      hasClaudeMd: exists('CLAUDE.md'),
+      instructionFiles: listInstructionFiles(projectDir, homeDir, io),
       manifests: existingOf(projectDir, MANIFEST_FILES, 'file', io),
       folders: existingOf(projectDir, SIGNAL_FOLDERS, 'dir', io),
       packageScripts: readPackageScriptNames(projectDir, io),

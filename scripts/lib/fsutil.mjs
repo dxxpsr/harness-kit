@@ -3,7 +3,7 @@
 import * as nodeFs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { PATHS } from './constants.mjs';
+import { CLAUDE_MD_FILE, INSTRUCTION_FILES, PATHS } from './constants.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
 
@@ -90,6 +90,41 @@ export function isProjectFile(projectDir, rel, io = defaultIo) {
   let abs;
   try { abs = resolveInProject(projectDir, rel); } catch { return false; }
   return isFile(abs, io);
+}
+
+/**
+ * The instruction files (INSTRUCTION_FILES) Claude reads for the project: those of the project folder as relative POSIX
+ * paths, then those of the folders above it as absolute paths, the nearest folder first. The user's own
+ * `~/.claude/CLAUDE.md` is not one of them, and the file system root is skipped, as Claude Code does.
+ * Only names are looked up; no file is opened. A symlink counts even when its target is gone: the name is taken.
+ * @param {string} projectDir
+ * @param {string} homeDir
+ * @param {Io} [io]
+ * @returns {string[]}
+ */
+export function listInstructionFiles(projectDir, homeDir, io = defaultIo) {
+  const project = path.resolve(projectDir);
+  const home = path.resolve(homeDir);
+  /** @param {string} abs @returns {boolean} */
+  const taken = (abs) => {
+    try {
+      if (io.existsSync(abs)) return true;
+      const dir = path.dirname(abs);
+      return io.existsSync(dir) && io.readdirSync(dir).map(String).includes(path.basename(abs));
+    } catch {
+      return false;
+    }
+  };
+  /** @type {string[]} */
+  const out = [];
+  for (let dir = project; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    for (const rel of INSTRUCTION_FILES) {
+      if (dir === home && rel === `.claude/${CLAUDE_MD_FILE}`) continue;
+      const abs = path.join(dir, rel);
+      if (taken(abs)) out.push(dir === project ? rel : abs);
+    }
+  }
+  return out;
 }
 
 /**

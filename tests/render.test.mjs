@@ -306,7 +306,7 @@ test('the Procedure section: the task check, the spec approval gate, the freeze,
   const headings = proc.split('\n').filter((l) => l.startsWith('### '));
   assert.deepEqual(headings, [
     '### 0. Task check (you)', '### 1. Spec — `feature-planner`', '### 2. Build — `feature-implementer`', '### 3. Build — `feature-tester`',
-    '### 4. Verification — `feature-reviewer` (up to 2 fix rounds)', '### Docs — `feature-planner`', '### Report (you)',
+    '### 4. Verification — `feature-reviewer` (up to 2 fix rounds)', '### Docs — `feature-planner`', '### Report (you)', '### Lessons (you)',
   ]);
   assert.ok(proc.includes('**User approval (hard gate).**'));
   assert.ok(proc.includes('Never go on before the user approves'));

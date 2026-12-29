@@ -4,7 +4,9 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { PATHS } from './constants.mjs';
-import { agentNameOf, conventionsEvidence, conventionsNameOf, playbookNameOf, validateBlueprint } from './blueprint.mjs';
+import {
+  agentNameOf, claudeMdLines, conventionsEvidence, conventionsNameOf, evidenceFileOf, playbookNameOf, validateBlueprint,
+} from './blueprint.mjs';
 import { commandRecipesOf, renderHarness, renderSettingsAdditions } from './render.mjs';
 import { buildHarnessRecord, buildProjectRecord, harnessRecordPath, keptProtectionChoice, ownedPaths, readRecords } from './records.mjs';
 import { hookScriptPath } from './recipes.mjs';
@@ -15,7 +17,7 @@ import {
 } from './edit.mjs';
 import { detectTooling } from './tooling.mjs';
 import {
-  commandNameOf, defaultIo, hashContent, isProjectFile, listAgentPaths, listCommandFiles, listSkillPaths, normalizeEol,
+  commandNameOf, defaultIo, hashContent, isProjectFile, listAgentPaths, listCommandFiles, listInstructionFiles, listSkillPaths, normalizeEol,
   readTextOrNull,
 } from './fsutil.mjs';
 import { validateFiles } from './validate.mjs';
@@ -201,6 +203,11 @@ export function computePlan(projectDir, bpInput, deps) {
   }
   // Overrides only apply to an installed harness in an edit plan; anywhere else they could never be used.
   bps.forEach((bp, i) => planIssues.push(...ofBlueprint(overridesNotAllowed(bp, edit, prevOf(bp) !== undefined), i)));
+  // One project has one CLAUDE.md, so only one blueprint of a plan can ask for it.
+  const claudeMdBps = bps.filter((bp) => bp.claudeMd);
+  if (claudeMdBps.length > 1) {
+    planIssues.push(issue('error', 'CLAUDEMD_TWICE', 'issue.CLAUDEMD_TWICE', { names: claudeMdBps.map((bp) => `'${bp.name}'`).join(', ') }));
+  }
   if (planIssues.some(isError)) return blockedPlan([...bpIssues, ...planIssues]);
   /** @type {Issue[]} */
   const issues = [...bpIssues, ...planIssues];
@@ -213,6 +220,14 @@ export function computePlan(projectDir, bpInput, deps) {
     for (const ev of conventionsEvidence(bp.conventions)) {
       if (isProjectFile(projectDir, ev.file, io)) continue;
       missing.push(issueAt('error', 'CONVENTIONS_EVIDENCE_MISSING', ev.path, 'issue.CONVENTIONS_EVIDENCE_MISSING.plan', { file: ev.file }));
+    }
+    // The same holds for the lines of a CLAUDE.md, which every conversation of the project would follow.
+    for (const line of claudeMdLines(bp.claudeMd)) {
+      line.evidence.forEach((item, k) => {
+        const file = evidenceFileOf(String(item));
+        if (isProjectFile(projectDir, file, io)) return;
+        missing.push(issueAt('error', 'CLAUDEMD_EVIDENCE_MISSING', `${line.path}.evidence[${k}]`, 'issue.CLAUDEMD_EVIDENCE_MISSING', { file }));
+      });
     }
     issues.push(...ofBlueprint(missing, i));
   });
@@ -275,6 +290,15 @@ export function computePlan(projectDir, bpInput, deps) {
   /** @type {PlanEntry[]} */
   const entries = [];
   for (const f of rendered) {
+    if (f.kind === 'claudemd') {
+      // Only for a project without any instruction file: an existing CLAUDE.md is the user's, and a new one would make
+      // Claude stop reading an AGENTS.md, also one in a folder above. apply computes the plan again, so a file created
+      // after the preview is found too.
+      const existing = listInstructionFiles(projectDir, deps.homeDir, io);
+      if (existing.length === 0) entries.push({ ...f, status: 'new' });
+      else issues.push(issueAt('error', 'CLAUDEMD_EXISTS', f.path, 'issue.CLAUDEMD_EXISTS', { files: existing.join(', ') }));
+      continue;
+    }
     if (f.kind === 'workignore') {
       // `.work/.gitignore` keeps the process notes out of commits. The user deletes it to commit them, or keeps a
       // .gitignore of their own there: either way it is never written again (not planned, and its record stays).

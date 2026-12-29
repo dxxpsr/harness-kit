@@ -53,7 +53,7 @@ test('project signals and empty project defaults', () => {
   mkdirSync(join(dir, '.git'));
   const s = collectStatus(dir, makeTempProject({}), { kitVersion: '0.1.0' });
   assert.deepEqual({ ...s.signals, envFiles: [] }, {
-    envFiles: [], hasPackageJson: true, hasGit: true, hasClaudeMd: true,
+    envFiles: [], hasPackageJson: true, hasGit: true, instructionFiles: ['CLAUDE.md'],
     manifests: ['package.json'], folders: [], packageScripts: [],
     tooling: { languages: ['javascript'], packageManager: null, lockfiles: [], formatters: [], linters: [], migrationDirs: [] },
   });

@@ -116,6 +116,7 @@ Run `status`. It prints JSON. Use it like this:
 - `protection.settingsParseable: false`: `.claude/settings.json` cannot be parsed, so no change can be applied safely. Tell the user now, ask them to fix the file and run `/harness-kit:edit` again, and stop. Do not edit `settings.json` yourself.
 - `signals.tooling`: the formatters and linters a format or lint hook may use, and the lockfiles and migration folders for `protect-paths` (`hook-selection.md`).
 - `signals.envFiles`: secret env files. Never open them.
+- `signals.instructionFiles`: the `CLAUDE.md` and `AGENTS.md` files Claude already reads for this project; only when it is empty can a change create a `CLAUDE.md` (Step 4b).
 - `issues`: a `RECORD_PARSE` issue means a harness-kit record is broken: tell the user which file, say that `/harness-kit:check` explains it, and stop. A `RECORD_TOO_NEW` issue means the record was written by a newer harness-kit: tell the user to update the plugin, and stop. Problems in the user's own agent or skill files do not block the change; do not fix them.
 
 ### Step 2. Understand the change
@@ -129,6 +130,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/editing.md` now. It says what happens to 
   |---|---|
   | Add, change or remove a role, a playbook, a workflow step, an interview question or a hook, change the entry command's text or the output folder | Step 4a |
   | Analyze the code again, so the code conventions follow the code as it is now | Step 4b |
+  | Create a `CLAUDE.md` for a project that has none | Step 4b |
   | Link or unlink two installed harnesses, or add a new planning or execution team linked to an installed one | Step 4c |
   | Remove a whole harness | Step 4d |
   | Write back files of the harness that were deleted (`/harness-kit:check` reported `FILE_MISSING` or a missing agent or playbook) | Step 4a, with no change |
@@ -176,7 +178,7 @@ Write each draft with the Write tool to `<project-root>/.claude/harness-kit/draf
 
 #### Step 4b. Analyze the code again
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/codebase-analysis.md` and follow "Analyzing again" there. You run `scan`, start the read-only `harness-kit:codebase-analyst` agent, check its reply, and replace `conventions` in the draft with the new result. Never write rules or evidence yourself.
+Read `${CLAUDE_PLUGIN_ROOT}/references/codebase-analysis.md` and follow "Analyzing again" there. You run `scan`, start the read-only `harness-kit:codebase-analyst` agent, check its reply, and replace `conventions` in the draft with the new result. For a `CLAUDE.md`, follow "A `CLAUDE.md` for an installed harness" there. Never write rules or evidence yourself.
 
 #### Step 4c. Link, unlink, or add a linked harness
 

@@ -36,6 +36,7 @@ const EDITED_AT = '2026-12-10T08:30:05Z';
 const RESTORED_AT = '2026-12-10T09:00:00Z';
 const AGAIN_AT = '2026-12-10T09:30:00Z';
 const BACKUPS = '.claude/harness-kit/backups';
+const WORK_IGNORE = '.work/.gitignore';
 const EDIT_STAMP = '20261210-083005';
 const RESTORE_STAMP = '20261210-090000';
 const AGAIN_STAMP = '20261210-093000';
@@ -123,6 +124,30 @@ test('backup.json records in `after` the hash of every file the change wrote, re
   // The fields of earlier backups are unchanged, in the same order.
   assert.deepEqual(Object.keys(m), ['at', 'layout', 'replaced', 'deleted', 'created', 'after']);
   removeTempProject(dir);
+});
+
+test('undo an edit that also created .work/.gitignore: the rest comes back and that file stays', () => {
+  // The task folder moves under .work/, so the edit writes the file and its backup lists it under `created`.
+  const dir = installed({ ...loadFeatureBlueprint(), workDir: 'work/tasks' });
+  const before = snapshot(dir);
+  assert.equal(existsSync(join(dir, WORK_IGNORE)), false);
+  applied(dir, computePlan(dir, { ...loadFeatureBlueprint(), workDir: '.work/sdd' }, deps(EDITED_AT, { edit: true })), EDITED_AT);
+  assert.ok(manifestOf(dir, EDIT_STAMP).created.includes(WORK_IGNORE));
+  const plan = computeRestorePlan(dir, EDIT_STAMP);
+  assert.deepEqual(plan.restore?.kept, [WORK_IGNORE]);
+  assert.ok(formatPreview([], plan, recipes).includes('.work/.gitignore: created by that change, but yours since then, so it stays as it is.'));
+  applied(dir, plan, RESTORED_AT);
+  assert.deepEqual(snapshot(dir), [...before, 'D .work', `F ${WORK_IGNORE}:${readText(dir, WORK_IGNORE)}`].sort());
+  assert.deepEqual(validateErrors(dir), []);
+  // Gone already: nothing to keep, and still no reason to refuse.
+  removeTempProject(dir);
+  const gone = installed({ ...loadFeatureBlueprint(), workDir: 'work/tasks' });
+  applied(gone, computePlan(gone, { ...loadFeatureBlueprint(), workDir: '.work/sdd' }, deps(EDITED_AT, { edit: true })), EDITED_AT);
+  rmSync(join(gone, WORK_IGNORE));
+  const second = computeRestorePlan(gone, EDIT_STAMP);
+  assert.equal(second.ok, true, JSON.stringify(second.issues));
+  assert.equal(second.restore?.kept, undefined);
+  removeTempProject(gone);
 });
 
 test('undo an added role: the files, the records and the folders are as before the change, validate is clean', () => {

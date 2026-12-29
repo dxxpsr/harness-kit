@@ -13,6 +13,9 @@ import { DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, PATHS, SDD_TOOL_FILE, WORK_RO
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
 /** @typedef {import('./types.mjs').FlowStep} FlowStep */
 
+// Starts each lesson line in `00_input.md`; the Lessons step finds the lines of earlier tasks by it.
+const LESSON_TOKEN = 'LESSON';
+
 /** How each stage is named in the generated text. */
 const STAGE_LABEL = {
   research: 'research',
@@ -215,7 +218,7 @@ export function renderFolderSection(bp) {
       '',
       '| File | Written by | Contents |',
       '|---|---|---|',
-      `| \`${INPUT_FILE}\` | you | Status (\`in progress\`, \`done (YYYY-MM-DD)\` or \`stopped (YYYY-MM-DD): <reason>\`), the user's request verbatim, the user's answers and decisions verbatim, a short log of the steps |`,
+      `| \`${INPUT_FILE}\` | you | Status (\`in progress\`, \`done (YYYY-MM-DD)\` or \`stopped (YYYY-MM-DD): <reason>\`), the user's request verbatim, the user's answers and decisions verbatim, a short log of the steps, the lessons (\`- ${LESSON_TOKEN} noted: ...\`, below) |`,
     ];
   const freezes = bp.kind === 'execution' ? freezePointsOf(bp) : [];
   for (const f of bp.flow) {
@@ -238,6 +241,13 @@ export function renderFolderSection(bp) {
       + (bp.kind === 'execution' ? ' A frozen file changes only through a `_v2` the user confirmed, followed by a new freeze.' : ''),
     '- Never write secrets (.env values, tokens, keys) or personal data into the folder. Record commands and one or two lines of results, not full logs.',
   );
+  if (bp.kind === 'execution') {
+    // Written at once: a long run may be summarized before its end. The token is fixed English because the leader writes
+    // the rest of the file, headings included, in the user's language, and later tasks must find the line.
+    lines.push(
+      `- **Lessons**: add the line \`- ${LESSON_TOKEN} noted: <the rule in one line> | <what happened>\` to \`${INPUT_FILE}\` as soon as the user corrects how the work is done (not what the result should do: that is the spec), or a fix round or a review finding comes from a fact about the project that neither the code nor the project's instruction file (\`CLAUDE.md\` or \`AGENTS.md\`) states. Keep the token \`${LESSON_TOKEN}\` in English. The Lessons step decides what becomes of them.`,
+    );
+  }
   return lines.join('\n');
 }
 
@@ -248,6 +258,25 @@ export function renderFolderSection(bp) {
  * @returns {string}
  */
 const agentOf = (bp, f) => `\`${agentNameOf(bp.name, f.role)}\``;
+
+/**
+ * The Lessons step of an execution harness: after the report, the leader proposes lines for the project's instruction
+ * file, rarely and only with the user's approval. Why the leader and not an agent: only the leader heard the user's
+ * corrections. Why after the report: an unanswered question must never leave a finished task `in progress`.
+ * @param {Blueprint} bp
+ * @returns {string[]}
+ */
+function lessonsStep(bp) {
+  const root = outputDirOf(bp);
+  return ['', '### Lessons (you)',
+    `The project's instruction file is read in every conversation, so most tasks add nothing to it. It is \`CLAUDE.md\` in the project root, else \`.claude/CLAUDE.md\`, else the \`AGENTS.md\` Claude reads; never the user's own \`~/.claude/CLAUDE.md\`.`,
+    `1. **Look**: run \`grep -h "^- ${LESSON_TOKEN}" ${root}/*/${INPUT_FILE}\` (the lessons of every task so far) and read the instruction file. When this task noted no lesson and made no line of the file wrong, end here without mentioning this step.`,
+    '2. **Choose**: propose a lesson only for one of these reasons: it is noted for the second time (in an earlier task or in this one); the user stated it as a standing rule ("from now on", "always"); something failed in this task (a command, a test, a fix round) because of a fact about the project that would make it fail for anyone new too; or a line of the instruction file is wrong now and the docs step did not correct it. What the user corrected or asked for once is none of these, however useful it looks as a rule: it stays noted and waits for the second time. And propose it only when it is true for the whole project, cannot be seen in the code, is not in the file already, and is neither a personal preference nor a fact about one feature (that belongs in the docs). Never propose again what any task marked `declined`. When nothing is left, end here without mentioning this step.',
+    '3. **Ask**: show the file, each exact line, whether it is new or which line it replaces, and the reason. Let the user choose which to apply (AskUserQuestion, several can be chosen, with "none" as an option; recommend none of them). Without an answer, or when nobody can answer, list them in your reply and change nothing.',
+    `4. **Write** only the lines the user chose, exactly as shown, in the section that fits and in the language of the file; replace the line a new one contradicts. When the project has no instruction file, create \`CLAUDE.md\` with them, but never a \`CLAUDE.md\` or \`CLAUDE.local.md\` where an \`AGENTS.md\` is read (Claude would stop reading it). Run \`node ${toolPathOf(bp)} docs --work ${root} <the file>\` and correct what it finds in your lines.`,
+    `5. In \`${INPUT_FILE}\`, change \`${LESSON_TOKEN} noted\` to \`${LESSON_TOKEN} added\` or \`${LESSON_TOKEN} declined\` for each proposed lesson (add the line when it has none), and tell the user which file changed and that it is not committed.`,
+  ];
+}
 
 /**
  * The procedure of an execution harness.
@@ -343,6 +372,7 @@ function executionProcedure(bp, link) {
   lines.push('', '### Report (you)',
     '1. Set the status in `00_input.md` to `done (YYYY-MM-DD)`, or keep `stopped (YYYY-MM-DD): <reason>`.',
     `2. Report to the user: each criterion with pass or fail, the \`user:\` criteria left for the user to check${tdd ? ', the verification commands with their results' : ''}, what is left, the docs created or updated (and any doc of the list left unchanged, with the reason), and the files the task changed or created.`);
+  lines.push(...lessonsStep(bp));
   return lines;
 }
 
@@ -578,7 +608,7 @@ export function renderMethodBody(bp) {
     '- **The spec names them**: its `Docs` line lists every doc the task creates or updates, or says `none` and why (a refactor that changes no behavior), so the user approves them with the criteria. To find them, look through the project\'s docs (`README*`, `docs/`, API references, usage guides) for statements the change makes wrong or incomplete.',
     '- **The current state only**: write what is true now. Where the behavior changed, rewrite the text instead of adding a note; git keeps the history. Keep each doc\'s own structure, style and language.',
     '- **`CHANGELOG.md`**: only when the project already keeps one, add one entry for the change in its own format (under its unreleased section when it has one); never rewrite earlier entries.',
-    '- **`CLAUDE.md`** and other instruction files for agents: only when the spec names one, and then only the statements the change made wrong; never their working rules.',
+    '- **`CLAUDE.md`** and other instruction files for agents: only when the spec names one, and then only the statements the change made wrong; never their working rules: those change only in the leader\'s Lessons step, with the user\'s approval.',
     '- **Never in a doc**: task folder paths or `.work/`, task names, `AC-<n>` numbers (they belong to one task), `_v2` files, `00_input.md`, `handoff.md`, freeze or step files, dates of changes outside a changelog, the user\'s words or who decided what, change history ("changed from ..."), secrets or personal data.',
     `- \`node ${tool} docs --work ${outputDirOf(bp)} <file>...\` finds those process details (work folder paths, \`AC-<n>\`, versioned or step files, \`00_input.md\`, \`handoff.md\`, freeze files) and fails until they are gone; in a doc git already tracks it checks only the lines the task added.`);
   if (docs !== null) {

@@ -4,11 +4,11 @@
 // Why: staying off the disk lets the plan and install steps compare results in advance and reproduce them safely.
 import { readFileSync } from 'node:fs';
 import { serializeFrontmatter } from './frontmatter.mjs';
-import { agentNameOf, conventionsNameOf, docsDirOf, methodSkillNameOf, outputDirOf, playbookNameOf } from './blueprint.mjs';
+import { agentNameOf, claudeMdLines, conventionsNameOf, docsDirOf, methodSkillNameOf, outputDirOf, playbookNameOf } from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { linkedPeerOf } from './links.mjs';
 import {
-  ENV_DENY_RULES, envExceptionRule, HANDOFF_FILE, PATHS, WORK_GITIGNORE, WORK_GITIGNORE_CONTENT,
+  CLAUDE_MD_FILE, CLAUDE_MD_SECTIONS, ENV_DENY_RULES, envExceptionRule, HANDOFF_FILE, PATHS, WORK_GITIGNORE, WORK_GITIGNORE_CONTENT,
 } from './constants.mjs';
 import {
   isUnderWork, renderFailureSection, renderFolderSection, renderMethodBody, renderProcedureSection, renderTeamSection,
@@ -329,7 +329,25 @@ export function renderHarness(bp, recipes, peers = new Map()) {
     files.push({ path: WORK_GITIGNORE, kind: 'workignore', owner: 'project', content: WORK_GITIGNORE_CONTENT });
   }
 
+  // The project's CLAUDE.md, for a project without an instruction file (plan refuses it otherwise). Owner project, and
+  // the user's from then on: no record lists it.
+  if (bp.claudeMd) files.push({ path: CLAUDE_MD_FILE, kind: 'claudemd', owner: 'project', content: renderClaudeMd(bp.claudeMd) });
+
   return files;
+}
+
+/**
+ * The text of the project's `CLAUDE.md`: the sections that have lines, one bullet per line. The headings are renderer
+ * text; the evidence is left out, because the file is read in every conversation and must stay short.
+ * @param {import('./types.mjs').ClaudeMd} claudeMd
+ * @returns {string}
+ */
+export function renderClaudeMd(claudeMd) {
+  const lines = claudeMdLines(claudeMd);
+  return `${CLAUDE_MD_SECTIONS.flatMap(({ key, heading }) => {
+    const own = lines.filter((l) => l.section === key);
+    return own.length === 0 ? [] : [[`# ${heading}`, ...own.map((l) => `- ${l.text}`)].join('\n')];
+  }).join('\n\n')}\n`;
 }
 
 /**

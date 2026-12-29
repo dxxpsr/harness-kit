@@ -1,12 +1,12 @@
 // @ts-check
 // Preview text shown to the user before approval. Everything the install will do must be visible here, because the approval code covers exactly this plan.
 import {
-  agentNameOf, conventionsNameOf, docsDirOf, fixRoundsOf, isTddHarness, outputDirOf, stepFileOf, verifyCommandsOf,
+  agentNameOf, claudeMdLines, conventionsNameOf, docsDirOf, fixRoundsOf, isTddHarness, outputDirOf, stepFileOf, verifyCommandsOf,
 } from './blueprint.mjs';
 import { buildHookGroup, hookScriptPath, scopeLabel } from './recipes.mjs';
 import { renderSettingsAdditions } from './render.mjs';
 import { linkedPeerOf } from './links.mjs';
-import { DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, WORK_GITIGNORE, WORK_ROOT } from './constants.mjs';
+import { CLAUDE_MD_FILE, CLAUDE_MD_SECTIONS, DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, WORK_GITIGNORE, WORK_ROOT } from './constants.mjs';
 import { docsRoleOf, freezePointsOf, isUnderWork, taskDirOf, toolPathOf } from './orchestrator.mjs';
 import { BACKUPS_DIR } from './apply.mjs';
 import { describeChanges } from './changes.mjs';
@@ -87,6 +87,25 @@ function conventionsLines(harnessName, conventions, lang) {
 }
 
 /**
+ * The `[CLAUDE.md]` block: the whole file the plan creates, with the evidence under each line. In a block of its own,
+ * because the file concerns every conversation of the project and not only the harness.
+ * @param {import('./types.mjs').ClaudeMd} claudeMd
+ * @param {Lang} lang
+ * @returns {string[]}
+ */
+function claudeMdPreview(claudeMd, lang) {
+  const out = ['', t(lang, 'preview.section.claudeMd', { path: CLAUDE_MD_FILE })];
+  const lines = claudeMdLines(claudeMd);
+  for (const { key, heading } of CLAUDE_MD_SECTIONS) {
+    const own = lines.filter((l) => l.section === key);
+    if (own.length === 0) continue;
+    out.push(`# ${heading}`);
+    for (const l of own) out.push(`- ${l.text}`, `  ${t(lang, 'preview.conventions.evidence', { files: l.evidence.join(', ') })}`);
+  }
+  return out;
+}
+
+/**
  * The workflow of a harness as the preview's one line: the leader's checks and gates between the agents' steps, each
  * step with its stage and the file it writes, so the user sees who works when, where the results go and where the run
  * stops for them.
@@ -133,7 +152,7 @@ function workflowSteps(bp, peer, lang) {
       ? t(lang, 'preview.workflow.docsWithResult', { role: docsRole, path: `${docs}/<group>/<feature>.md` })
       : t(lang, 'preview.workflow.docs', { role: docsRole }));
   }
-  steps.push(t(lang, 'preview.workflow.report'));
+  steps.push(t(lang, 'preview.workflow.report'), t(lang, 'preview.workflow.lessons'));
   return steps;
 }
 
@@ -500,6 +519,7 @@ function formatRestorePreview(plan, lang) {
   const ctx = /** @type {import('./types.mjs').RestoreContext} */ (plan.restore);
   const out = [t(lang, 'restore.header', { stamp: ctx.stamp, at: ctx.at })];
   out.push(` ${t(lang, plan.entries.some((e) => e.status !== 'same') ? 'restore.summary' : 'restore.nothing')}`);
+  if (ctx.kept !== undefined) out.push(` ${t(lang, 'restore.kept', { files: ctx.kept.join(', ') })}`);
   out.push(...restoredContentLines(plan, lang));
   out.push(...filesLines(plan, '', lang));
   if (plan.entries.some((e) => e.status === 'update' || e.status === 'delete')) out.push('', backupLine(lang));
@@ -579,6 +599,9 @@ export function formatPreview(bpInput, plan, recipes, opts = {}) {
       out.push(...hookDetailLines(recipe, group, lang));
     }
   }
+
+  const claudeMd = bps.find((bp) => bp.claudeMd)?.claudeMd;
+  if (claudeMd) out.push(...claudeMdPreview(claudeMd, lang));
 
   if (edit) out.push(...editedFilesLines(plan, lang));
 

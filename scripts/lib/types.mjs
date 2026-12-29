@@ -83,6 +83,18 @@
  */
 
 /**
+ * One line of the project's `CLAUDE.md`, with the project files it is based on (the form of ConventionsRule.evidence).
+ * The preview shows the evidence; the file does not.
+ * @typedef {{ text: string, evidence: string[] }} ClaudeMdLine
+ */
+
+/**
+ * The `CLAUDE.md` an install creates in a project without an instruction file: what every conversation needs and the code
+ * does not show. A one-time input: the file is the user's once written, so the install record does not keep this field.
+ * @typedef {{ commands?: ClaudeMdLine[], conventions?: ClaudeMdLine[], gotchas?: ClaudeMdLine[] }} ClaudeMd
+ */
+
+/**
  * Links between a planning harness and an execution harness. An execution blueprint may name the planning harness it
  * builds from (`planFrom`); a planning blueprint may name the execution harnesses that build from its handoff (`feeds`).
  * Both sides must name each other. An install plan links only the two blueprints of a pair planned together (see
@@ -115,6 +127,7 @@
  *   hooks: HookSpec[],
  *   projectBaseline: ProjectBaseline,
  *   conventions?: Conventions | null,
+ *   claudeMd?: ClaudeMd | null,
  *   links?: BlueprintLinks | null,
  *   overrides?: Override[] | null,
  *   sharedSkills?: unknown
@@ -177,10 +190,11 @@
 
 /**
  * Kinds of files the renderer produces. `record` is used by a later task (install records). `conventions` is the
- * harness's code conventions skill. `settings` is never rendered or recorded: it is the kind of `.claude/settings.json`
+ * harness's code conventions skill. `claudemd` is the project's `CLAUDE.md`, written only when the project has no
+ * instruction file, never recorded and never written again. `settings` is never rendered or recorded: it is the kind of `.claude/settings.json`
  * as an entry of a restore plan, which puts the file back like any other (other plans change it through
  * `PlanResult.settings`).
- * @typedef {'agent' | 'playbook' | 'conventions' | 'method' | 'tool' | 'entry' | 'hook-script' | 'workignore' | 'record' | 'settings'} FileKind
+ * @typedef {'agent' | 'playbook' | 'conventions' | 'method' | 'tool' | 'entry' | 'hook-script' | 'workignore' | 'claudemd' | 'record' | 'settings'} FileKind
  */
 
 /**
@@ -323,8 +337,9 @@
 /**
  * The backup a restore plan (`plan --restore <backup>`) puts back, for its preview and `plan --json`: the backup's folder
  * name (`stamp`), its project-relative folder (`dir`) and the apply time of the change it was made for (`at`, from its
- * backup.json).
- * @typedef {{ stamp: string, dir: string, at: string }} RestoreContext
+ * backup.json). `kept` lists the files that change created and the restore leaves in place because they are written once
+ * and the user's since (WRITTEN_ONCE_FILES); absent when there are none.
+ * @typedef {{ stamp: string, dir: string, at: string, kept?: string[] }} RestoreContext
  */
 
 /**
@@ -415,6 +430,8 @@
 
 /**
  * Report printed by `kit.mjs status`. It never contains secret file contents: `signals.envFiles` holds relative paths only.
+ * `signals.instructionFiles` lists the files Claude reads as project instructions (`CLAUDE.md`, `AGENTS.md`), relative in
+ * the project and absolute in the folders above it.
  * `signals.manifests` and `signals.folders` are the known project files and top-level folders that exist;
  * `signals.packageScripts` holds package.json script names only, never their commands; `signals.tooling` is `detectTooling`.
  * `commands` lists the names of legacy command files (`.claude/commands/**\/*.md`) in the project and in the user's home:
@@ -434,7 +451,7 @@
  *   harnesses: Array<{ name: string, kind: 'execution' | 'planning', roles: string[], hooks: string[], links: BlueprintLinks | null }>,
  *   protection: { installed: boolean, settingsParseable: boolean, level: ProtectionLevel, choice: ProtectionLevel | null },
  *   signals: {
- *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, hasClaudeMd: boolean,
+ *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, instructionFiles: string[],
  *     manifests: string[], folders: string[], packageScripts: string[], tooling: Tooling,
  *   },
  *   issues: Issue[]

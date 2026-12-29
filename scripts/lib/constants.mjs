@@ -45,6 +45,23 @@ export const DEFAULT_PLAN_DIR = '.work/plan';
 export const WORK_GITIGNORE = '.work/.gitignore';
 export const WORK_GITIGNORE_CONTENT = '*\n';
 
+// The project's instruction file for Claude, which an install can create (`claudeMd` of a blueprint).
+export const CLAUDE_MD_FILE = 'CLAUDE.md';
+// Its sections, in order: the key of the blueprint field and the heading in the file (the sections the Claude Code docs
+// show, code.claude.com/docs/en/best-practices, checked on 2026-12-29).
+export const CLAUDE_MD_SECTIONS = [
+  { key: 'commands', heading: 'Commands' },
+  { key: 'conventions', heading: 'Conventions' },
+  { key: 'gotchas', heading: 'Gotchas' },
+];
+// The instruction files Claude reads in a folder. By default Claude reads `AGENTS.md` only when there is no `CLAUDE.md`
+// in the working directory or above it, so a new `CLAUDE.md` would silently turn an existing `AGENTS.md` off.
+export const INSTRUCTION_FILES = [CLAUDE_MD_FILE, `.claude/${CLAUDE_MD_FILE}`, 'AGENTS.md', '.claude/AGENTS.md'];
+
+// Files harness-kit writes once and that are the user's from then on: no later plan updates them, and undoing the change
+// that created them leaves them where they are.
+export const WRITTEN_ONCE_FILES = [WORK_GITIGNORE, CLAUDE_MD_FILE];
+
 // The result docs of an execution harness (`docsDir`, optional): committed documents about what finished work produced,
 // written after a verification without failures. Proposed for teams that build features in code. They may never lie
 // under `.work/` (not committed) or `.claude/` (harness files).

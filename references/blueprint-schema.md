@@ -57,6 +57,7 @@ Every field below is required unless marked optional. An empty or missing requir
 | `projectBaseline.envProtection` | boolean | `true` | `false` only when the user explicitly turns protection off. Once the user set a protection level with `/harness-kit:edit`, installs and edits ignore `projectBaseline` and keep that level |
 | `projectBaseline.envExceptions` | string[] | `[".env.example"]`; `[]` is allowed | Only template files with no real values: each name starts with `.env`, uses only letters, digits, `.`, `_`, `-`, and ends with `.example`, `.sample`, `.template` or `.dist` (any case) (`BP_ENV_EXCEPTION_INVALID`). At most 10 (`BP_ENV_EXCEPTIONS_TOO_MANY`). `.env`, `.envrc`, `.env.local` and the like are always rejected |
 | `conventions` | object (optional) | The code conventions from the codebase analysis; leave it out when the code was not analyzed | See "Code conventions" below (`BP_CONVENTIONS_*`, `CONVENTIONS_EVIDENCE_MISSING`) |
+| `claudeMd` | object (optional) | The `CLAUDE.md` the install creates, for a project that has no instructions for Claude; leave it out otherwise | See "The project's CLAUDE.md" below (`BP_CLAUDEMD_*`, `CLAUDEMD_*`). The install record never stores `claudeMd` |
 | `links` | object (optional) | Only for a linked harness: `{ "planFrom": "<p>" }` on the execution blueprint, `{ "feeds": ["<e>"] }` on the planning blueprint. Leave it out otherwise | An object with only these keys; each name follows the `name` rule and is not this harness's own name; `feeds` is a non-empty list without duplicates (`BP_LINKS_INVALID`). `planFrom` on a planning blueprint or `feeds` on an execution blueprint: `BP_FIELD_NOT_FOR_KIND`. In an install, the linked harness must be the other blueprint of the same plan (`LINK_TARGET_NOT_IN_PLAN`, see "Linked pairs"); in an edit plan, an installed harness or another blueprint of the plan that links back (see "Edit plans") |
 | `overrides` | array (optional) | Only in the edit draft of an installed harness: `{ "path", "baseHash", "content" }` for each file the user edited by hand that the change touches, when `plan --edit` asks for it (`editing.md`, "Files the user edited: overrides"). Leave it out otherwise | An array of objects with only these keys: a path, a 64-character lowercase hex hash and non-empty content, each path once (`OVERRIDE_INVALID`); no dynamic-context commands in the content (`BP_DYNAMIC_COMMAND`). The content goes through the same file checks as a rendered file. The other override codes are in "Edit plans". The install record never stores `overrides` |
 | `sharedSkills` | (optional) | Leave it out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
@@ -73,7 +74,7 @@ Every flow step has a stage. The script builds the orchestrator's procedure from
 | Planning | `research`* → `options` → `review`? → `record` | Exactly one `options` and one `record` (the last step, writing `handoff.md`); at most one `review`, done by another role than the options (`BP_VERIFY_NOT_INDEPENDENT`) |
 
 - `BP_STAGE_MISSING`: a required stage is missing (with `tdd`: the `tests` step). `BP_STAGE_TWICE`: a stage that may appear once appears again. `BP_STAGE_ORDER`: a step comes before a stage it must follow; only the first one is reported.
-- Between the steps the script adds the leader's gates: the task check before everything, the user's approval of the spec, the freezes after the spec (and contract) and after the tests, the fix rounds after a failed verification, the docs step after a verification without failures, and the report (planning: the status check, the question framing, the user's decision before the record).
+- Between the steps the script adds the leader's gates: the task check before everything, the user's approval of the spec, the freezes after the spec (and contract) and after the tests, the fix rounds after a failed verification, the docs step after a verification without failures, the report, and the lessons step (planning: the status check, the question framing, the user's decision before the record).
 
 ## The docs step
 
@@ -82,11 +83,19 @@ Every execution harness ends a task whose verification has no failure by bringin
 - **Approved with the spec**: the spec format has a `Docs:` line in its scope: every doc the task creates or updates (the project docs the change makes outdated, such as the README, `docs/`, API references; with `docsDir` also the feature's result doc), or `none` and why. The user approves it with the criteria.
 - **When**: after the verification, only when no criterion failed (a `user:` criterion left for the user does not count). A stopped task changes no doc.
 - **Who**: the role of the spec step, continued with SendMessage: it already holds the spec, the contract's domain and the list. Its role body and playbook describe the step (`role-design.md`), and its checklist labels the step's items `Docs:` (`hook-selection.md`); an `output-check` on that role without a `Docs:` item gives the warning `BP_DOCS_UNCHECKED`. It needs `Write`; it does not need `Bash`.
-- **Rules** (in the method skill): the current state only, in each doc's own structure and style; `CHANGELOG.md` gets one new entry only when the project keeps one; `CLAUDE.md` and other agent instruction files only when the spec names them, and only their wrong statements. Never task folder paths or `.work/`, task names, `AC-<n>`, versioned or step files, `00_input.md`, `handoff.md`, freeze files, dates of changes outside a changelog, the user's words, who decided, change history.
+- **Rules** (in the method skill): the current state only, in each doc's own structure and style; `CHANGELOG.md` gets one new entry only when the project keeps one; `CLAUDE.md` and other agent instruction files only when the spec names them, and only their wrong statements (a new working rule gets there only through the lessons step below). Never task folder paths or `.work/`, task names, `AC-<n>`, versioned or step files, `00_input.md`, `handoff.md`, freeze files, dates of changes outside a changelog, the user's words, who decided, change history.
 - **Check**: the leader runs `node <helper> docs --work <workDir> <files>`, which fails on those process details (in a file git tracks, only on the lines added since the last commit), and sends findings back to the role.
 - **Code and tests**: the same holds for the comments of the code and tests a task changes (the method skill's "Comments in code and tests"): `node <helper> clean --task <task> --work <workDir>` runs in the acceptance tests step before the freeze (with `tdd`) and in the verification, where a finding is a failure of the role that wrote the line. `AC-<n>` is allowed only in acceptance tests: files tagged with this task or with any task that has a folder in the work folder, since a later task may edit an earlier feature's acceptance tests.
 - **Result docs** (`docsDir`, `docs/feature` for a team that builds features in code): one committed doc per feature, `<docsDir>/<group>/<feature>.md`, where `<group>` is a product area (`checkout`, `accounts`), not the build area of the AC table (`backend`, `web`). Format: What it does, Rules (each with the test that checks it), States, Limits, Code. Rewritten when a later task changes the feature.
 - A planning harness writes no docs. When it feeds an execution harness with `docsDir`, its research and options steps are given that folder as the description of what is built now.
+
+## The lessons step
+
+After the report, the leader of an execution harness may propose lines for the project's instruction file (`CLAUDE.md`, or the `AGENTS.md` Claude reads). The script generates the whole step; no blueprint field turns it on or off, and a planning harness has none.
+
+- **Noted during the run**: the leader writes `- LESSON noted: <rule> | <what happened>` to `00_input.md` when the user corrects how the work is done, or a failure comes from a fact about the project that neither the code nor the instruction file states.
+- **Proposed rarely**: only what came up for the second time, what the user stated as a standing rule, a failure in the task that anyone new to the project would run into, or a line of the file that is wrong now; a correction made once is only noted; and only when it holds for the whole project and the code does not show it. Without such a lesson the step says nothing.
+- **The user chooses**: the leader shows the exact lines and writes only the chosen ones. It marks each `LESSON added` or `LESSON declined`, and never proposes a declined one again.
 
 ## Hook parameters
 
@@ -139,6 +148,28 @@ Error codes:
 - The preview shows every rule with its confidence and evidence, and the install record keeps the date and the commit.
 - How to fix each error: "Errors from `plan`" in `codebase-analysis.md`. Never invent evidence.
 
+## The project's CLAUDE.md
+
+`claudeMd` comes from the codebase analysis (`codebase-analysis.md`, "The project's CLAUDE.md"). It has up to three lists, `commands`, `conventions` and `gotchas`, which become the sections `# Commands`, `# Conventions` and `# Gotchas` of `CLAUDE.md` in the project root:
+
+```text
+"claudeMd": {
+  "commands": [{ "text": "Run one test file: `node --test tests/users.test.js`", "evidence": ["package.json"] }],
+  "gotchas": [{ "text": "The integration tests need `DATABASE_URL`", "evidence": ["README.md:31"] }]
+}
+```
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `BP_CLAUDEMD_INVALID` | Not this shape: another section, a list that is no array, a text that is empty or longer than one line, or no line at all | Fix the named field; remove `claudeMd` when it has no line |
+| `BP_CLAUDEMD_IMPORT` | A word outside backquotes starts with `@`: Claude Code would import the file it names | Put the word in backquotes |
+| `BP_CLAUDEMD_EVIDENCE` | A line without evidence, or evidence that is not a safe path or is a secret file (the rules of `conventions` evidence) | Fix the path, or remove the line |
+| `CLAUDEMD_EVIDENCE_MISSING` | An evidence file does not exist in the project | Fix the path, or remove the line |
+| `CLAUDEMD_EXISTS` | The project, or a folder above it, has a `CLAUDE.md` or an `AGENTS.md` (also `apply`, when it appeared after the preview) | Remove `claudeMd` |
+| `CLAUDEMD_TWICE` | More than one blueprint of the plan has `claudeMd` | Keep it in one; in a linked pair, the execution blueprint |
+
+The file is written once. No record lists it, so `validate` never reports it, no later edit changes it, and it stays when the harness is removed or the change is undone.
+
 ## Linked pairs
 
 Two blueprints passed to one `plan` form a linked pair: one planning and one execution harness installed together (`planning-harness.md`, "Linked pairs"). After each blueprint passes the checks above, `plan` checks them as a whole, and every error stops the plan before any file is rendered:
@@ -172,7 +203,7 @@ Two blueprints passed to one `plan` form a linked pair: one planning and one exe
 | `HOOK_SCRIPT_KEPT` | warning | A shared hook script (`.claude/hooks/harness-kit/<recipe>.mjs`) that no harness uses any more, or the `env-guard` script of a protection plan without the Bash check, stays: the user changed it, or a hook in `settings.json` still runs it | Nothing to fix; the user deletes it when nothing needs it |
 | `PROTECTION_ENTRY_NOT_FOUND` | warning | A protection plan would remove a `settings.json` entry harness-kit added, but the file no longer holds it as written | Nothing to fix; the user's version stays, and they remove it by hand if they do not want it |
 | `BASELINE_MODIFIED_SKIPPED` | warning | A shared project file harness-kit installed, such as the `env-guard` script, was changed by hand, so it is not overwritten | Nothing to fix; the user's version stays |
-| `APPLY_DISK_CHANGED` | error (`apply`) | A file the plan replaces or deletes changed after the preview, so nothing was written | Run `plan` again (and write overrides again from the files as they are now), then ask for approval of the new preview |
+| `APPLY_DISK_CHANGED` | error (`apply`) | A file the plan replaces or deletes changed after the preview, or a file appeared where the plan creates one, so nothing was written | Run `plan` again (and write overrides again from the files as they are now), then ask for approval of the new preview |
 
 A protection plan also checks its `--env-exception` names with the rules of `projectBaseline.envExceptions` (`BP_ENV_EXCEPTION_INVALID`, `BP_ENV_EXCEPTIONS_TOO_MANY`, with the path `--env-exception`), and stops with `SETTINGS_PARSE` when `.claude/settings.json` cannot be changed safely, like an install. A `[conflict]` in an edit plan always carries its reason in the preview: a file the user edited that the change touches (write an override from `kit.mjs show <name> --file <path>` and `kit.mjs render <drafts> --edit --file <path>`, as `editing.md` says), a file at a new path that is not this harness's, or an install record that cannot be used.
 
@@ -244,6 +275,7 @@ For the feature example, `plan` lists these files (the preview shows each with i
 | `.claude/hooks/harness-kit/bash-confirm.mjs` (one per command recipe used in `hooks[]`) | The recipe's script, shared by every harness and role that uses the recipe |
 | `.claude/hooks/harness-kit/env-guard.mjs` and additions to `.claude/settings.json` | `projectBaseline` (project protection, shared by all harnesses) |
 | `.work/.gitignore` (when the output folder lies under `.work/`) | A shared project file containing `*`, so the process notes are not committed. Never written again once the user deleted or changed it |
+| `CLAUDE.md` (only with `claudeMd`) | `claudeMd`: written once, the user's file afterwards, in no record |
 | `.claude/harness-kit/feature.json`, `.claude/harness-kit/_project.json` | Install records (the blueprint, owned files and their hashes) |
 
 A planning harness generates the same kinds of files without the method skill and its script; its entry has `## Topic folder (generated by harness-kit)` instead of the task folder section, with the interview questions inside its procedure, and the playbook of its record step's role gets `## Handoff format (generated by harness-kit)`. In a linked pair, the execution entry skill gets `## Plan handoff (generated by harness-kit)` before the team section and each of its agents one more sentence in `## Procedure`, and the planning entry skill gets `## After the handoff (generated by harness-kit)` at the end. A pair writes one install record per harness, each with its `links`, and files the two share, such as `env-guard.mjs` and `.work/.gitignore`, once.

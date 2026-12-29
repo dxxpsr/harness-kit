@@ -160,13 +160,13 @@ test('the preview shows the docs step and the result docs folder; an edit lists 
   const dir = makeTempProject({});
   const deps = { recipes, homeDir: makeTempProject({}), now: '2026-12-14T00:00:00Z', kitVersion: '0.3.0' };
   const out = formatPreview(bp, computePlan(dir, bp, deps), recipes);
-  assert.ok(out.includes('→ qa (verification: .work/sdd/<task>/05_qa_report.md, up to 2 fix rounds) → spec-writer (docs: docs/feature/<group>/<feature>.md and the project docs the spec names) → report'));
+  assert.ok(out.includes('→ qa (verification: .work/sdd/<task>/05_qa_report.md, up to 2 fix rounds) → spec-writer (docs: docs/feature/<group>/<feature>.md and the project docs the spec names) → report → lessons (only when there are any; you choose what goes into the project\'s instruction file)'));
   assert.ok(out.includes('- Docs: after a verification without failures, the project docs the change made outdated (README, docs/) are brought up to date; the user approves the list with the spec'));
   assert.ok(out.includes('- Result docs: docs/feature/<group>/<feature>.md (committed; one per finished feature, describing what it does now)'));
   assert.ok(out.includes('- Not committed: .work/.gitignore keeps .work/ out of git (the process notes stay on this machine)'));
   const plain = withoutDocs(bp);
   const outPlain = formatPreview(plain, computePlan(dir, plain, deps), recipes);
-  assert.ok(outPlain.includes('up to 2 fix rounds) → spec-writer (docs: the project docs the spec names) → report'));
+  assert.ok(outPlain.includes('up to 2 fix rounds) → spec-writer (docs: the project docs the spec names) → report → lessons (only when there are any; you choose what goes into the project\'s instruction file)'));
   assert.doesNotMatch(outPlain, /- Result docs: /);
   removeTempProject(dir);
 
