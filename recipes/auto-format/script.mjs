@@ -41,6 +41,9 @@ export const FORMATTERS = Object.freeze({
 // How long the formatter may run. Why: the hook holds up Claude's next step, and a hung tool must not hold it for long.
 const TOOL_TIMEOUT_MS = 20000;
 
+// The start of a project-relative path inside a task's git worktree, which an execution harness creates on request.
+const WORKTREE_PREFIX = /^\.worktrees\/[^/]+\/(?=.)/;
+
 // Secret file names (compared lower case): never handed to a tool, which would read the file and could print parts of it.
 const SECRET_NAMES = new Set(['.env', '.envrc', '.npmrc', '.pypirc', '.netrc', '.git-credentials']);
 const SECRET_PREFIXES = ['.env.', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'];
@@ -228,12 +231,18 @@ function main() {
   const realRoot = realpathOrNull(projectRoot);
   const rel = toProjectRelative(filePath, projectRoot) ?? (realRoot === null ? null : toProjectRelative(filePath, realRoot));
   if (rel === null) return;
-  const command = buildFormatCommand(formatter, rel);
+  // A file in a task's worktree (`.worktrees/<task>/`) belongs to that copy of the project: the tool runs there, so it
+  // reads the worktree's configuration and its path patterns match. Without dependencies installed there, the project's
+  // own tool is used.
+  const worktree = WORKTREE_PREFIX.exec(rel)?.[0] ?? '';
+  const toolRoot = join(projectRoot, worktree);
+  const command = buildFormatCommand(formatter, rel.slice(worktree.length));
   if (command === null || !isFile(join(projectRoot, rel))) return;
-  const bin = findBinary(command.tool, command.lookup, projectRoot, process.env.PATH);
+  const bin = (worktree === '' ? null : findBinary(command.tool, command.lookup, toolRoot, ''))
+    ?? findBinary(command.tool, command.lookup, projectRoot, process.env.PATH);
   if (bin === null) return;
   // The result is ignored on purpose: a formatter that fails (syntax error, timeout) leaves the file as it was.
-  spawnSync(bin, command.args, { cwd: projectRoot, timeout: TOOL_TIMEOUT_MS, shell: false, encoding: 'utf8' });
+  spawnSync(bin, command.args, { cwd: toolRoot, timeout: TOOL_TIMEOUT_MS, shell: false, encoding: 'utf8' });
 }
 
 /**

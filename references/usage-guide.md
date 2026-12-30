@@ -137,6 +137,13 @@ The generated harness needs no Node.js to run: its agents, skills and entry comm
 - **Docs**: when a task's verification has no failure, the docs the spec named are brought up to date: the README and other project docs the change made outdated, a `CHANGELOG.md` entry when the project keeps one, and with `docsDir` (`docs/feature` by default for feature teams) a result doc per feature in a product-area folder. They describe what is true now; no task paths, AC numbers, dates of changes, the user's words or change history. Planning decisions reach the docs only once they are built.
 - The helper script `.claude/skills/<name>-sdd/sdd.mjs` freezes and checks files, checks that every automatic criterion has a test, runs the tests one at a time (a lock under `.work/.locks/` keeps parallel agents from running tests together), and checks that the docs (`docs`) and the code and tests a task changed (`clean`) hold no process details: comments say why in terms of the product, never name task files, question numbers or the task's history, and only the acceptance tests keep their `[<task>]` tag and `AC-<n>` titles. It uses only Node.js.
 
+### Worktrees
+
+- Only when the user asks ("do this in a worktree"), an execution harness runs a task in a git worktree: `.worktrees/<task>/` in the project, on a new branch from the last commit. Uncommitted changes of the project folder are not in it. `.worktrees/.gitignore` keeps it out of git without a change to the project's own `.gitignore`.
+- The notes stay in the project folder's `.work/sdd/<task>/`, so they survive the worktree. The harness never commits, merges or removes the worktree on its own: `git worktree remove .worktrees/<task>` removes it, and git refuses while it holds uncommitted changes.
+- A new worktree has no installed dependencies and no `.env` files. The team installs the first; the user copies the second.
+- While a worktree exists, a tool that scans the whole project folder without reading `.gitignore` files (Jest and Vitest, or an `eslint .`) also finds the copies under `.worktrees/`. Tell a user of such a tool to add `.worktrees/` to its ignore setting (`testPathIgnorePatterns` and `modulePathIgnorePatterns`, `test.exclude`, `ignores`).
+
 ### Planning harnesses and linked pairs
 
 - **Order of use for a pair**: first `/<p> <topic>` settles the decisions; then `/<e>` builds from them. Each run of `/<e>` looks for the handoffs in `<outputsDir of p>/*/handoff.md`: with one, it uses it; with several, it asks which one and offers the most recently changed one first. Without any, it says a plan can be made first with `/<p>`, and goes on without a handoff only if the user wants.
@@ -186,6 +193,7 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
 | `.claude/harness-kit/backups/` | No | The previous versions of the files an edit replaced or deleted. harness-kit puts a `.gitignore` there, so git ignores them |
 | `.work/` | No | The process notes of the tasks and topics. harness-kit puts a `.gitignore` there |
+| `.worktrees/` | No | The git worktrees of tasks. Its own `.gitignore` keeps it out; the work in it is committed on the worktree's branch |
 | `<docsDir>/` (`docs/feature/`) | Yes | The result docs: what finished work produced, for every teammate to read |
 | `work/<name>/`, `docs/<name>/` (harnesses from before 0.2.0) | The user's call | The outputs of earlier runs; harness-kit never moves or deletes them |
 

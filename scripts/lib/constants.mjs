@@ -44,6 +44,9 @@ export const DEFAULT_WORK_DIR = '.work/sdd';
 export const DEFAULT_PLAN_DIR = '.work/plan';
 export const WORK_GITIGNORE = '.work/.gitignore';
 export const WORK_GITIGNORE_CONTENT = '*\n';
+// Where an execution harness puts the git worktree of a task when the user asks for one: `.worktrees/<task>/`. The helper
+// script (tools/sdd.mjs, which imports nothing from here) creates it with a `.gitignore` of the folder itself.
+export const WORKTREES_ROOT = '.worktrees';
 
 // The project's instruction file for Claude, which an install can create (`claudeMd` of a blueprint).
 export const CLAUDE_MD_FILE = 'CLAUDE.md';

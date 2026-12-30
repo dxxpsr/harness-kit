@@ -126,6 +126,20 @@ test('a write to a protected path produces ask JSON (absolute, relative, noteboo
   }
 });
 
+test('a protected path is protected in the worktree of a task too', () => {
+  const dir = makeTempProject({});
+  try {
+    const args = ['--path', 'prisma/migrations/', '--path', 'package-lock.json'];
+    const ask = (/** @type {string} */ rel) => run({ tool_name: 'Write', tool_input: { file_path: join(dir, rel) } }, dir, args).stdout;
+    assert.match(ask('.worktrees/pay/prisma/migrations/1.sql'), /\(\.worktrees\/pay\/prisma\/migrations\/1\.sql, rule: prisma\/migrations\/\)/);
+    assert.match(ask('.worktrees/pay/package-lock.json'), /rule: package-lock\.json/);
+    assert.equal(ask('.worktrees/pay/src/a.js'), '');
+    assert.equal(ask('other/pay/prisma/migrations/1.sql'), '', 'a rule with a folder stays anchored outside worktrees');
+  } finally {
+    removeTempProject(dir);
+  }
+});
+
 test('an unprotected path, a path outside the project, no rules or broken input exit 0 quietly', () => {
   const dir = makeTempProject({ 'src/app.js': '' });
   const outside = makeTempProject({ 'package-lock.json': '{}\n' });

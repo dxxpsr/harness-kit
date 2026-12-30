@@ -176,3 +176,16 @@ test('broken stdin exits 0 with a note on stderr only', { skip: skipOnWindows },
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /lint-feedback/);
 });
+
+test('a file in the worktree of a task is linted there, with the worktree\'s own linter when it has one', { skip: skipOnWindows }, () => {
+  const file = '.worktrees/pay/src/app.js';
+  const input = (/** @type {string} */ dir) => edit(join(dir, file));
+  const shared = runInProject({ files: { [file]: 'LINT_ERROR\n' }, setup: withEslint, input });
+  assert.deepEqual(shared.runs, [{ tool: 'eslint', args: ['--no-color', 'src/app.js'], cwd: join(shared.realDir, '.worktrees/pay') }]);
+  assert.match(JSON.parse(shared.stdout).reason, /^Lint problems in \.worktrees\/pay\/src\/app\.js:/);
+  const own = runInProject({
+    files: { [file]: 'LINT_ERROR\n' }, input,
+    setup: (dir, _pathDir, log) => writeFakeTool(join(dir, '.worktrees/pay/node_modules/.bin/eslint'), 'eslint', log, { lint: true }),
+  });
+  assert.equal(own.runs.length, 1);
+});

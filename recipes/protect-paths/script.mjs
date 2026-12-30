@@ -172,7 +172,10 @@ function main() {
   const rel = toProjectRelative(target, projectRoot, { ignoreCase: true })
     ?? (realRoot === null ? null : toProjectRelative(target, realRoot, { ignoreCase: true }));
   if (rel === null) return;
-  const rule = findProtectedRule(rel, parseFlagValues(process.argv.slice(2), '--path'));
+  // A file in a task's worktree (`.worktrees/<task>/`) is a copy of a project file, so the rules anchored at the project
+  // root must cover it as well: the change reaches the project when the worktree's branch is merged.
+  const rules = parseFlagValues(process.argv.slice(2), '--path');
+  const rule = findProtectedRule(rel, rules) ?? findProtectedRule(rel.replace(/^\.worktrees\/[^/]+\/(?=.)/i, ''), rules);
   if (rule === null) return;
   process.stdout.write(JSON.stringify(buildAskOutput(rel, rule)));
 }

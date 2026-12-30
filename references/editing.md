@@ -84,6 +84,10 @@ From 0.3.1 every execution harness has the docs step (`blueprint-schema.md`, "Th
 
 From 0.4.0 every execution harness also has the lessons step (`blueprint-schema.md`, "The lessons step"), and any edit of an execution harness installed before renders it. It is the leader's, so no role text changes. Say in the preview explanation that `/<name>` may now ask, after its report and only when there is a reason, whether to add a line to the project's `CLAUDE.md`.
 
+### Worktrees
+
+From 0.5.0 every execution harness can run a task in a git worktree when the user asks (`blueprint-schema.md`, "Worktrees"), and any edit of an execution harness installed before renders it. No role text changes. When an entry body, a role or a playbook has worktree rules of its own (another folder, a switch of the session), take them out in the same edit so the two do not contradict each other, and say so in the preview explanation. The hook scripts `protect-paths`, `auto-format` and `lint-feedback` are updated in the same edit when the harness uses them.
+
 ### Adding result docs
 
 When the user wants a committed document per finished feature (or asks to stop copying planning decisions into a committed folder by hand), add result docs in an edit:

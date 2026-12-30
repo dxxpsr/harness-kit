@@ -13,12 +13,18 @@
 //   node sdd.mjs clean --task <task> [--work <dir>] [<file>...]
 //                                               check that the code and tests the task changed hold no process details
 //                                               (exit 1 on a finding); without files, every code file git sees changed
+//   node sdd.mjs worktree <task> [--branch <name>]
+//                                               create the git worktree .worktrees/<task>/ for a task, on a new branch
+//
+// `coverage`, `run`, `verify` and `clean` take `--worktree <task>` right after their name and then work on that worktree.
+// The script itself is still run from the project root, and every path it is given or prints starts there: the task
+// folders stay in the project root, because removing a worktree would delete them (they are not committed).
 //
 // Exit codes: 0 fine, 1 a problem was found (or a command failed), 2 wrong usage or unreadable input, 3 the test lock
 // could not be taken in time.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
 const USAGE = [
@@ -30,6 +36,8 @@ const USAGE = [
   '  node sdd.mjs verify "<command>" ["<command>"...]',
   '  node sdd.mjs docs [--work <dir>] <file>...',
   '  node sdd.mjs clean --task <task> [--work <dir>] [<file>...]',
+  '  node sdd.mjs worktree <task> [--branch <name>]',
+  'coverage, run, verify and clean work on a worktree with --worktree <task> right after their name.',
 ].join('\n');
 
 /**
@@ -44,16 +52,23 @@ function fail(code, message) {
 }
 
 /**
- * The project root: the git top level when there is one, else the current folder.
+ * The root of the project (or of the worktree) a folder lies in: the git top level when there is one, else the folder.
+ * @param {string} [from]
  * @returns {string}
  */
-function projectRoot() {
+function projectRoot(from = process.cwd()) {
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || process.cwd();
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: from, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || from;
   } catch {
-    return process.cwd();
+    return from;
   }
 }
+
+/**
+ * @param {string} name
+ * @returns {boolean} whether it is a task name: lowercase letters, digits and hyphens
+ */
+const isTaskName = (name) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
 
 /**
  * Path as shown in messages: relative to the current folder, with forward slashes.
@@ -61,6 +76,102 @@ function projectRoot() {
  * @returns {string}
  */
 const shown = (p) => relative(process.cwd(), p).split(sep).join('/') || '.';
+
+// ---------------------------------------------------------------------------------------------------------------------
+// worktree
+
+// The worktrees of the tasks, one folder per task. Inside the project, so the session keeps its write access to both a
+// worktree and the task folders; kept out of git by a .gitignore of the folder itself, like `.work/`.
+const WORKTREES_DIR = '.worktrees';
+
+/**
+ * @param {string} dir
+ * @returns {boolean} whether the folder is the top of a git worktree of its own, not just a folder inside the project
+ */
+function isWorktree(dir) {
+  try {
+    return statSync(dir).isDirectory() && realpathSync(projectRoot(dir)) === realpathSync(dir) && existsSync(join(dir, '.git'));
+  } catch {
+    return false;
+  }
+}
+
+// The folder whose files and commands count: the project, or the worktree `--worktree <task>` names.
+let targetDir = process.cwd();
+
+/**
+ * Takes `--worktree <task>` out of the arguments and makes that worktree the target.
+ * For `run` it counts only as the first argument: what follows belongs to the test command.
+ * @param {string} name the command
+ * @param {string[]} args
+ * @returns {string[]} the other arguments
+ */
+function takeWorktreeOption(name, args) {
+  const i = name === 'run' ? (args[0] === '--worktree' ? 0 : -1) : args.indexOf('--worktree');
+  if (i === -1) return args;
+  const task = args[i + 1] ?? '';
+  if (!isTaskName(task)) fail(2, `${name}: --worktree needs the task name of the worktree (lowercase letters, digits and hyphens).\n${USAGE}`);
+  const dir = resolve(WORKTREES_DIR, task);
+  if (!isWorktree(dir)) fail(2, `There is no git worktree at ${WORKTREES_DIR}/${task}. Run this from the project folder; \`worktree ${task}\` creates it.`);
+  targetDir = dir;
+  return [...args.slice(0, i), ...args.slice(i + 2)];
+}
+
+/**
+ * Stops a check of a task that has a worktree when the option is missing: the check would read the project folder, which
+ * does not have the task's changes, and could pass without having seen them.
+ * @param {string} name the command
+ * @param {string} task
+ */
+function refuseMissedWorktree(name, task) {
+  if (targetDir === process.cwd() && isWorktree(resolve(WORKTREES_DIR, task))) {
+    fail(2, `The task '${task}' has the worktree ${WORKTREES_DIR}/${task}. Check it there: ${name} --worktree ${task} ...`);
+  }
+}
+
+/**
+ * Creates the worktree of a task on a new branch from the current commit, or says that it is there already.
+ * @param {string[]} args `<task> [--branch <name>]`
+ */
+function worktree(args) {
+  const at = args.indexOf('--branch');
+  const branch = at === -1 ? null : args[at + 1] ?? '';
+  const [task, ...extra] = at === -1 ? args : [...args.slice(0, at), ...args.slice(at + 2)];
+  if (!task || extra.length > 0 || branch === '') fail(2, `worktree needs one task name, and --branch a branch name.\n${USAGE}`);
+  if (!isTaskName(task)) fail(2, `The task name '${task}' must be lowercase letters, digits and hyphens.`);
+  const git = (/** @type {string[]} */ a, cwd = process.cwd()) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).toString().trim();
+
+  let top;
+  try { top = git(['rev-parse', '--show-toplevel']); } catch { fail(2, 'A worktree needs a git repository, and this folder is not in one.'); }
+  if (realpathSync(top) !== realpathSync(process.cwd())) {
+    fail(2, `A worktree is created only from the top folder of the repository (${top}). This folder is a part of it, so the task runs in the project folder.`);
+  }
+  if (resolve(git(['rev-parse', '--git-dir'])) !== resolve(git(['rev-parse', '--git-common-dir']))) {
+    fail(2, 'This folder is a git worktree itself. Work here, or run this from the main folder of the repository.');
+  }
+  try { git(['rev-parse', '--verify', 'HEAD']); } catch { fail(2, 'A worktree starts from a commit, and this repository has none yet.'); }
+
+  const dir = `${WORKTREES_DIR}/${task}`;
+  if (existsSync(dir)) {
+    if (!isWorktree(resolve(dir))) fail(2, `${dir} exists and is not a git worktree. Choose another task name; do not remove the folder without asking the user.`);
+    process.stdout.write(`${dir} is there already, on branch ${git(['branch', '--show-current'], resolve(dir)) || '(none)'}. Go on in it.\n`);
+    return;
+  }
+  const ignore = `${WORKTREES_DIR}/.gitignore`;
+  mkdirSync(WORKTREES_DIR, { recursive: true });
+  if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
+  try {
+    git(['worktree', 'add', '-b', branch ?? task, dir, 'HEAD']);
+  } catch (e) {
+    fail(1, `git could not create the worktree: ${String(/** @type {{ stderr?: Buffer }} */ (e).stderr ?? e).trim()}\nFor a branch that exists already, name another one with --branch.`);
+  }
+  const left = git(['status', '--porcelain']).split('\n').filter(Boolean).length;
+  process.stdout.write([
+    `Created ${dir} on the new branch ${branch ?? task}.`,
+    ...(left > 0 ? [`The project folder has ${left} uncommitted change${left === 1 ? '' : 's'}, not in the worktree: it starts from the last commit.`] : []),
+    'Files git ignores (installed dependencies, .env files) are not in it either.',
+  ].join('\n') + '\n');
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // freeze / check
@@ -123,7 +234,7 @@ const CODE_EXTENSIONS = new Set([
 ]);
 // Folders never searched for tests: dependencies, builds, caches, and the harness folders.
 const SKIP_DIRS = new Set([
-  'node_modules', '.git', '.work', '.claude', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.expo', '.turbo',
+  'node_modules', '.git', '.work', '.worktrees', '.claude', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.expo', '.turbo',
   '.cache', 'vendor', 'target', '.venv', 'venv', '__pycache__', '.tox', '.gradle', '.idea', '.vscode',
 ]);
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -209,7 +320,8 @@ function readCriteria(file) {
 function coverage(args) {
   const [specArg, task] = args;
   if (!specArg || !task) fail(2, `coverage needs the spec file and the task name.\n${USAGE}`);
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task)) fail(2, `The task name '${task}' must be lowercase letters, digits and hyphens.`);
+  if (!isTaskName(task)) fail(2, `The task name '${task}' must be lowercase letters, digits and hyphens.`);
+  refuseMissedWorktree('coverage', task);
   const spec = newestSpec(resolve(specArg));
   const { automatic, manual, deleted, unknown } = readCriteria(spec);
   if (automatic.size + manual.size + deleted.size + unknown.length === 0) {
@@ -220,7 +332,7 @@ function coverage(args) {
   const covered = new Map();
   const problems = unknown.map((id) => `${id}: the verification cell must start with auto:, review: or user:`);
   let tagged = 0;
-  for (const file of candidateFiles(projectRoot())) {
+  for (const file of candidateFiles(projectRoot(targetDir))) {
     let text;
     try {
       if (statSync(file).size > MAX_FILE_BYTES) continue;
@@ -287,7 +399,8 @@ function isAlive(pid) {
 }
 
 /**
- * Takes the project's test lock (a folder, created atomically), waiting while another live run holds it. A lock whose
+ * Takes the project's test lock (a folder, created atomically), waiting while another live run holds it. There is one
+ * lock for the project and all its worktrees, so test runs never overlap on the machine. A lock whose
  * process is gone is taken over. The lock is released when this process exits.
  * @returns {void}
  */
@@ -333,12 +446,13 @@ function refuseWatch(words) {
 }
 
 /**
- * Runs one command without a shell (a shell only on Windows, where npm and friends are .cmd launchers).
+ * Runs one command in the target folder, without a shell (a shell only on Windows, where npm and friends are .cmd
+ * launchers). PWD follows the folder, because some tools trust it over the real one.
  * @param {string[]} words the command and its arguments
  * @returns {number} the exit code (1 when the command could not start or was killed)
  */
 function runCommand(words) {
-  const result = spawnSync(words[0], words.slice(1), { stdio: 'inherit', shell: process.platform === 'win32' });
+  const result = spawnSync(words[0], words.slice(1), { cwd: targetDir, env: { ...process.env, PWD: targetDir }, stdio: 'inherit', shell: process.platform === 'win32' });
   if (result.error) {
     process.stderr.write(`Could not run ${words[0]}: ${result.error.message}\n`);
     return 1;
@@ -381,6 +495,7 @@ function verify(args) {
 // to the writing rules: a date can be product data, and quotes or history have no fixed form.
 const PROCESS_DETAILS = [
   { what: 'a .work/ path', why: 'the process notes are not committed, so a teammate cannot open it', re: /(?:^|[^A-Za-z0-9_.-])\.work\//g },
+  { what: 'a .worktrees/ path', why: 'it is a temporary copy of the project; write the path from the project root', re: /(?:^|[^A-Za-z0-9_.-])\.worktrees\//g },
   { what: 'an acceptance criterion number', why: 'AC numbers belong to one task; state the rule itself', re: /\bAC-\d+\b/g },
   { what: 'a versioned file', why: '_v2 files are revisions inside a task folder', re: /\b[\w-]+_v\d+\.md\b/g },
   { what: 'a step file', why: 'NN_<role>_<name>.md files are process notes', re: /\b\d{2}_[a-z0-9-]+_[a-z0-9-]+\.md\b/g },
@@ -398,10 +513,13 @@ const PROCESS_DETAILS = [
  */
 function linesToCheck(file) {
   const all = () => readFileSync(file, 'utf8').split(/\r?\n/).map((text, i) => ({ n: i + 1, text }));
+  // git runs in the file's own folder: a file in a worktree belongs to that worktree, not to the project folder.
+  const cwd = dirname(resolve(file));
+  const name = basename(file);
   let diff;
   try {
-    execFileSync('git', ['ls-files', '--error-unmatch', '--', file], { stdio: ['ignore', 'ignore', 'ignore'] });
-    diff = execFileSync('git', ['diff', '-U0', '--no-color', 'HEAD', '--', file], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).toString();
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', name], { cwd, stdio: ['ignore', 'ignore', 'ignore'] });
+    diff = execFileSync('git', ['diff', '-U0', '--no-color', 'HEAD', '--', name], { cwd, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).toString();
   } catch {
     return { lines: all(), onlyAdded: false };
   }
@@ -501,7 +619,7 @@ function docs(args) {
  */
 function changedCodeFiles() {
   try {
-    const root = projectRoot();
+    const root = projectRoot(targetDir);
     const run = (/** @type {string[]} */ a) => execFileSync('git', a, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).toString().split('\0').filter(Boolean);
     const rel = [...new Set([...run(['diff', '--name-only', '-z', 'HEAD']), ...run(['ls-files', '--others', '--exclude-standard', '-z'])])];
     return rel
@@ -527,7 +645,7 @@ function knownTasks(task, workDir) {
   const dir = workDir ?? '.work/sdd';
   try {
     for (const name of readdirSync(dir)) {
-      if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && statSync(join(dir, name)).isDirectory()) names.add(name);
+      if (isTaskName(name) && statSync(join(dir, name)).isDirectory()) names.add(name);
     }
   } catch { /* no work folder yet: only the task given */ }
   return [...names];
@@ -542,7 +660,8 @@ function knownTasks(task, workDir) {
 function clean(args) {
   const { files: given, workDir, task } = checkArgs(args, 'clean');
   if (!task) fail(2, `clean needs --task <task>, so the acceptance tests of the task may keep their AC numbers.\n${USAGE}`);
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task)) fail(2, `The task name '${task}' must be lowercase letters, digits and hyphens.`);
+  if (!isTaskName(task)) fail(2, `The task name '${task}' must be lowercase letters, digits and hyphens.`);
+  refuseMissedWorktree('clean', task);
   let files = given;
   if (files.length === 0) {
     const changed = changedCodeFiles();
@@ -569,7 +688,7 @@ function clean(args) {
 
 const [command, ...rest] = process.argv.slice(2);
 /** @type {Record<string, (args: string[]) => void>} */
-const COMMANDS = { freeze, check, coverage, run, verify, docs, clean };
+const COMMANDS = { freeze, check, coverage, run, verify, docs, clean, worktree };
 const handler = command === undefined ? undefined : COMMANDS[command];
 if (handler === undefined) fail(2, USAGE);
-handler(rest);
+handler(takeWorktreeOption(command, rest));

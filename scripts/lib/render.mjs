@@ -11,7 +11,7 @@ import {
   CLAUDE_MD_FILE, CLAUDE_MD_SECTIONS, ENV_DENY_RULES, envExceptionRule, HANDOFF_FILE, PATHS, WORK_GITIGNORE, WORK_GITIGNORE_CONTENT,
 } from './constants.mjs';
 import {
-  isUnderWork, renderFailureSection, renderFolderSection, renderMethodBody, renderProcedureSection, renderTeamSection,
+  isUnderWork, renderFailureSection, renderFolderSection, renderMethodBody, renderProcedureSection, renderTeamSection, renderWorktreeSection,
   toolPathOf,
 } from './orchestrator.mjs';
 
@@ -313,6 +313,7 @@ export function renderHarness(bp, recipes, peers = new Map()) {
   sections.push(
     renderTeamSection(bp),
     renderFolderSection(bp),
+    ...(bp.kind === 'execution' ? [renderWorktreeSection(bp)] : []),
     renderProcedureSection(bp, planningPeer !== undefined ? { planFrom: planningPeer.name }
       : executionPeer !== undefined ? { docsDir: docsDirOf(executionPeer) } : {}),
     renderFailureSection(bp),

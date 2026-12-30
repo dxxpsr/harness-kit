@@ -253,3 +253,14 @@ test('broken stdin exits 0 with a note on stderr only', { skip: skipOnWindows },
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /auto-format/);
 });
+
+test('a file in the worktree of a task is formatted there, with the project\'s formatter when it has none of its own', { skip: skipOnWindows }, () => {
+  const file = '.worktrees/pay/src/app.js';
+  const r = runInProject({
+    files: { [file]: 'const a=1\n' },
+    setup: (dir, _pathDir, log) => writeFakeTool(join(dir, 'node_modules', '.bin', 'prettier'), 'prettier', log),
+    input: (dir) => write(join(dir, file)),
+  });
+  assert.deepEqual(r.runs, [{ tool: 'prettier', args: ['--write', 'src/app.js'], cwd: join(r.realDir, '.worktrees/pay') }]);
+  assert.equal(r.after[file], 'formatted by prettier\n');
+});
