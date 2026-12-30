@@ -86,7 +86,7 @@ From 0.4.0 every execution harness also has the lessons step (`blueprint-schema.
 
 ### Worktrees
 
-From 0.5.0 every execution harness can run a task in a git worktree when the user asks (`blueprint-schema.md`, "Worktrees"), and any edit of an execution harness installed before renders it. No role text changes. When an entry body, a role or a playbook has worktree rules of its own (another folder, a switch of the session), take them out in the same edit so the two do not contradict each other, and say so in the preview explanation. The hook scripts `protect-paths`, `auto-format` and `lint-feedback` are updated in the same edit when the harness uses them.
+From 0.5.0 every execution harness can run a task in a git worktree when the user asks (`blueprint-schema.md`, "Worktrees"), and any edit of an execution harness installed before renders it. No role text changes. When an entry body, a role or a playbook has worktree rules of its own (another folder, a switch of the session, copying `.work/` in and out), take them out in the same edit so the two do not contradict each other, and say so in the preview explanation. From 0.5.1 the worktrees are in `.claude/worktrees/` (0.5.0: `.worktrees/`) and `.claude/worktrees/.worktreeinclude` (or the one in the project root) is read; a worktree made with 0.5.0 is not found there, so finish or remove it before the edit. When `signals.hasWorktreeInclude` is false, also offer the list of files a worktree needs in that edit: put `worktreeInclude` in the draft as "Files a new worktree needs" in `blueprint-schema.md` says. The hook scripts `protect-paths`, `auto-format` and `lint-feedback` are updated in the same edit when the harness uses them.
 
 ### Adding result docs
 
@@ -114,7 +114,7 @@ A harness installed by harness-kit 0.1.x keeps working as it was installed. Its 
 - **A hook**: remove it from `hooks[]`. The hook entry leaves the role's agent file. A shared hook script (`.claude/hooks/harness-kit/<recipe>.mjs`) that no installed harness uses any more moves to the backup too. When the user changed that script by hand, it stays, with the warning `HOOK_SCRIPT_KEPT`.
 - **A whole harness** (`--remove <name>`): every file of the harness that is still on disk and its install record move to the backup, files the user edited included ("the backup keeps your version"). Its shared hook scripts follow the rule for a hook above.
 - The project protection (the `.env` deny rules, the `env-guard` hook and its script) is never removed with a harness: it belongs to the project. Change it with a protection plan (see "Changing the protection").
-- The task and topic folders (`.work/sdd/`, `.work/plan/`, and `work/<name>/`, `docs/<name>/` of harnesses from before 0.2.0) hold the user's work and are never touched. `.work/.gitignore` stays too: it belongs to the project. So does a `CLAUDE.md` an install created: it is the user's.
+- The task and topic folders (`.work/sdd/`, `.work/plan/`, and `work/<name>/`, `docs/<name>/` of harnesses from before 0.2.0) hold the user's work and are never touched. `.work/.gitignore` stays too: it belongs to the project. So do a `CLAUDE.md`, and `.claude/worktrees/` with its `.worktreeinclude`, that an install created: they are the user's.
 - A linked harness is named in the files of the harness it links to. Removing one side of a link needs the other side's blueprint in the same plan, without the link (`LINKED_PEER_NOT_IN_PLAN` otherwise), or both sides removed together.
 - To rename a harness, plan its blueprint under the new name and `--remove` the old name in the same plan. The new files are rendered from the blueprint, so hand edits in the old files do not move over; the backup keeps them.
 
@@ -146,11 +146,11 @@ So both sides of a link that changes go into the same plan:
 - `.claude/harness-kit/backups/.gitignore` contains `*`, so git ignores every backup. harness-kit never deletes a backup; the user deletes old ones when they no longer need them.
 - When an apply fails, every change is rolled back and its backup folder is removed.
 - An install makes no backup: it only adds files, and only adds entries to `settings.json`. An install is undone by removing that harness.
-- An edit that only adds a file, such as a `CLAUDE.md` for an installed harness, makes no backup either.
+- An edit that only adds a file, such as a `CLAUDE.md` or a `.claude/worktrees/.worktreeinclude` for an installed harness, makes no backup either.
 
 ## Undoing a change (restore)
 
-A restore puts back the files of one backup: every file that change replaced or deleted comes back as it was before it, and every file it created moves to a new backup, except the files harness-kit writes once and that are the user's since (`CLAUDE.md`, `.work/.gitignore`): they stay, and the preview names them. It works like any other change: `plan --restore <backup>` prints a preview and an approval code, and `apply --restore <backup> --approved <code>` writes exactly that. `<backup>` is the folder name, such as `20261210-143015`. A restore takes no draft, and its plan holds nothing else (no `--edit`, `--remove` or `--protection`).
+A restore puts back the files of one backup: every file that change replaced or deleted comes back as it was before it, and every file it created moves to a new backup, except the files harness-kit writes once and that are the user's since (`CLAUDE.md`, `.claude/worktrees/.worktreeinclude` and `.gitignore`, `.work/.gitignore`): they stay, and the preview names them. It works like any other change: `plan --restore <backup>` prints a preview and an approval code, and `apply --restore <backup> --approved <code>` writes exactly that. `<backup>` is the folder name, such as `20261210-143015`. A restore takes no draft, and its plan holds nothing else (no `--edit`, `--remove` or `--protection`).
 
 - **Choosing the backup**: no command lists the backups. `/harness-kit:edit` reads `.claude/harness-kit/backups/*/backup.json` (only those files) for the folder names, the `at` times and the lists, and picks the newest for "undo the last change". `-2`, `-3` mark a later change in the same second.
 - **The preview** starts with `Restore plan  (<backup>, made <at>)`, then one line on what a restore does, or `Nothing to restore: ...` when every file is already as it was. `[Restored content]` shows what each written file gets back: the changed lines of a file put back (`<path> (current ⇒ restored)`, `- ` now, `+ ` restored, `@@ line <n>`), every line of a file written back (`<path> (restored)`), and one line for each install record (records are long JSON and come back exactly as the backup holds them). `[Files]` lists `[update]` (put back), `[new]` (written back), `[delete]` (created by that change, moves to the backup), `[same]` (already as it was) and `[conflict]`. Then the backup line and the approval code.
@@ -171,7 +171,7 @@ Codes of a restore plan:
 Restoring by hand, for a backup the command refuses (the user does it, not you):
 
 1. For each path in `replaced` and `deleted`, copy the file from the backup folder back to that path: `<backup>/skills/blog/SKILL.md` back to `.claude/skills/blog/SKILL.md`.
-2. Delete each path in `created`, except `CLAUDE.md` and `.work/.gitignore`.
+2. Delete each path in `created`, except `CLAUDE.md`, `.work/.gitignore` and the files of `.claude/worktrees/`.
 3. Run `/harness-kit:check` to confirm that the files and the records agree again.
 
 Undo all of the change or none of it: the install records are in the backup too, and they must match the files. When the project was committed before the change, version control does the same: restore the committed version of the changed and deleted files, and delete the created ones. To go back further than one change, undo each later change first, newest first.

@@ -152,6 +152,12 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
     { commands: [{ ...line, text: 'See @README.md' }] }, ...[[], ['../x'], ['.env']].map((evidence) => ({ commands: [{ ...line, evidence }] }))]) {
     collect('claudeMd', validateBlueprint({ ...loadFeatureBlueprint(), claudeMd }, { recipes }));
   }
+  // The files a new worktree gets (0.5.1): on a planning blueprint, and every wrong shape.
+  const item = { pattern: '.env', reason: 'why' };
+  collect('worktree', validateBlueprint({ ...planning, worktreeInclude: [item] }, { recipes }));
+  for (const worktreeInclude of [[], ['x'], [{ ...item, reason: '' }], [{ ...item, pattern: '../x' }], [{ ...item, pattern: 'node_modules/' }], [item, item]]) {
+    collect('worktree', validateBlueprint({ ...loadFeatureBlueprint(), worktreeInclude }, { recipes }));
+  }
   const long = loadConventionsBlueprint();
   long.name = 'a'.repeat(30);
   /** @type {import('../scripts/lib/types.mjs').Conventions} */ (long.conventions).roles = ['planner', 'planner'];
@@ -283,6 +289,9 @@ for (const value of [null, [], 'x']) collect('bp top', validateBlueprint(value, 
   const claudeMd = { commands: [{ text: 'Run `npm test`', evidence: ['package.json'] }] };
   collect('claudeMd evidence', computePlan(project(), { ...bp, claudeMd }, deps()).issues);
   collect('claudeMd exists', computePlan(project({ 'package.json': '{}', 'AGENTS.md': 'x' }), { ...bp, claudeMd }, deps()).issues);
+  const worktreeInclude = [{ pattern: '.env', reason: 'why' }];
+  collect('worktree exists', computePlan(project({ '.worktreeinclude': 'x\n' }), { ...bp, worktreeInclude }, deps()).issues);
+  collect('worktree twice', computePlan(project(), [{ ...bp, worktreeInclude }, { ...bp, name: 'other', worktreeInclude }], deps({ edit: true })).issues);
   collect('claudeMd twice', computePlan(project({ 'package.json': '{}' }), loadBlogPair().map((b) => ({ ...b, claudeMd })), deps()).issues);
   const texts = ['[1]', '{"permissions":3}', '{"permissions":{"deny":3}}', '{"hooks":3}', '{"hooks":{"PreToolUse":3}}', '{ // c\n}', '{"a": 1.0}'];
   for (const text of texts) {

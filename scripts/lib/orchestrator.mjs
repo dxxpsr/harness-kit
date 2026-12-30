@@ -8,7 +8,7 @@ import {
   agentNameOf, buildGroupsOf, docsDirOf, fixRoundsOf, isTddHarness, methodSkillNameOf, outputDirOf, stepFileOf,
   verifyCommandsOf,
 } from './blueprint.mjs';
-import { DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, PATHS, SDD_TOOL_FILE, WORK_ROOT, WORKTREES_ROOT } from './constants.mjs';
+import { DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, PATHS, ROOT_WORKTREE_INCLUDE_FILE, SDD_TOOL_FILE, WORK_ROOT, WORKTREE_INCLUDE_FILE, WORKTREES_ROOT } from './constants.mjs';
 
 /** @typedef {import('./types.mjs').Blueprint} Blueprint */
 /** @typedef {import('./types.mjs').FlowStep} FlowStep */
@@ -257,8 +257,8 @@ const worktreeCommandsOf = (/** @type {Blueprint} */ bp) => (isTddHarness(bp) ? 
 /**
  * The Worktree section of an execution harness: where a task's git worktree goes and how the team works in it.
  * Why the leader stays in the project folder instead of switching the session (EnterWorktree): measured on Claude Code
- * 2.1.358, the switch asks the user every time and moves the write access into the worktree, away from the task folder,
- * which must stay in the project folder because removing a worktree deletes what is not committed.
+ * 2.1.358, the switch moves the session's write access into the worktree, away from the task folder, which must stay in
+ * the project folder because removing a worktree deletes what is not committed.
  * @param {Blueprint} bp
  * @returns {string}
  */
@@ -275,7 +275,7 @@ export function renderWorktreeSection(bp) {
     '2. **Stay in the project folder**: do not switch the session with EnterWorktree and do not `cd` into the worktree. Every path is written from the project folder.',
     `3. **Project files are in the worktree**: read and write code, tests, docs and the instruction file as \`${dir}/<path>\`, never the copies in the project folder. The task folder, earlier task folders, plan handoffs and the helper script stay in the project folder: a removed worktree takes with it what is not committed.`,
     `4. **Commands**: add \`--worktree <task>\` right after ${worktreeCommandsOf(bp)}, for example ${example}. The other commands of the helper script take \`${dir}/<path>\` as it is.`,
-    '5. **Before the first command that needs them**, install the dependencies in the worktree the way the project does. When it needs a `.env` file, ask the user to copy it there; never read or copy one yourself.',
+    `5. **Ignored files**: the command copies the files \`${WORKTREE_INCLUDE_FILE}\` lists (such as \`.env\`; without that file, the \`${ROOT_WORKTREE_INCLUDE_FILE}\` of the project root) and names them. Install the dependencies in the worktree the way the project does before the first command that needs them. It also names the ignored files it did not copy: when the task needs one of them, propose the line for the list it names (a new list goes in \`${WORKTREE_INCLUDE_FILE}\`) and write it only when the user agrees; for this worktree, ask the user to copy the file. Never read or copy a \`.env\` file yourself.`,
     `6. **Tell every agent** the worktree in its delegation, and that the Worktree section of the \`${methodSkillNameOf(bp.name)}\` skill applies.`,
     `7. **In the report**, name the worktree and its branch, and say that nothing in it is committed yet unless the user had you commit. Committing, merging and removing it are the user's to ask for. Remove it with \`git worktree remove ${dir}\`, never with \`--force\`: git refuses while it holds uncommitted changes.`,
   ].join('\n');
@@ -635,7 +635,7 @@ export function renderMethodBody(bp) {
     `- In code, tests and docs, write paths from the project root, without \`${WORKTREES_ROOT}/<task>/\`.`);
   lines.push('', '## Comments in code and tests',
     'Code and tests are committed: their comments say why in terms of the product (a rule, a constraint, a trade-off), so a teammate understands them without the task folders.',
-    '- **Never in code or tests**: task folder paths or `.work/`, `.worktrees/` paths, step files (`02_spec-writer_contract.md`), `_v2` files, `00_input.md`, `handoff.md`, freeze files, the spec\'s or the contract\'s question numbers ("contract Q5"), the task\'s history ("changed from 50000 in task X"; git keeps it), the user\'s words or who decided what.',
+    '- **Never in code or tests**: task folder paths or `.work/`, `.claude/worktrees/` paths, step files (`02_spec-writer_contract.md`), `_v2` files, `00_input.md`, `handoff.md`, freeze files, the spec\'s or the contract\'s question numbers ("contract Q5"), the task\'s history ("changed from 50000 in task X"; git keeps it), the user\'s words or who decided what.',
     tdd
       ? '- **The one exception**: the acceptance tests keep their `[<task>]` tag and `AC-<n>:` titles, which the coverage check reads, also when a later task edits them. Nowhere else does an `AC-<n>` appear.'
       : '- `AC-<n>` numbers belong to the task folder: never in code or in the result files.',
@@ -647,7 +647,7 @@ export function renderMethodBody(bp) {
     '- **The current state only**: write what is true now. Where the behavior changed, rewrite the text instead of adding a note; git keeps the history. Keep each doc\'s own structure, style and language.',
     '- **`CHANGELOG.md`**: only when the project already keeps one, add one entry for the change in its own format (under its unreleased section when it has one); never rewrite earlier entries.',
     '- **`CLAUDE.md`** and other instruction files for agents: only when the spec names one, and then only the statements the change made wrong; never their working rules: those change only in the leader\'s Lessons step, with the user\'s approval.',
-    '- **Never in a doc**: task folder paths or `.work/`, `.worktrees/` paths, task names, `AC-<n>` numbers (they belong to one task), `_v2` files, `00_input.md`, `handoff.md`, freeze or step files, dates of changes outside a changelog, the user\'s words or who decided what, change history ("changed from ..."), secrets or personal data.',
+    '- **Never in a doc**: task folder paths or `.work/`, `.claude/worktrees/` paths, task names, `AC-<n>` numbers (they belong to one task), `_v2` files, `00_input.md`, `handoff.md`, freeze or step files, dates of changes outside a changelog, the user\'s words or who decided what, change history ("changed from ..."), secrets or personal data.',
     `- \`node ${tool} docs --work ${outputDirOf(bp)} <file>...\` finds those process details (work folder paths, \`AC-<n>\`, versioned or step files, \`00_input.md\`, \`handoff.md\`, freeze files) and fails until they are gone; in a doc git already tracks it checks only the lines the task added.`);
   if (docs !== null) {
     lines.push('', '### Result docs',

@@ -41,8 +41,8 @@ export const FORMATTERS = Object.freeze({
 // How long the formatter may run. Why: the hook holds up Claude's next step, and a hung tool must not hold it for long.
 const TOOL_TIMEOUT_MS = 20000;
 
-// The start of a project-relative path inside a task's git worktree, which an execution harness creates on request.
-const WORKTREE_PREFIX = /^\.worktrees\/[^/]+\/(?=.)/;
+// The start of a project-relative path inside a git worktree, where Claude Code and the execution harnesses put them.
+const WORKTREE_PREFIX = /^\.claude\/worktrees\/[^/]+\/(?=.)/;
 
 // Secret file names (compared lower case): never handed to a tool, which would read the file and could print parts of it.
 const SECRET_NAMES = new Set(['.env', '.envrc', '.npmrc', '.pypirc', '.netrc', '.git-credentials']);
@@ -231,7 +231,7 @@ function main() {
   const realRoot = realpathOrNull(projectRoot);
   const rel = toProjectRelative(filePath, projectRoot) ?? (realRoot === null ? null : toProjectRelative(filePath, realRoot));
   if (rel === null) return;
-  // A file in a task's worktree (`.worktrees/<task>/`) belongs to that copy of the project: the tool runs there, so it
+  // A file in a task's worktree (`.claude/worktrees/<task>/`) belongs to that copy of the project: the tool runs there, so it
   // reads the worktree's configuration and its path patterns match. Without dependencies installed there, the project's
   // own tool is used.
   const worktree = WORKTREE_PREFIX.exec(rel)?.[0] ?? '';

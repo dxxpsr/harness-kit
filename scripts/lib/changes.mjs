@@ -5,7 +5,7 @@
 // summary lets the user check that the edit changes what they asked for and nothing else.
 import { isDeepStrictEqual } from 'node:util';
 import { agentNameOf, claudeMdLines, docsDirOf, fixRoundsOf, outputDirOf } from './blueprint.mjs';
-import { CLAUDE_MD_FILE } from './constants.mjs';
+import { CLAUDE_MD_FILE, WORKTREE_INCLUDE_FILE } from './constants.mjs';
 import { scopeLabel } from './recipes.mjs';
 import { kindText, recipeText, t } from './messages.mjs';
 
@@ -201,7 +201,8 @@ export function describeChanges(prev, next, recipes, lang = 'en') {
       : t(lang, 'changes.conventionsAnalyzed', { ...counts, date: conventionsAfter.analyzedAt })}`);
   }
 
-  // Never in a recorded blueprint, so an edit that has it creates the file.
+  // Never in a recorded blueprint, so an edit that has one of them creates the file.
+  if (next.worktreeInclude) out.push(`+ ${t(lang, 'changes.worktreeInclude', { path: WORKTREE_INCLUDE_FILE, patterns: next.worktreeInclude.map((i) => i.pattern).join(', ') })}`);
   if (next.claudeMd) out.push(`+ ${t(lang, 'changes.claudeMd', { path: CLAUDE_MD_FILE, count: claudeMdLines(next.claudeMd).length })}`);
 
   // Compared in English: whether the links changed must not depend on the language they are printed in.

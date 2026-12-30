@@ -56,6 +56,7 @@ test('project signals and empty project defaults', () => {
     envFiles: [], hasPackageJson: true, hasGit: true, instructionFiles: ['CLAUDE.md'],
     manifests: ['package.json'], folders: [], packageScripts: [],
     tooling: { languages: ['javascript'], packageManager: null, lockfiles: [], formatters: [], linters: [], migrationDirs: [] },
+    ignoredFiles: [], hasWorktreeInclude: false,
   });
   assert.equal(s.kitVersion, '0.1.0');
   assert.equal(s.projectDir, dir);

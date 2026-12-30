@@ -14,7 +14,9 @@
 //                                               check that the code and tests the task changed hold no process details
 //                                               (exit 1 on a finding); without files, every code file git sees changed
 //   node sdd.mjs worktree <task> [--branch <name>]
-//                                               create the git worktree .worktrees/<task>/ for a task, on a new branch
+//                                               create the git worktree .claude/worktrees/<task>/ for a task, on a new
+//                                               branch, with the ignored files .claude/worktrees/.worktreeinclude lists
+//                                               (without that file, the .worktreeinclude of the project root)
 //
 // `coverage`, `run`, `verify` and `clean` take `--worktree <task>` right after their name and then work on that worktree.
 // The script itself is still run from the project root, and every path it is given or prints starts there: the task
@@ -24,7 +26,7 @@
 // could not be taken in time.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
 const USAGE = [
@@ -80,9 +82,17 @@ const shown = (p) => relative(process.cwd(), p).split(sep).join('/') || '.';
 // ---------------------------------------------------------------------------------------------------------------------
 // worktree
 
-// The worktrees of the tasks, one folder per task. Inside the project, so the session keeps its write access to both a
-// worktree and the task folders; kept out of git by a .gitignore of the folder itself, like `.work/`.
-const WORKTREES_DIR = '.worktrees';
+// The worktrees of the tasks, one folder per task: Claude Code's own place for worktrees. Why there: it is inside the
+// project, so the session keeps its write access to both a worktree and the task folders, and it is the one place under
+// `.claude/` where Claude Code does not ask before each write (measured on 2.1.358; `.claude/.worktrees/` is refused).
+// Kept out of git by a .gitignore of the folder itself, like `.work/`.
+const WORKTREES_DIR = '.claude/worktrees';
+// The list of ignored files a new worktree needs (.gitignore syntax, paths from the project folder), such as `.env`. It is
+// kept beside the worktrees, out of git like them. Without it, the list in the project root is used: Claude Code's own
+// place for it, which a project may have already.
+const INCLUDE_FILE = `${WORKTREES_DIR}/.worktreeinclude`;
+const ROOT_INCLUDE_FILE = '.worktreeinclude';
+const includeFile = () => (!existsSync(INCLUDE_FILE) && existsSync(ROOT_INCLUDE_FILE) ? ROOT_INCLUDE_FILE : INCLUDE_FILE);
 
 /**
  * @param {string} dir
@@ -130,6 +140,57 @@ function refuseMissedWorktree(name, task) {
 }
 
 /**
+ * Copies the files `.worktreeinclude` names from the project folder into a new worktree. Only files git ignores: the
+ * committed ones are there already, and an untracked file that is not ignored would show up as a change of the task.
+ * Never the task folders (`.work/`), which stay in the project folder, nor anything of another worktree.
+ * @param {string} dir the worktree
+ * @returns {{ copied: string[], failed: string[] }} project paths; contents are never printed
+ */
+function copyIncluded(dir) {
+  /** @type {string[]} */
+  const copied = [];
+  /** @type {string[]} */
+  const failed = [];
+  const list = includeFile();
+  if (!existsSync(list)) return { copied, failed };
+  const ignoredBy = (/** @type {string} */ rule) => execFileSync('git', ['ls-files', '--others', '--ignored', rule, '-z'], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString().split('\0').filter(Boolean);
+  const ignored = new Set(ignoredBy('--exclude-standard'));
+  for (const file of ignoredBy(`--exclude-from=${list}`)) {
+    // A path that ends in `/` is a repository of its own, such as another worktree.
+    if (!ignored.has(file) || file.endsWith('/') || file.startsWith('.work/') || file.startsWith(`${WORKTREES_DIR}/`)) continue;
+    try {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      copyFileSync(file, join(dir, file), constants.COPYFILE_EXCL);
+      copied.push(file);
+    } catch {
+      failed.push(file);
+    }
+  }
+  return { copied, failed };
+}
+
+/**
+ * The ignored files a new worktree does not have, without what it makes itself (dependencies, builds, caches), so the
+ * leader sees which file may be missing from `.worktreeinclude`. A folder ignored as a whole is one entry.
+ * @param {string} dir the worktree
+ * @returns {string[]} project paths
+ */
+function notCopied(dir) {
+  const out = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  const all = out.split('\0').filter(Boolean).sort();
+  // An untracked folder that holds only ignored files is listed beside them; the entries inside say more.
+  return all.filter((file, i) => !(file.endsWith('/') && all[i + 1]?.startsWith(file)) && !file.split('/').some((part) => SKIP_DIRS.has(part))
+    && !/\.(?:tsbuildinfo|log)$|(?:^|\/)(?:\.DS_Store|\.eslintcache|(?:next|expo)-env\.d\.ts)$/.test(file) && !existsSync(join(dir, file)));
+}
+
+/**
+ * Up to ten names, then how many more.
+ * @param {string[]} names
+ * @returns {string}
+ */
+const listed = (names) => names.slice(0, 10).join(', ') + (names.length > 10 ? ` and ${names.length - 10} more` : '');
+
+/**
  * Creates the worktree of a task on a new branch from the current commit, or says that it is there already.
  * @param {string[]} args `<task> [--branch <name>]`
  */
@@ -165,11 +226,16 @@ function worktree(args) {
   } catch (e) {
     fail(1, `git could not create the worktree: ${String(/** @type {{ stderr?: Buffer }} */ (e).stderr ?? e).trim()}\nFor a branch that exists already, name another one with --branch.`);
   }
+  const { copied, failed } = copyIncluded(dir);
+  const absent = notCopied(dir);
   const left = git(['status', '--porcelain']).split('\n').filter(Boolean).length;
   process.stdout.write([
     `Created ${dir} on the new branch ${branch ?? task}.`,
     ...(left > 0 ? [`The project folder has ${left} uncommitted change${left === 1 ? '' : 's'}, not in the worktree: it starts from the last commit.`] : []),
-    'Files git ignores (installed dependencies, .env files) are not in it either.',
+    ...(copied.length > 0 ? [`Copied from ${includeFile()}: ${listed(copied)}.`] : []),
+    ...(failed.length > 0 ? [`Could not copy: ${listed(failed)}.`] : []),
+    ...(absent.length > 0 ? [`Ignored by git and not copied: ${listed(absent)}. ${includeFile()} names the ones a worktree needs.`] : []),
+    'Installed dependencies are not in it.',
   ].join('\n') + '\n');
 }
 
@@ -234,7 +300,7 @@ const CODE_EXTENSIONS = new Set([
 ]);
 // Folders never searched for tests: dependencies, builds, caches, and the harness folders.
 const SKIP_DIRS = new Set([
-  'node_modules', '.git', '.work', '.worktrees', '.claude', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.expo', '.turbo',
+  'node_modules', '.git', '.work', '.claude', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.expo', '.turbo',
   '.cache', 'vendor', 'target', '.venv', 'venv', '__pycache__', '.tox', '.gradle', '.idea', '.vscode',
 ]);
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -495,7 +561,7 @@ function verify(args) {
 // to the writing rules: a date can be product data, and quotes or history have no fixed form.
 const PROCESS_DETAILS = [
   { what: 'a .work/ path', why: 'the process notes are not committed, so a teammate cannot open it', re: /(?:^|[^A-Za-z0-9_.-])\.work\//g },
-  { what: 'a .worktrees/ path', why: 'it is a temporary copy of the project; write the path from the project root', re: /(?:^|[^A-Za-z0-9_.-])\.worktrees\//g },
+  { what: 'a worktree path', why: 'it is a temporary copy of the project; write the path from the project root', re: /(?:^|[^A-Za-z0-9_.-])\.claude\/worktrees\//g },
   { what: 'an acceptance criterion number', why: 'AC numbers belong to one task; state the rule itself', re: /\bAC-\d+\b/g },
   { what: 'a versioned file', why: '_v2 files are revisions inside a task folder', re: /\b[\w-]+_v\d+\.md\b/g },
   { what: 'a step file', why: 'NN_<role>_<name>.md files are process notes', re: /\b\d{2}_[a-z0-9-]+_[a-z0-9-]+\.md\b/g },

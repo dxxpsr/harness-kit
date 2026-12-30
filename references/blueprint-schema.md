@@ -58,6 +58,7 @@ Every field below is required unless marked optional. An empty or missing requir
 | `projectBaseline.envExceptions` | string[] | `[".env.example"]`; `[]` is allowed | Only template files with no real values: each name starts with `.env`, uses only letters, digits, `.`, `_`, `-`, and ends with `.example`, `.sample`, `.template` or `.dist` (any case) (`BP_ENV_EXCEPTION_INVALID`). At most 10 (`BP_ENV_EXCEPTIONS_TOO_MANY`). `.env`, `.envrc`, `.env.local` and the like are always rejected |
 | `conventions` | object (optional) | The code conventions from the codebase analysis; leave it out when the code was not analyzed | See "Code conventions" below (`BP_CONVENTIONS_*`, `CONVENTIONS_EVIDENCE_MISSING`) |
 | `claudeMd` | object (optional) | The `CLAUDE.md` the install creates, for a project that has no instructions for Claude; leave it out otherwise | See "The project's CLAUDE.md" below (`BP_CLAUDEMD_*`, `CLAUDEMD_*`). The install record never stores `claudeMd` |
+| `worktreeInclude` | array (optional) | Only on an execution blueprint: the `.claude/worktrees/.worktreeinclude` the install creates, `[{ "pattern", "reason" }]`, for a git project that has none; leave it out when a new worktree needs no ignored file | See "Files a new worktree needs" below (`BP_WORKTREEINCLUDE_INVALID`, `WORKTREEINCLUDE_*`); on a planning blueprint: `BP_FIELD_NOT_FOR_KIND`. The install record never stores `worktreeInclude` |
 | `links` | object (optional) | Only for a linked harness: `{ "planFrom": "<p>" }` on the execution blueprint, `{ "feeds": ["<e>"] }` on the planning blueprint. Leave it out otherwise | An object with only these keys; each name follows the `name` rule and is not this harness's own name; `feeds` is a non-empty list without duplicates (`BP_LINKS_INVALID`). `planFrom` on a planning blueprint or `feeds` on an execution blueprint: `BP_FIELD_NOT_FOR_KIND`. In an install, the linked harness must be the other blueprint of the same plan (`LINK_TARGET_NOT_IN_PLAN`, see "Linked pairs"); in an edit plan, an installed harness or another blueprint of the plan that links back (see "Edit plans") |
 | `overrides` | array (optional) | Only in the edit draft of an installed harness: `{ "path", "baseHash", "content" }` for each file the user edited by hand that the change touches, when `plan --edit` asks for it (`editing.md`, "Files the user edited: overrides"). Leave it out otherwise | An array of objects with only these keys: a path, a 64-character lowercase hex hash and non-empty content, each path once (`OVERRIDE_INVALID`); no dynamic-context commands in the content (`BP_DYNAMIC_COMMAND`). The content goes through the same file checks as a rendered file. The other override codes are in "Edit plans". The install record never stores `overrides` |
 | `sharedSkills` | (optional) | Leave it out | Any non-empty value is `NOT_SUPPORTED_YET` in this version |
@@ -101,11 +102,12 @@ After the report, the leader of an execution harness may propose lines for the p
 
 Every execution harness can run a task in a git worktree, only when the user asks for one (for the task, or as a standing rule in the project's instruction file). The script generates all of it; no blueprint field turns it on or off, and a planning harness has none, because it writes no project files. Do not write worktree rules into an entry body, a role or a playbook.
 
-- **Where**: `.worktrees/<task>/` in the project, on the new branch `<task>` (or `--branch <name>`) from the last commit, created by `node <helper> worktree <task>`. The command writes `.worktrees/.gitignore` (`*`) the first time; the root `.gitignore` is never touched, and an install creates nothing.
+- **Where**: `.claude/worktrees/<task>/` in the project (Claude Code's own place for worktrees), on the new branch `<task>` (or `--branch <name>`) from the last commit, created by `node <helper> worktree <task>`. The command writes `.claude/worktrees/.gitignore` (`*`) the first time; the root `.gitignore` is never touched, and an install creates nothing.
+- **Ignored files**: the command copies the files that match `.claude/worktrees/.worktreeinclude` (`.gitignore` syntax, paths from the project folder; without it, the `.worktreeinclude` of the project root) and that git ignores, such as `.env`. It prints their names, never their contents, and leaves out `.work/`. It also names the ignored files it did not copy. An install creates the first one when the project has neither ("Files a new worktree needs" below); afterwards the leader proposes a line when a task needs a file that is missing, and writes it only when the user agrees.
 - **What goes where**: code, tests and docs in the worktree; the task folder in the project folder, because it is not committed and removing a worktree deletes it.
 - **How the team works in it**: the session stays in the project folder and every path starts there. `coverage`, `run`, `verify` and `clean` take `--worktree <task>` right after their name; `coverage` and `clean` stop when the task has a worktree and the option is missing. The test lock is one for the project and its worktrees.
 - **Hooks**: `protect-paths` applies its rules to the same path inside a worktree; `auto-format` and `lint-feedback` run in the worktree, with its own installed tool or else the project's.
-- **Limits**: only from the top folder of a repository with at least one commit. Dependencies and `.env` files are not in a new worktree: the leader installs the first and asks the user to copy the second.
+- **Limits**: only from the top folder of a repository with at least one commit. Installed dependencies are not in a new worktree: the leader installs them there.
 
 ## Hook parameters
 
@@ -179,6 +181,32 @@ Error codes:
 | `CLAUDEMD_TWICE` | More than one blueprint of the plan has `claudeMd` | Keep it in one; in a linked pair, the execution blueprint |
 
 The file is written once. No record lists it, so `validate` never reports it, no later edit changes it, and it stays when the harness is removed or the change is undone.
+
+## Files a new worktree needs
+
+A git worktree holds only committed files. `worktreeInclude` creates `.claude/worktrees/.worktreeinclude`, the list of ignored files to copy into each new worktree, and the folder's `.gitignore` (`*`) when it is missing: the list is not committed, and the root `.gitignore` is not changed. Only the harness's `sdd.mjs worktree` reads it. For the worktrees Claude Code makes itself (`claude --worktree`, isolated subagents, the desktop app) it reads only a `.worktreeinclude` in the project root, so tell a user of those to copy the file there. Every project needs other files, so choose them for this one:
+
+```text
+"worktreeInclude": [
+  { "pattern": "apps/api/.env", "reason": "The API reads its database URL from it at start" },
+  { "pattern": "packages/database/.env", "reason": "Prisma commands need the connection string" },
+  { "pattern": "certs/", "reason": "The local HTTPS server loads its certificate from here" }
+]
+```
+
+1. **When**: an execution harness, `signals.hasGit` is true and `signals.hasWorktreeInclude` is false. A list in either place makes that signal true; then leave the field out (a new file would be read instead of the one in the root), and if `signals.ignoredFiles` shows a file it seems to miss, say so after the preview instead.
+2. **Candidates**: `signals.ignoredFiles` lists what git ignores in this project, names only, without dependencies, build output and caches. Never open a file of the list: judge by its name, its folder and what the committed files say (the README's setup steps, `.env.example`, the scripts, the compose file, the config that loads it).
+3. **Take** what the project needs to build, test or start: `.env` files of each app or package, local settings (`config/local.json`, `appsettings.Development.json`, `local.settings.json`), local certificates or keys the dev server loads, small local test data.
+4. **Leave out** what a worktree makes itself (dependencies, builds, caches, generated code such as a Prisma client), editor and tool settings, instruction files for agents (the session reads those of the project folder), folders that are repositories of their own, large data, and credentials nothing in the project loads. When you cannot tell what a file is for, ask the user or leave it out and name it after the preview.
+5. **Pattern and reason**: `.gitignore` syntax, relative to the project. A pattern with a `/` in it names that one place (`apps/api/.env`); one without matches in every folder (`.env.local`). Prefer the exact path; use `apps/*/.env` when many apps have the same file. The reason is one line in the user's language and becomes the comment above the pattern. Neither may hold a value.
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `BP_WORKTREEINCLUDE_INVALID` | Not a non-empty list of `{ pattern, reason }`; a pattern with `..`, spaces or a leading `/`; the same pattern twice; or something never copied (`node_modules`, `.git`, a virtual environment, `.work/`, `.claude/worktrees/`) | Fix or remove the named item |
+| `WORKTREEINCLUDE_EXISTS` | The project has a `.worktreeinclude`, in `.claude/worktrees/` or in its root (it may have appeared since `status`) | Remove `worktreeInclude`; name the missing lines to the user |
+| `WORKTREEINCLUDE_TWICE` | More than one blueprint of the plan has it | Keep it in one |
+
+The file is written once. Like `CLAUDE.md`, no record lists it, no later edit changes it, and it stays when the harness is removed or the change is undone.
 
 ## Linked pairs
 
@@ -286,6 +314,7 @@ For the feature example, `plan` lists these files (the preview shows each with i
 | `.claude/hooks/harness-kit/env-guard.mjs` and additions to `.claude/settings.json` | `projectBaseline` (project protection, shared by all harnesses) |
 | `.work/.gitignore` (when the output folder lies under `.work/`) | A shared project file containing `*`, so the process notes are not committed. Never written again once the user deleted or changed it |
 | `CLAUDE.md` (only with `claudeMd`) | `claudeMd`: written once, the user's file afterwards, in no record |
+| `.claude/worktrees/.worktreeinclude` and the `.gitignore` beside it (only with `worktreeInclude`) | `worktreeInclude`: written once, the user's files afterwards, in no record |
 | `.claude/harness-kit/feature.json`, `.claude/harness-kit/_project.json` | Install records (the blueprint, owned files and their hashes) |
 
 A planning harness generates the same kinds of files without the method skill and its script; its entry has `## Topic folder (generated by harness-kit)` instead of the task folder section, with the interview questions inside its procedure, and the playbook of its record step's role gets `## Handoff format (generated by harness-kit)`. In a linked pair, the execution entry skill gets `## Plan handoff (generated by harness-kit)` before the team section and each of its agents one more sentence in `## Procedure`, and the planning entry skill gets `## After the handoff (generated by harness-kit)` at the end. A pair writes one install record per harness, each with its `links`, and files the two share, such as `env-guard.mjs` and `.work/.gitignore`, once.

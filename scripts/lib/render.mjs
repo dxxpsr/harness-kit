@@ -9,6 +9,7 @@ import { buildHookGroup, hookScriptPath } from './recipes.mjs';
 import { linkedPeerOf } from './links.mjs';
 import {
   CLAUDE_MD_FILE, CLAUDE_MD_SECTIONS, ENV_DENY_RULES, envExceptionRule, HANDOFF_FILE, PATHS, WORK_GITIGNORE, WORK_GITIGNORE_CONTENT,
+  WORKTREE_INCLUDE_FILE, WORKTREES_GITIGNORE,
 } from './constants.mjs';
 import {
   isUnderWork, renderFailureSection, renderFolderSection, renderMethodBody, renderProcedureSection, renderTeamSection, renderWorktreeSection,
@@ -330,11 +331,29 @@ export function renderHarness(bp, recipes, peers = new Map()) {
     files.push({ path: WORK_GITIGNORE, kind: 'workignore', owner: 'project', content: WORK_GITIGNORE_CONTENT });
   }
 
+  // The ignored files a new worktree gets a copy of, for a project without a list of its own (plan refuses it otherwise).
+  // Owner project, and the user's from then on: no record lists it. The .gitignore of the folder comes with it, so the
+  // list is out of commits before the first worktree exists.
+  if (bp.worktreeInclude) {
+    files.push({ path: WORKTREES_GITIGNORE, kind: 'worktreeignore', owner: 'project', content: WORK_GITIGNORE_CONTENT });
+    files.push({ path: WORKTREE_INCLUDE_FILE, kind: 'worktreeinclude', owner: 'project', content: renderWorktreeInclude(bp.worktreeInclude) });
+  }
+
   // The project's CLAUDE.md, for a project without an instruction file (plan refuses it otherwise). Owner project, and
   // the user's from then on: no record lists it.
   if (bp.claudeMd) files.push({ path: CLAUDE_MD_FILE, kind: 'claudemd', owner: 'project', content: renderClaudeMd(bp.claudeMd) });
 
   return files;
+}
+
+/**
+ * The text of `.claude/worktrees/.worktreeinclude`: each pattern with its reason above it, so the user can tell what may go.
+ * @param {import('./types.mjs').WorktreeIncludeItem[]} items
+ * @returns {string}
+ */
+export function renderWorktreeInclude(items) {
+  return ['# Files git ignores that a new git worktree gets a copy of (.gitignore syntax).', '# Paths are from the project folder. Names only: never write a value here.',
+    ...items.flatMap(({ pattern, reason }) => ['', `# ${reason}`, pattern])].join('\n') + '\n';
 }
 
 /**

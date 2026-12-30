@@ -95,6 +95,12 @@
  */
 
 /**
+ * One pattern of the `.claude/worktrees/.worktreeinclude` an install creates in a project without one: an ignored file a new git worktree
+ * needs a copy of, and why. A one-time input like ClaudeMd: the install record does not keep it.
+ * @typedef {{ pattern: string, reason: string }} WorktreeIncludeItem
+ */
+
+/**
  * Links between a planning harness and an execution harness. An execution blueprint may name the planning harness it
  * builds from (`planFrom`); a planning blueprint may name the execution harnesses that build from its handoff (`feeds`).
  * Both sides must name each other. An install plan links only the two blueprints of a pair planned together (see
@@ -128,6 +134,7 @@
  *   projectBaseline: ProjectBaseline,
  *   conventions?: Conventions | null,
  *   claudeMd?: ClaudeMd | null,
+ *   worktreeInclude?: WorktreeIncludeItem[] | null,
  *   links?: BlueprintLinks | null,
  *   overrides?: Override[] | null,
  *   sharedSkills?: unknown
@@ -191,10 +198,11 @@
 /**
  * Kinds of files the renderer produces. `record` is used by a later task (install records). `conventions` is the
  * harness's code conventions skill. `claudemd` is the project's `CLAUDE.md`, written only when the project has no
- * instruction file, never recorded and never written again. `settings` is never rendered or recorded: it is the kind of `.claude/settings.json`
+ * instruction file, never recorded and never written again; `worktreeinclude` is its
+ * `.claude/worktrees/.worktreeinclude`, under the same rules, and `worktreeignore` the `.gitignore` beside it. `settings` is never rendered or recorded: it is the kind of `.claude/settings.json`
  * as an entry of a restore plan, which puts the file back like any other (other plans change it through
  * `PlanResult.settings`).
- * @typedef {'agent' | 'playbook' | 'conventions' | 'method' | 'tool' | 'entry' | 'hook-script' | 'workignore' | 'claudemd' | 'record' | 'settings'} FileKind
+ * @typedef {'agent' | 'playbook' | 'conventions' | 'method' | 'tool' | 'entry' | 'hook-script' | 'workignore' | 'worktreeignore' | 'worktreeinclude' | 'claudemd' | 'record' | 'settings'} FileKind
  */
 
 /**
@@ -432,6 +440,8 @@
  * Report printed by `kit.mjs status`. It never contains secret file contents: `signals.envFiles` holds relative paths only.
  * `signals.instructionFiles` lists the files Claude reads as project instructions (`CLAUDE.md`, `AGENTS.md`), relative in
  * the project and absolute in the folders above it.
+ * `signals.ignoredFiles` lists what git ignores and a new worktree may need, names only (`listIgnoredFiles`);
+ * `signals.hasWorktreeInclude` tells whether the project has a `.worktreeinclude`, in `.claude/worktrees/` or in its root.
  * `signals.manifests` and `signals.folders` are the known project files and top-level folders that exist;
  * `signals.packageScripts` holds package.json script names only, never their commands; `signals.tooling` is `detectTooling`.
  * `commands` lists the names of legacy command files (`.claude/commands/**\/*.md`) in the project and in the user's home:
@@ -453,6 +463,7 @@
  *   signals: {
  *     envFiles: string[], hasPackageJson: boolean, hasGit: boolean, instructionFiles: string[],
  *     manifests: string[], folders: string[], packageScripts: string[], tooling: Tooling,
+ *     ignoredFiles: string[], hasWorktreeInclude: boolean,
  *   },
  *   issues: Issue[]
  * }} StatusReport

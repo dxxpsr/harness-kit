@@ -2,7 +2,7 @@
 // Status collection: a read-only snapshot of what already exists in a project, printed as JSON for Claude to read.
 // Safety: this module never reads env-file contents (it only lists their relative paths) and never throws on malformed files.
 import path from 'node:path';
-import { PATHS } from './constants.mjs';
+import { PATHS, ROOT_WORKTREE_INCLUDE_FILE, WORKTREE_INCLUDE_FILE } from './constants.mjs';
 import { commandNameOf, defaultIo, listAgentPaths, listCommandFiles, listInstructionFiles, listSkillPaths, readTextOrNull } from './fsutil.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { keptProtectionChoice, readRecords, ownedPaths } from './records.mjs';
@@ -10,6 +10,7 @@ import { recordedProtection } from './protection.mjs';
 import { recordLinksOf } from './links.mjs';
 import { readEnvProtection } from './settings.mjs';
 import { detectTooling } from './tooling.mjs';
+import { listIgnoredFiles } from './ignored.mjs';
 import { issueAt } from './messages.mjs';
 
 /** @typedef {import('./types.mjs').Io} Io */
@@ -254,6 +255,8 @@ export function collectStatus(projectDir, homeDir, opts) {
       folders: existingOf(projectDir, SIGNAL_FOLDERS, 'dir', io),
       packageScripts: readPackageScriptNames(projectDir, io),
       tooling: detectTooling(projectDir, io),
+      ignoredFiles: listIgnoredFiles(projectDir),
+      hasWorktreeInclude: exists(WORKTREE_INCLUDE_FILE) || exists(ROOT_WORKTREE_INCLUDE_FILE),
     },
     issues,
   };

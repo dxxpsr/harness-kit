@@ -3,7 +3,7 @@
 // Why: apply recomputes this plan and compares the approval code, so "never overwrite without confirmation" rests on this module.
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { PATHS } from './constants.mjs';
+import { PATHS, ROOT_WORKTREE_INCLUDE_FILE } from './constants.mjs';
 import {
   agentNameOf, claudeMdLines, conventionsEvidence, conventionsNameOf, evidenceFileOf, playbookNameOf, validateBlueprint,
 } from './blueprint.mjs';
@@ -208,6 +208,10 @@ export function computePlan(projectDir, bpInput, deps) {
   if (claudeMdBps.length > 1) {
     planIssues.push(issue('error', 'CLAUDEMD_TWICE', 'issue.CLAUDEMD_TWICE', { names: claudeMdBps.map((bp) => `'${bp.name}'`).join(', ') }));
   }
+  const includeBps = bps.filter((bp) => bp.worktreeInclude);
+  if (includeBps.length > 1) {
+    planIssues.push(issue('error', 'WORKTREEINCLUDE_TWICE', 'issue.WORKTREEINCLUDE_TWICE', { names: includeBps.map((bp) => `'${bp.name}'`).join(', ') }));
+  }
   if (planIssues.some(isError)) return blockedPlan([...bpIssues, ...planIssues]);
   /** @type {Issue[]} */
   const issues = [...bpIssues, ...planIssues];
@@ -297,6 +301,19 @@ export function computePlan(projectDir, bpInput, deps) {
       const existing = listInstructionFiles(projectDir, deps.homeDir, io);
       if (existing.length === 0) entries.push({ ...f, status: 'new' });
       else issues.push(issueAt('error', 'CLAUDEMD_EXISTS', f.path, 'issue.CLAUDEMD_EXISTS', { files: existing.join(', ') }));
+      continue;
+    }
+    if (f.kind === 'worktreeinclude') {
+      // An existing list is the user's, so it is never merged or replaced. One in the project root counts too: the new
+      // file would be read instead of it.
+      const existing = [f.path, ROOT_WORKTREE_INCLUDE_FILE].find((rel) => io.existsSync(path.join(projectDir, rel)));
+      if (existing === undefined) entries.push({ ...f, status: 'new' });
+      else issues.push(issueAt('error', 'WORKTREEINCLUDE_EXISTS', existing, 'issue.WORKTREEINCLUDE_EXISTS', { path: existing }));
+      continue;
+    }
+    if (f.kind === 'worktreeignore') {
+      // There already when the project had a worktree before; whatever it holds, it stays.
+      if (!io.existsSync(path.join(projectDir, f.path))) entries.push({ ...f, status: 'new' });
       continue;
     }
     if (f.kind === 'workignore') {

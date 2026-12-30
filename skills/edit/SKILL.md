@@ -117,6 +117,7 @@ Run `status`. It prints JSON. Use it like this:
 - `signals.tooling`: the formatters and linters a format or lint hook may use, and the lockfiles and migration folders for `protect-paths` (`hook-selection.md`).
 - `signals.envFiles`: secret env files. Never open them.
 - `signals.instructionFiles`: the `CLAUDE.md` and `AGENTS.md` files Claude already reads for this project; only when it is empty can a change create a `CLAUDE.md` (Step 4b).
+- `signals.ignoredFiles`, `signals.hasWorktreeInclude`: what git ignores here and a new git worktree may need (names only; never open them), and whether the project has a `.worktreeinclude`, in `.claude/worktrees/` or in its root. Without one, a change of an execution harness can create it (`editing.md`, "Worktrees").
 - `issues`: a `RECORD_PARSE` issue means a harness-kit record is broken: tell the user which file, say that `/harness-kit:check` explains it, and stop. A `RECORD_TOO_NEW` issue means the record was written by a newer harness-kit: tell the user to update the plugin, and stop. Problems in the user's own agent or skill files do not block the change; do not fix them.
 
 ### Step 2. Understand the change

@@ -139,10 +139,10 @@ The generated harness needs no Node.js to run: its agents, skills and entry comm
 
 ### Worktrees
 
-- Only when the user asks ("do this in a worktree"), an execution harness runs a task in a git worktree: `.worktrees/<task>/` in the project, on a new branch from the last commit. Uncommitted changes of the project folder are not in it. `.worktrees/.gitignore` keeps it out of git without a change to the project's own `.gitignore`.
-- The notes stay in the project folder's `.work/sdd/<task>/`, so they survive the worktree. The harness never commits, merges or removes the worktree on its own: `git worktree remove .worktrees/<task>` removes it, and git refuses while it holds uncommitted changes.
-- A new worktree has no installed dependencies and no `.env` files. The team installs the first; the user copies the second.
-- While a worktree exists, a tool that scans the whole project folder without reading `.gitignore` files (Jest and Vitest, or an `eslint .`) also finds the copies under `.worktrees/`. Tell a user of such a tool to add `.worktrees/` to its ignore setting (`testPathIgnorePatterns` and `modulePathIgnorePatterns`, `test.exclude`, `ignores`).
+- Only when the user asks ("do this in a worktree"), an execution harness runs a task in a git worktree: `.claude/worktrees/<task>/` in the project, on a new branch from the last commit. Uncommitted changes of the project folder are not in it. `.claude/worktrees/.gitignore` keeps it out of git without a change to the project's own `.gitignore`.
+- The notes stay in the project folder's `.work/sdd/<task>/`, so they survive the worktree. The harness never commits, merges or removes the worktree on its own: `git worktree remove .claude/worktrees/<task>` removes it, and git refuses while it holds uncommitted changes.
+- A new worktree has no installed dependencies: the team installs them there. Ignored files it needs, such as `.env`, are copied when `.claude/worktrees/.worktreeinclude` lists them (one pattern per line, `.gitignore` syntax, paths from the project folder). An install of an execution harness creates the file when the project has none and git ignores files the project needs; it is the user's from then on. It is not committed, so in a new clone the harness starts without a list: it names the ignored files it did not copy and proposes the lines a task needs. A `.worktreeinclude` in the project root is used when that file does not exist. Claude Code's own worktrees (`claude --worktree`, isolated subagents, the desktop app) read only the one in the root. `.work/` is never copied.
+- While a worktree exists, a tool that scans the whole project folder without reading `.gitignore` files (Jest and Vitest, or an `eslint .`) also finds the copies under `.claude/worktrees/`. Tell a user of such a tool to add `.claude/worktrees/` to its ignore setting (`testPathIgnorePatterns` and `modulePathIgnorePatterns`, `test.exclude`, `ignores`).
 
 ### Planning harnesses and linked pairs
 
@@ -193,7 +193,7 @@ harness-kit never commits and never changes the project's `.gitignore`. Recommen
 | `.claude/harness-kit/drafts/` | No | Temporary blueprint drafts; empty after a successful install |
 | `.claude/harness-kit/backups/` | No | The previous versions of the files an edit replaced or deleted. harness-kit puts a `.gitignore` there, so git ignores them |
 | `.work/` | No | The process notes of the tasks and topics. harness-kit puts a `.gitignore` there |
-| `.worktrees/` | No | The git worktrees of tasks. Its own `.gitignore` keeps it out; the work in it is committed on the worktree's branch |
+| `.claude/worktrees/` | No | The git worktrees of tasks, and `.worktreeinclude`, the list of ignored files a new one gets a copy of. Its own `.gitignore` keeps it out; the work in it is committed on the worktree's branch |
 | `<docsDir>/` (`docs/feature/`) | Yes | The result docs: what finished work produced, for every teammate to read |
 | `work/<name>/`, `docs/<name>/` (harnesses from before 0.2.0) | The user's call | The outputs of earlier runs; harness-kit never moves or deletes them |
 

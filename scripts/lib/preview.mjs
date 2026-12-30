@@ -6,7 +6,7 @@ import {
 import { buildHookGroup, hookScriptPath, scopeLabel } from './recipes.mjs';
 import { renderSettingsAdditions } from './render.mjs';
 import { linkedPeerOf } from './links.mjs';
-import { CLAUDE_MD_FILE, CLAUDE_MD_SECTIONS, DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, WORK_GITIGNORE, WORK_ROOT } from './constants.mjs';
+import { CLAUDE_MD_FILE, CLAUDE_MD_SECTIONS, DECISIONS_FILE, HANDOFF_FILE, INPUT_FILE, WORK_GITIGNORE, WORK_ROOT, WORKTREE_INCLUDE_FILE } from './constants.mjs';
 import { docsRoleOf, freezePointsOf, isUnderWork, taskDirOf, toolPathOf } from './orchestrator.mjs';
 import { BACKUPS_DIR } from './apply.mjs';
 import { describeChanges } from './changes.mjs';
@@ -598,6 +598,13 @@ export function formatPreview(bpInput, plan, recipes, opts = {}) {
       out.push(` · ${recipeText(lang, recipe, 'title')} · ${recipe.event} · ${scopeLabel('project', lang)}`);
       out.push(...hookDetailLines(recipe, group, lang));
     }
+  }
+
+  // Each pattern on a line of its own with its reason: the user approves which local files get copied.
+  const include = bps.find((bp) => bp.worktreeInclude)?.worktreeInclude;
+  if (include) {
+    out.push('', t(lang, 'preview.section.worktreeInclude', { path: WORKTREE_INCLUDE_FILE }));
+    for (const { pattern, reason } of include) out.push(` · ${pattern} — ${reason}`);
   }
 
   const claudeMd = bps.find((bp) => bp.claudeMd)?.claudeMd;

@@ -22,11 +22,10 @@ import { LOCKFILES, detectTooling } from './tooling.mjs';
  */
 
 // Folders that are never listed or entered, at any depth: dependencies, build output, caches, VCS data, Claude's own
-// settings, the harnesses' process notes and the worktrees of their tasks (copies of the project). They are huge,
-// generated or local (`.work/` is not committed, so a rule grounded in it would have no evidence for a teammate), so they
-// say nothing about how the project's own code is written.
+// settings and the harnesses' process notes. They are huge, generated or local (`.work/` is not committed, so a rule
+// grounded in it would have no evidence for a teammate), so they say nothing about how the project's own code is written.
 const SKIPPED_FOLDERS = new Set([
-  'node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.venv', 'venv', '__pycache__', 'vendor', 'target', '.claude', '.work', '.worktrees',
+  'node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.venv', 'venv', '__pycache__', 'vendor', 'target', '.claude', '.work',
   // Tool caches: generated files that would otherwise fill the candidate cap (dot folders sort first).
   '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.turbo', '.cache', '.gradle', '.nuxt', '.svelte-kit', '.parcel-cache',
 ]);

@@ -6,6 +6,7 @@ import {
   KNOWN_TOOLS, ENV_EXCEPTION_PATTERN, ENV_EXCEPTIONS_MAX, ENV_EXCEPTION_SUFFIXES, CONVENTIONS_CONFIDENCES,
   HANDOFF_FILE, EXECUTION_STAGES, PLANNING_STAGES, DEFAULT_FIX_ROUNDS, MODEL_ALIASES, MODEL_ID_PATTERN, AREA_PATTERN,
   FLOW_OUTPUT_PATTERN, TDD_COMMAND_PATTERN, TDD_COMMAND_MAX, DEFAULT_DOCS_DIR, WORK_ROOT, CLAUDE_ROOT, CLAUDE_MD_SECTIONS,
+  WORKTREE_NEVER_COPIED, WORKTREE_PATTERN, WORKTREES_ROOT,
 } from './constants.mjs';
 
 import { validateHookParams } from './recipes.mjs';
@@ -438,6 +439,39 @@ function checkConventions(conv, roleIds, name) {
         invalid(`${rp}.confidence`, 'issue.BP_CONVENTIONS_INVALID.confidence', { path: rp, value: jsonOf(rule.confidence) });
       }
     });
+  });
+  return issues;
+}
+
+/**
+ * Checks the `worktreeInclude` field: a list of patterns, each once and each with a one-line reason, that name nothing a
+ * worktree installs itself or that stays in the project folder.
+ * @param {unknown} list a value that is neither undefined nor null
+ * @returns {Issue[]}
+ */
+function checkWorktreeInclude(list) {
+  /** @type {Issue[]} */
+  const issues = [];
+  /** @type {(key: string, path: string, params?: import('./messages.mjs').MessageParams) => void} */
+  const err = (key, path, params = {}) => { issues.push(issue('error', 'BP_WORKTREEINCLUDE_INVALID', key, params, path)); };
+  if (!Array.isArray(list) || list.length === 0) {
+    err('issue.BP_WORKTREEINCLUDE_INVALID.list', 'worktreeInclude');
+    return issues;
+  }
+  /** @type {Set<string>} */
+  const seen = new Set();
+  list.forEach((item, i) => {
+    const base = `worktreeInclude[${i}]`;
+    if (!isPlainObject(item)) { err('issue.BP_WORKTREEINCLUDE_INVALID.item', base, { path: base }); return; }
+    const { pattern, reason } = item;
+    if (!isSingleLine(reason)) err('issue.BP_WORKTREEINCLUDE_INVALID.reason', `${base}.reason`, { path: `${base}.reason` });
+    if (typeof pattern !== 'string' || !WORKTREE_PATTERN.test(pattern) || /^[*/]+$/.test(pattern)) {
+      err('issue.BP_WORKTREEINCLUDE_INVALID.pattern', `${base}.pattern`, { value: jsonOf(pattern) });
+      return;
+    }
+    if (pattern.split('/').some((part) => WORKTREE_NEVER_COPIED.includes(part)) || foldersOverlap(pattern, WORKTREES_ROOT)) err('issue.BP_WORKTREEINCLUDE_INVALID.never', `${base}.pattern`, { value: pattern });
+    if (seen.has(pattern)) err('issue.BP_WORKTREEINCLUDE_INVALID.twice', `${base}.pattern`, { value: pattern });
+    seen.add(pattern);
   });
   return issues;
 }
@@ -1193,6 +1227,12 @@ export function validateBlueprint(bp, ctx) {
   // --- Code conventions (optional; null counts as absent) ---
   if (bp.conventions !== undefined && bp.conventions !== null) {
     issues.push(...checkConventions(bp.conventions, roleIds, isValidName(name) ? name : ''));
+  }
+
+  // --- The files a new worktree gets a copy of (execution only, optional) ---
+  if (!isAbsent(bp.worktreeInclude)) {
+    if (kind === 'planning') err('BP_FIELD_NOT_FOR_KIND', 'issue.BP_FIELD_NOT_FOR_KIND.worktreeInclude', undefined, 'worktreeInclude');
+    else issues.push(...checkWorktreeInclude(bp.worktreeInclude));
   }
 
   // --- The project's CLAUDE.md (optional; null counts as absent) ---

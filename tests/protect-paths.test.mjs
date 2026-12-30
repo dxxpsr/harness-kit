@@ -131,9 +131,14 @@ test('a protected path is protected in the worktree of a task too', () => {
   try {
     const args = ['--path', 'prisma/migrations/', '--path', 'package-lock.json'];
     const ask = (/** @type {string} */ rel) => run({ tool_name: 'Write', tool_input: { file_path: join(dir, rel) } }, dir, args).stdout;
-    assert.match(ask('.worktrees/pay/prisma/migrations/1.sql'), /\(\.worktrees\/pay\/prisma\/migrations\/1\.sql, rule: prisma\/migrations\/\)/);
-    assert.match(ask('.worktrees/pay/package-lock.json'), /rule: package-lock\.json/);
-    assert.equal(ask('.worktrees/pay/src/a.js'), '');
+    assert.match(ask('.claude/worktrees/pay/prisma/migrations/1.sql'), /\(\.claude\/worktrees\/pay\/prisma\/migrations\/1\.sql, rule: prisma\/migrations\/\)/);
+    assert.match(ask('.claude/worktrees/pay/package-lock.json'), /rule: package-lock\.json/);
+    assert.equal(ask('.claude/worktrees/pay/src/a.js'), '');
+    // A rule for `.claude/` protects that folder of the project and of the worktree, not every file of the worktree.
+    const own = (/** @type {string} */ rel) => run({ tool_name: 'Write', tool_input: { file_path: join(dir, rel) } }, dir, ['--path', '.claude/']).stdout;
+    assert.equal(own('.claude/worktrees/pay/src/a.js'), '');
+    assert.match(own('.claude/worktrees/pay/.claude/settings.json'), /rule: \.claude\//);
+    assert.match(own('.claude/settings.json'), /rule: \.claude\//);
     assert.equal(ask('other/pay/prisma/migrations/1.sql'), '', 'a rule with a folder stays anchored outside worktrees');
   } finally {
     removeTempProject(dir);

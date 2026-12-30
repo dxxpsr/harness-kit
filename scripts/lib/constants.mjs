@@ -44,9 +44,21 @@ export const DEFAULT_WORK_DIR = '.work/sdd';
 export const DEFAULT_PLAN_DIR = '.work/plan';
 export const WORK_GITIGNORE = '.work/.gitignore';
 export const WORK_GITIGNORE_CONTENT = '*\n';
-// Where an execution harness puts the git worktree of a task when the user asks for one: `.worktrees/<task>/`. The helper
-// script (tools/sdd.mjs, which imports nothing from here) creates it with a `.gitignore` of the folder itself.
-export const WORKTREES_ROOT = '.worktrees';
+// Where an execution harness puts the git worktree of a task when the user asks for one: `.claude/worktrees/<task>/`. The helper
+// script (tools/sdd.mjs, which imports nothing from here) creates it with a `.gitignore` of the folder itself, unless an
+// install did (WORKTREES_GITIGNORE).
+export const WORKTREES_ROOT = '.claude/worktrees';
+export const WORKTREES_GITIGNORE = '.claude/worktrees/.gitignore';
+// The list of ignored files to copy into a new worktree (.gitignore syntax). An install can create it (`worktreeInclude` of
+// a blueprint). It lies in the worktrees folder, so the folder's `.gitignore` keeps it out of commits too.
+export const WORKTREE_INCLUDE_FILE = '.claude/worktrees/.worktreeinclude';
+// Claude Code's own place for such a list, which many projects commit. Used when the file above does not exist.
+export const ROOT_WORKTREE_INCLUDE_FILE = '.worktreeinclude';
+// One pattern of it: a relative path, folder or `*` pattern, without `..`, spaces or the characters `.gitignore` gives
+// another meaning at the start (`#`, `!`, `/`).
+export const WORKTREE_PATTERN = /^(?!.*\.\.)(?!.*\/\/)(?!\.?\/)[A-Za-z0-9._@+*\[-][A-Za-z0-9._@+*()\[\]/-]{0,199}$/;
+// Never copied into a worktree: what it installs itself, and what stays in the project folder (also WORKTREES_ROOT).
+export const WORKTREE_NEVER_COPIED = ['node_modules', '.git', '.venv', 'venv', '.work'];
 
 // The project's instruction file for Claude, which an install can create (`claudeMd` of a blueprint).
 export const CLAUDE_MD_FILE = 'CLAUDE.md';
@@ -63,7 +75,7 @@ export const INSTRUCTION_FILES = [CLAUDE_MD_FILE, `.claude/${CLAUDE_MD_FILE}`, '
 
 // Files harness-kit writes once and that are the user's from then on: no later plan updates them, and undoing the change
 // that created them leaves them where they are.
-export const WRITTEN_ONCE_FILES = [WORK_GITIGNORE, CLAUDE_MD_FILE];
+export const WRITTEN_ONCE_FILES = [WORK_GITIGNORE, CLAUDE_MD_FILE, WORKTREES_GITIGNORE, WORKTREE_INCLUDE_FILE];
 
 // The result docs of an execution harness (`docsDir`, optional): committed documents about what finished work produced,
 // written after a verification without failures. Proposed for teams that build features in code. They may never lie
